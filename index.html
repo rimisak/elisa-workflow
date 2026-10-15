@@ -186,7 +186,7 @@ h1{font-size:20px;font-weight:600;letter-spacing:-.3px}
 <!-- Per-plate visualizations (populated after processing) -->
 <div id="chartsSection" style="display:none"></div>
 
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.3.2 &nbsp;·&nbsp; 15/10/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.3.3 &nbsp;·&nbsp; 15/10/2026</div>
 
 <script>
 'use strict';
@@ -1363,11 +1363,6 @@ function buildProtocolSheet(meta, plateFits, plateCharts, fit) {
   return ws;
 }
 
-// ─── SOP SHEET ────────────────────────────────────────────────────────────────
-function buildSOPSheet() {
-  return XLSX.utils.aoa_to_sheet([['SOP text removed from history']]);
-}
-
 // ─── CORRECTED ED50 (in-plate blank background + censored interpolation) ──────
 // Optional stage ported from elisa_ed50.py, enabled by the "Edge-effect ED50"
 // toggle. Evaporation raises background at the plate margins; a free-Bottom 4PL
@@ -2137,7 +2132,6 @@ async function buildResultsBlob() {
   XLSX.utils.book_append_sheet(wb, wsData, 'Processed Data');
   XLSX.utils.book_append_sheet(wb, buildResultsTableSheet(), 'Results Table');
   XLSX.utils.book_append_sheet(wb, buildProtocolSheet(r.meta, plateFits, r.analysis.plateCharts, fitConfig), 'Protocol Parameters');
-  XLSX.utils.book_append_sheet(wb, buildSOPSheet(), 'SOP');
   if (corrected) {
     XLSX.utils.book_append_sheet(wb, buildCorrectedSummarySheet(corrected), 'ED50 Corrected');
     XLSX.utils.book_append_sheet(wb, buildCorrectedQCSheet(corrected), 'QC Edge Effect');

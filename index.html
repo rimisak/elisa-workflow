@@ -176,6 +176,7 @@ h1{font-size:20px;font-weight:600;letter-spacing:-.3px}
 .ai-modal #reviewAI{width:min(560px,100%);max-height:88vh;overflow-y:auto;margin:0}
 .ai-head{display:flex;justify-content:space-between;align-items:center;gap:10px}
 .ai-head b{font-size:14px}
+.ai-set{margin-top:8px;border:1px solid #e5e5ea;border-radius:8px;padding:6px 10px}.ai-set summary{cursor:pointer;font-size:12px;font-weight:600}.ai-body .ai-check{display:flex;gap:6px;align-items:flex-start;font-size:12px;margin-top:8px}.ai-body .ai-check input{width:auto;margin-top:2px}.ai-body .ai-consent{background:#fff7e6;border:1px solid #ffd99a;border-radius:8px;padding:6px 8px}.ai-body .ai-set label{display:block;font-size:12px;margin-top:8px}.ai-body .ai-set label.ai-check{display:flex}.ai-body .ai-set label input[type=password],.ai-body .ai-set label select{display:block;width:100%;box-sizing:border-box;margin-top:3px;font-size:12px;padding:4px 6px;border:1px solid #c7c7cc;border-radius:6px}
 .ptile{transition:background-color .4s,border-color .4s,color .4s}
 .ptile.pop{animation:tilePop .55s ease-out}
 @keyframes tilePop{from{transform:scale(.8);background:#e5e5ea;opacity:.5}60%{transform:scale(1.12)}to{transform:none}}
@@ -493,7 +494,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers and sample names to Anthropic, with your own key and after you tick the consent box. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.59.0 &nbsp;·&nbsp; 23/11/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.60.0 &nbsp;·&nbsp; 23/11/2026</div>
 
 <script>
 'use strict';
@@ -4607,31 +4608,40 @@ function aiCardHtml() {
       + (pr.skipped ? `<div class="adv-note">${pr.skipped} suggestion(s) were ignored (unknown or already excluded point).</div>` : '')
       + `<div class="adv-btns"><button class="btn btn-secondary btn-sm" data-ai="dismiss">Hide this report</button></div></div>`;
   }
-  return `<div class="ai-head"><b>Auto-review with Claude (beta)</b><button class="btn btn-secondary btn-sm" data-ai="close">Close</button></div>
+  const ready = !!s.key.trim() && s.consent;
+  const cost = est.usd < 0.01 ? est.usd.toFixed(4) : est.usd.toFixed(3);
+  const setupOpen = s.settingsOpen != null ? s.settingsOpen : !s.key.trim();
+  const hint = !s.key.trim() ? 'Add your API key under “Connection & settings” to start.' : (!s.consent ? 'Tick the consent box to start.' : '');
+  return `<div class="ai-head"><b>Review with Claude</b><button class="btn btn-secondary btn-sm" data-ai="close">Close</button></div>
     <div class="ai-body">
-      <label>API key <input type="password" autocomplete="off" spellcheck="false" data-aifield="key" value="${esc(s.key)}" placeholder="sk-ant-…"></label>
-      <label class="ai-check"><input type="checkbox" data-aifield="remember" ${s.remember ? 'checked' : ''}> Remember the key on this device</label>
-      <div class="adv-note">Without this the key stays in memory until you reload. A remembered key can be read by anyone who uses this browser profile. It is never saved in the session or the downloaded workbook.</div>
-      <div class="adv-note">No key yet? <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">Create one in the Claude Console</a> (<a href="https://platform.claude.com/docs/en/get-started" target="_blank" rel="noopener">how it works</a>). API usage is billed separately from a claude.ai subscription.</div>
-      <label>Model <select data-aifield="model">${AI_MODELS.map(x => `<option value="${x.id}" ${x.id === s.model ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select></label>
-      <label class="ai-check"><input type="checkbox" data-aifield="thorough" ${s.thorough ? 'checked' : ''}> Thorough mode (Claude thinks longer: slower and a little dearer, may catch subtler outliers)</label>
-      <label class="ai-check ai-consent"><input type="checkbox" data-aifield="consent" ${s.consent ? 'checked' : ''}> I agree to send this plate's OD values, fit results and sample names to the Anthropic API.</label>
-      <label class="ai-check"><input type="checkbox" data-aifield="skipAccepted" ${s.skipAccepted ? 'checked' : ''}> Skip plates I already accepted when reviewing all plates</label>
+      <div class="adv-note" style="margin-top:6px">Claude checks the suggested outliers and poor fits and applies its decisions straight away (Undo reverts them). It never accepts a plate for you. About $${cost} per plate with ${esc(m.label)}.</div>
+      <details class="ai-set" data-aiset ${setupOpen ? 'open' : ''}><summary>Connection &amp; settings${s.key.trim() ? ' · key set' : ''}</summary>
+        <label>API key <input type="password" autocomplete="off" spellcheck="false" data-aifield="key" value="${esc(s.key)}" placeholder="sk-ant-…"></label>
+        <div class="adv-note">No key yet? <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">Create one in the Claude Console</a>. API usage is billed separately from a claude.ai subscription.</div>
+        <label class="ai-check"><input type="checkbox" data-aifield="remember" ${s.remember ? 'checked' : ''}> Remember the key on this device (anyone using this browser profile could read it; it is never saved in the session or workbook)</label>
+        <label>Model <select data-aifield="model">${AI_MODELS.map(x => `<option value="${x.id}" ${x.id === s.model ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select></label>
+        <label class="ai-check"><input type="checkbox" data-aifield="thorough" ${s.thorough ? 'checked' : ''}> Thorough mode (slower, a little dearer, may catch subtler outliers)</label>
+        <label class="ai-check"><input type="checkbox" data-aifield="skipAccepted" ${s.skipAccepted ? 'checked' : ''}> Skip plates I already accepted when reviewing all plates</label>
+        <div class="adv-btns">
+          <button class="btn btn-secondary btn-sm" data-ai="test" ${s.busy ? 'disabled' : ''}>Test connection</button>
+          <button class="btn btn-secondary btn-sm" data-ai="forget" ${s.key ? '' : 'disabled'}>Forget key</button>
+        </div>
+        <div class="adv-note">Prices as of November 2026, not updated automatically.</div>
+      </details>
+      <label class="ai-check ai-consent"><input type="checkbox" data-aifield="consent" ${s.consent ? 'checked' : ''}> I agree to send OD values, fit results and sample names to the Anthropic API.</label>
       <div class="adv-btns">
-        <button class="btn btn-secondary btn-sm" data-ai="test" ${s.busy ? 'disabled' : ''}>Test connection</button>
-        <button class="btn btn-black btn-sm" data-ai="ask" ${s.busy || p == null || !s.consent || !s.key.trim() ? 'disabled' : ''}>Review this plate with Claude</button>
-        <button class="btn btn-black btn-sm" data-ai="all" ${s.busy || p == null || review.fitting || !s.consent || !s.key.trim() ? 'disabled' : ''}>Review all plates with Claude</button>
-        <button class="btn btn-secondary btn-sm" data-ai="forget" ${s.key ? '' : 'disabled'}>Forget key</button>
-      </div>
-      ${s.bulk ? `<div class="ai-bar"><div style="width:${Math.round(s.bulk.done / s.bulk.total * 100)}%"></div></div><div class="adv-note">Reviewed ${s.bulk.done} of ${s.bulk.total}${s.bulk.active.size ? ` · asking about plate${s.bulk.active.size > 1 ? 's' : ''} ${[...s.bulk.active].sort((a, b) => a - b).join(', ')}` : ''}.</div><div class="adv-btns"><button class="btn btn-secondary btn-sm" data-ai="cancel">Cancel</button></div>` : ''}
-      <div class="adv-btns">
-        <button class="btn btn-secondary btn-sm" data-ai="undo" ${aiLive(aiUndoStack).length && !s.busy ? '' : 'disabled'} title="Undo the last change Claude made">↶ Undo Claude</button>
+        <button class="btn btn-black" data-ai="ask" ${s.busy || p == null || !ready ? 'disabled' : ''}>Review plate ${p == null ? '' : p + 1}</button>
+        <button class="btn btn-black" data-ai="all" ${s.busy || p == null || review.fitting || !ready ? 'disabled' : ''}>Review all plates</button>
+        <span style="flex:1"></span>
+        <button class="btn btn-secondary btn-sm" data-ai="undo" ${aiLive(aiUndoStack).length && !s.busy ? '' : 'disabled'} title="Undo the last change Claude made">↶ Undo</button>
         <button class="btn btn-secondary btn-sm" data-ai="redo" ${aiLive(aiRedoStack).length && !s.busy ? '' : 'disabled'} title="Redo what you undid">↷ Redo</button>
       </div>
-      <div class="adv-note">Claude's decisions are applied immediately; Undo and Redo revert them. You still accept each plate yourself. Estimated cost per plate with ${esc(m.label)}: about $${est.usd < 0.01 ? est.usd.toFixed(4) : est.usd.toFixed(3)} (${est.inTok.toLocaleString()} input and up to ${est.outTok.toLocaleString()} output tokens). Based on prices as of November 2026, not updated automatically.</div>
+      ${hint ? `<div class="adv-note">${hint}</div>` : ''}
+      ${s.bulk ? `<div class="ai-bar"><div style="width:${Math.round(s.bulk.done / s.bulk.total * 100)}%"></div></div><div class="adv-note">Reviewed ${s.bulk.done} of ${s.bulk.total}${s.bulk.active.size ? ` · asking about plate${s.bulk.active.size > 1 ? 's' : ''} ${[...s.bulk.active].sort((a, b) => a - b).join(', ')}` : ''}.</div><div class="adv-btns"><button class="btn btn-secondary btn-sm" data-ai="cancel">Cancel</button></div>` : ''}
       ${msg}${prop}
     </div>`;
 }
+document.addEventListener('toggle', e => { if (e.target.matches && e.target.matches('[data-aiset]')) aiState.settingsOpen = e.target.open; }, true);
 document.addEventListener('click', e => {
   const b = e.target.closest && e.target.closest('[data-ai]');
   if (!b || b.disabled) return;
@@ -4665,7 +4675,7 @@ document.addEventListener('change', e => {
     if (aiState.remember && aiState.key.trim()) localStorage.setItem(AI_KEY_STORE, aiState.key.trim());
     else localStorage.removeItem(AI_KEY_STORE);
   } catch (err) {}
-  if (k === 'model') aiRefresh(); else aiSyncButtons();
+  if (k === 'model' || k === 'consent' || k === 'key') aiRefresh(); else aiSyncButtons();
 });
 
 // ─── GUIDED TOUR ──────────────────────────────────────────────────────────────

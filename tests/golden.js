@@ -22,7 +22,7 @@ function grab(name) {
 }
 const names = ['DEFAULT_FIT', 'STD_CON_FLOOR', 'roundCon', 'clampED50', 'model4PL', 'solveGaussian', 'levenbergMarquardt', 'inverse4PL',
   'estimateIC50', 'fitBest4PL', 'stdFitConfig', 'stdFitPoints', 'sampleChoicePoint', 'calculateConcentrations',
-  'exKey', 'getSeries', 'ec50Gen', 'plateEntryGen', 'drain', ...(appJs.includes('function plateLayout(') ? ['plateLayout', 'exclCells'] : [])];
+  'exKey', 'layoutFor', 'uniqDoses', 'getSeries', 'ec50Gen', 'plateEntryGen', 'drain', ...(appJs.includes('function plateLayout(') ? ['plateLayout', 'exclCells'] : [])];
 const api = new Function(names.map(grab).join('\n') + `\nreturn {${names.join(',')}};`)();
 const SA = Array.from({length: 8}, (_, i) => 50 * Math.pow(3, i));
 const ST = Array.from({length: 8}, (_, i) => 1000 / Math.pow(5, i));

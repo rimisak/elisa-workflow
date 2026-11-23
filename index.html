@@ -1828,9 +1828,18 @@ function parseLayout(wb, seriesST, seriesSA) {
 function layoutFor(layout, p) {
   return layout ? (layout.byPlate[p + 1] || layout.all || null) : null;
 }
+// The 12 names written to the plate's name row: the Layout sheet's curve names when it covers the plate, else the Names row.
+function plateNameRow(meta, p) {
+  const L = layoutFor(meta.layout, p);
+  if (!L) return meta.names[p] || [];
+  const a = L.slice(0, 12).map(sr => sr.name);
+  while (a.length < 12) a.push('');
+  return a;
+}
 function layoutCheck(layout, numPlates, nNames) {
   if (!layout) return [];
   const w = [...layout.warnings];
+  for (const [lab, sr] of [...Object.entries(layout.byPlate).map(([n, v]) => [`Plate ${n}`, v]), ['All plates', layout.all]]) if (sr && sr.length > 12) w.push(`Layout, ${lab}: ${sr.length} curves, only the first 12 are analysed per plate`);
   for (const n of Object.keys(layout.byPlate)) if (Number(n) > numPlates) w.push(`Layout: Plate ${n} has no plate file / Names row`);
   if (!layout.all) for (let p = 0; p < numPlates; p++) if (!layout.byPlate[p + 1]) w.push(`Layout: plate ${p + 1} has no block and no "All plates" block, so it uses the Names columns`);
   return w;
@@ -2492,7 +2501,7 @@ function plateSig(p, excl, std) {
 }
 
 function fitWorkerSource() {
-  const fns = [model4PL, solveGaussian, levenbergMarquardt, inverse4PL, exKey, layoutFor, plateLayout, exclCells, getSeries, estimateIC50,
+  const fns = [model4PL, solveGaussian, levenbergMarquardt, inverse4PL, exKey, layoutFor, uniqDoses, plateLayout, exclCells, getSeries, estimateIC50,
                fitBest4PL, fitImpact, clampED50, roundCon, ec50Gen, stdFitPoints, sampleChoicePoint, stdFitConfig, calculateConcentrations,
                plateEntryGen, suggestOutliers, suggestEdgeEffect];
   return `const OUTLIER = ${JSON.stringify(OUTLIER)};
@@ -2533,7 +2542,7 @@ function createFitPool(grid, meta, fc, maxWorkers) {
   const size = Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 4) - 1, maxWorkers || 8));
   const workers = [], idle = [], queue = [], running = new Map();
   let url = null, closed = false, nextId = 1;
-  const slim = {seriesST: meta.seriesST, seriesSA: meta.seriesSA, universalStd: meta.universalStd || null, conDiv: meta.conDiv, detectOutliers: meta.detectOutliers !== false};
+  const slim = {seriesST: meta.seriesST, seriesSA: meta.seriesSA, universalStd: meta.universalStd || null, conDiv: meta.conDiv, layout: meta.layout || null, detectOutliers: meta.detectOutliers !== false};
   const pump = () => {
     while (idle.length && queue.length) {
       const w = idle.pop(), job = queue.shift();
@@ -2676,13 +2685,22 @@ function aoaToSheet(data) {
 // ─── BUILD PROCESSED DATA SHEET ───────────────────────────────────────────────
 // Everything fitted for one plate (cacheable): rows for the sheet plus chart geometry.
 // A generator so the first run can report progress; buildDataSheet drains it synchronously.
+// Distinct doses of a plate's curves of one role, ascending: the plate's tested range for the charts and warnings.
+function uniqDoses(lay, role) {
+  const set = new Set();
+  for (const s of lay) if (s.role === role && s.doses) for (const d of s.doses) if (isFinite(d)) set.add(d);
+  return [...set].sort((a, b) => a - b);
+}
 function* plateEntryGen(grid, p, meta, fc, excl, logFn, stdOverride) {
   const {seriesST, seriesSA} = meta;
-  const series = getSeries(grid, p, excl);
-  const rawSeries = getSeries(grid, p);   // includes excluded wells, for the charts
-  const mkPts = (vals, xs, pred) => vals
-    .map((v,i)=>({x:xs[i], y:v, i}))
-    .filter(q=>q.y!==null&&isFinite(q.y)&&(!pred||pred(q)));
+  const series = getSeries(grid, p, excl, meta);
+  const rawSeries = getSeries(grid, p, null, meta);   // includes excluded wells, for the charts
+  const lay = plateLayout(grid, p, meta);
+  const custom = !!layoutFor(meta.layout, p);
+  // `col` = the series' position on the plate: its wells give each point's plate row and well label.
+  const mkPts = (vals, xs, col) => vals
+    .map((v,i)=>({x:xs[i], y:v, i, row: lay[col - 1].wells[i].row, label: lay[col - 1].wells[i].label}))
+    .filter(q=>q.y!==null&&isFinite(q.y)&&isFinite(q.x));
   const flag = (q, col) => {
     const key = exKey(p, col, q.i);
     return {...q, key, excluded: excl.has(key), suggested: false};
@@ -2701,7 +2719,7 @@ function* plateEntryGen(grid, p, meta, fc, excl, logFn, stdOverride) {
   for (let i = 0; i < ec50Fits.length; i++) {
     const f = ec50Fits[i];
     if (!f.isSample) continue;
-    const allPts = mkPts(rawSeries.get(f.name), seriesSA).map(q => flag(q, f.col));
+    const allPts = mkPts(rawSeries.get(f.name), rawSeries.doses.get(f.name) || seriesSA, f.col).map(q => flag(q, f.col));
     if (allPts.length === 0) continue;
     const c = sampleChoices[i] || {};
     samples.push({
@@ -2717,13 +2735,14 @@ function* plateEntryGen(grid, p, meta, fc, excl, logFn, stdOverride) {
   }
   const stdCol = rawSeries.colOf.get('standard');
   const stdAll = (stdCol == null || stdOverride) ? [] :
-    mkPts(rawSeries.get('standard'), seriesST).map(q => flag(q, stdCol));
+    mkPts(rawSeries.get('standard'), rawSeries.doses.get('standard') || seriesST, stdCol).map(q => flag(q, stdCol));
   const plateChart = {
     plateIndex: p,
     samples,
     std: {points: stdAll, params: stdParams, borrowed: !!stdOverride, range: stdRange},
-    axes: {seriesSA, seriesST},
+    axes: custom ? {seriesSA: uniqDoses(lay, 'sample'), seriesST: uniqDoses(lay, 'standard')} : {seriesSA, seriesST},
   };
+  for (const r of [ec50Row, conRow, choValRow, choDilRow]) while (r.length < 14) r.push('');   // fewer than 12 curves on the plate: keep p*14+c columns aligned
   return {ec50Row, conRow, choValRow, choDilRow, plateFit: {params: fittedParams, STindex}, plateChart};
 }
 
@@ -2736,7 +2755,7 @@ function buildDataSheet(grid, numPlates, meta, fc, logFn, excl, cache, stdFrom, 
 
   // Apply names to row 7 of grid
   for (let p=0; p<numPlates; p++) {
-    const plateNames = names[p] || [];
+    const plateNames = plateNameRow(meta, p);
     for (let c=0; c<12; c++) {
       grid[7][p*14+1+c] = plateNames[c] || '';
     }
@@ -3475,23 +3494,23 @@ function plateBlockHtml(pc) {
     for (const q of s.points) {
       if (!q.excluded && !q.suggested) continue;
       const ex = q.excluded;
-      const chip = `<button class="chip ${ex ? 'excluded' : 'suggested'}" ${only(s.name, ` data-key="${q.key}"` + (ex ? ' data-showexcl="1"' : ''))} title="${escapeXml(`${s.name} · ${'ABCDEFGH'[q.i]} · OD ${q.y.toFixed(3)} — click to show only this curve; click again to ${ex ? 'restore' : 'exclude'} the point`)}"><span class="chip-dot" style="background:${col}"></span>${escapeXml(s.name)} · Dilution ${Math.round(q.x * 100) / 100}</button>`;
+      const chip = `<button class="chip ${ex ? 'excluded' : 'suggested'}" ${only(s.name, ` data-key="${q.key}"` + (ex ? ' data-showexcl="1"' : ''))} title="${escapeXml(`${s.name} · ${(q.label || 'ABCDEFGH'[q.i])} · OD ${q.y.toFixed(3)} — click to show only this curve; click again to ${ex ? 'restore' : 'exclude'} the point`)}"><span class="chip-dot" style="background:${col}"></span>${escapeXml(s.name)} · Dilution ${Math.round(q.x * 100) / 100}</button>`;
       sections[ex ? 2 : 1].push(ex ? chip : `<span class="chip-wrap">${chip}${ignoreBtn(q.key)}</span>`);
     }
     for (const q of s.points) {
       if (q.excluded || q.suggested || !r.ignored.has(q.key)) continue;
-      sections[3].push(`<span class="chip-wrap"><button class="chip ignored" data-unignore="${q.key}" title="${escapeXml(`${s.name} · ${'ABCDEFGH'[q.i]} · OD ${q.y.toFixed(3)} — ignored suggestion; click to suggest it again`)}"><span class="chip-dot" style="background:${col}"></span>${escapeXml(s.name)} · Dilution ${Math.round(q.x * 100) / 100}</button></span>`);
+      sections[3].push(`<span class="chip-wrap"><button class="chip ignored" data-unignore="${q.key}" title="${escapeXml(`${s.name} · ${(q.label || 'ABCDEFGH'[q.i])} · OD ${q.y.toFixed(3)} — ignored suggestion; click to suggest it again`)}"><span class="chip-dot" style="background:${col}"></span>${escapeXml(s.name)} · Dilution ${Math.round(q.x * 100) / 100}</button></span>`);
     }
   });
   for (const q of pc.std.points) {
     if (!q.excluded && !q.suggested) continue;
     const ex = q.excluded;
-    const chip = `<button class="chip ${ex ? 'excluded' : 'suggested'}" data-k="${q.key}" title="${escapeXml(`Standard · ${'ABCDEFGH'[q.i]} · OD ${q.y.toFixed(3)} — click to ${ex ? 'restore' : 'exclude'}`)}"><span class="chip-dot" style="background:#1c1c1e"></span>Standard · Conc. ${Math.round(q.x * 100) / 100}</button>`;
+    const chip = `<button class="chip ${ex ? 'excluded' : 'suggested'}" data-k="${q.key}" title="${escapeXml(`Standard · ${(q.label || 'ABCDEFGH'[q.i])} · OD ${q.y.toFixed(3)} — click to ${ex ? 'restore' : 'exclude'}`)}"><span class="chip-dot" style="background:#1c1c1e"></span>Standard · Conc. ${Math.round(q.x * 100) / 100}</button>`;
     sections[ex ? 2 : 1].push(ex ? chip : `<span class="chip-wrap">${chip}${ignoreBtn(q.key)}</span>`);
   }
   for (const q of pc.std.points) {
     if (q.excluded || q.suggested || !r.ignored.has(q.key)) continue;
-    sections[3].push(`<span class="chip-wrap"><button class="chip ignored" data-unignore="${q.key}" title="${escapeXml(`Standard · ${'ABCDEFGH'[q.i]} · OD ${q.y.toFixed(3)} — ignored suggestion; click to suggest it again`)}"><span class="chip-dot" style="background:#1c1c1e"></span>Standard · Conc. ${Math.round(q.x * 100) / 100}</button></span>`);
+    sections[3].push(`<span class="chip-wrap"><button class="chip ignored" data-unignore="${q.key}" title="${escapeXml(`Standard · ${(q.label || 'ABCDEFGH'[q.i])} · OD ${q.y.toFixed(3)} — ignored suggestion; click to suggest it again`)}"><span class="chip-dot" style="background:#1c1c1e"></span>Standard · Conc. ${Math.round(q.x * 100) / 100}</button></span>`);
   }
   for (const n of fl.ignoredWarn) sections[3].push(`<span class="chip-wrap"><button class="chip ignored" data-warnunign="${p}|${escapeXml(n)}" title="Warnings for ${escapeXml(n)} are ignored; click to show them again">↺ ${escapeXml(n)}: warnings</button></span>`);
   const chips = ['Poorly fit curves', 'Suggested outliers', 'Already excluded points', 'Ignored suggestions &amp; warnings'].map((t, i) => i === 3 && !sections[3].length ? '' :
@@ -3911,9 +3930,10 @@ function acceptPlate(p) {
 // well-column of the plate that holds a sample or standard with a reading.
 function rowKeys(p, i) {
   const g = review.grid, out = [];
-  for (const s of plateLayout(g, p)) {
-    const w = s.wells[i];
-    if (s.name !== '' && w && typeof g[w.gr][w.gc] === 'number') out.push(exKey(p, s.c, i));
+  for (const sr of plateLayout(g, p, review.meta)) {
+    sr.wells.forEach((w, k) => {
+      if (w.row === i && sr.name !== '' && typeof g[w.gr][w.gc] === 'number') out.push(exKey(p, sr.c, k));
+    });
   }
   return out;
 }
@@ -4315,9 +4335,9 @@ function buildExcludedSheet() {
   const keys = [...r.excl].map(k => k.split('|').map(Number))
     .sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
   for (const [p, c, i] of keys) {
-    const ser = plateLayout(r.grid, p)[c - 1], well = ser.wells[i];
+    const ser = plateLayout(r.grid, p, r.meta)[c - 1], well = ser.wells[i];
     const name = String(r.grid[7][off(p) + c] ?? '');
-    const x = name === 'standard' ? r.meta.seriesST[i] : r.meta.seriesSA[i];
+    const x = ser.doses ? ser.doses[i] : (name === 'standard' ? r.meta.seriesST[i] : r.meta.seriesSA[i]);
     const od = r.grid[well.gr][well.gc];
     const aiWhy = r.aiReasons && r.aiReasons.get(exKey(p, c, i));
     const row = [p + 1, name, well.label, Math.round(x * 100) / 100,
@@ -4510,7 +4530,7 @@ async function runProcessing(saved) {
 
     // Names must be on the grid before series are keyed by sample name.
     for (let p = 0; p < numPlates; p++) {
-      const plateNames = meta.names[p] || [];
+      const plateNames = plateNameRow(meta, p);
       for (let c = 0; c < 12; c++) grid[7][p*14+1+c] = plateNames[c] || '';
     }
 

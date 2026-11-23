@@ -401,7 +401,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
     <div class="drop-zone meta-drop-zone" id="metaZone" onclick="browseMeta()" ondragover="onDragOver(event,'metaZone')" ondragleave="onDragLeave('metaZone')" ondrop="onDropMeta(event)">
       <div class="drop-zone-icon">📋</div>
       <div class="drop-zone-text" id="metaZoneText">Drop MetaData.xlsx here or click to browse</div>
-      <div class="drop-zone-sub">Contains sample names and dilution parameters. Call your standard column <b>standard</b> and empty wells <b>blank</b>.</div>
+      <div class="drop-zone-sub">Contains sample names and dilution parameters. Call your standard column <b>standard</b> and empty wells <b>blank</b>. Other plate arrangements go on the optional <b>Layout</b> sheet.</div>
     </div>
   </div>
   <div style="margin-top:8px;display:flex;gap:8px;align-items:center;justify-content:space-between">
@@ -502,7 +502,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers and sample names to Anthropic, with your own key and after you tick the consent box. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.78.0 &nbsp;·&nbsp; 23/11/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.78.1 &nbsp;·&nbsp; 23/11/2026</div>
 
 <script>
 'use strict';
@@ -1651,7 +1651,7 @@ function render384Pattern() {
   let body;
   if (!on) {
     body = plate96(30, true) + `<div style="font-size:12px;color:#6e6e73;margin-top:6px;line-height:1.7">${roleLegend}</div>
-      <div style="font-size:12px;color:#6e6e73">Each column is one dilution series: row A is the first (most concentrated) step, row H the most diluted. The fading colour shows the dilution. This is the usual layout; the metadata <i>Names</i> sheet says which column holds what, so name the standard column <b>standard</b> and empty wells <b>blank</b>.</div>`;
+      <div style="font-size:12px;color:#6e6e73">Each column is one dilution series: row A is the first (most concentrated) step, row H the most diluted. The fading colour shows the dilution. This is the usual layout; the metadata <i>Names</i> sheet says which column holds what, so name the standard column <b>standard</b> and empty wells <b>blank</b>. For anything else (replicates, a standard along a row, 12-point series, reversed dilutions) describe the plate on the optional <i>Layout</i> sheet of the metadata workbook.</div>`;
   } else {
     const cs = 22, x0 = 22, y0 = 20;
     let svg = `<svg viewBox="0 0 ${x0 + 24 * cs + 4} ${y0 + 16 * cs + 4}" style="width:100%;max-width:560px;display:block" role="img" aria-label="384-well plate: each well coloured by its subplate, with the dilution gradient; blank columns pale, standard columns outlined">`;
@@ -5194,7 +5194,7 @@ const TOUR_STEPS = [
   {view: 'setup', enter: () => { const d = document.querySelector('#pattern384 details'); if (d) d.open = true; }, target: '#pattern384', title: '1 · Plate Layout example',
    body: '<p>Shows how a plate is expected to be laid out: a <b>blank</b> column, the <b>samples</b> and the <b>standard</b>, each column a dilution series from row A (strongest) down to row H.</p><p>Switch to <b>384-well</b> to see how one 384-well plate is split into four 96-well subplates (A–D). Open or close this block as you like; the app remembers your choice.</p>'},
   {view: 'setup', target: tourCard('metaZone'), title: '1 · Metadata workbook',
-   body: '<p>Holds the sample names for every plate, the standard and sample dilution series, and optional fit bounds.</p><p><b>Download Metadata Template File</b> builds a matching blank workbook for your own plates.</p>'},
+   body: '<p>Holds the sample names for every plate, the standard and sample dilution series, and optional fit bounds.</p><p><b>Download Metadata Template File</b> builds a matching blank workbook for your own plates. Its optional <b>Layout</b> sheet describes custom plate arrangements well by well.</p>'},
   {view: 'setup', target: tourCard('subtractBgChk'), title: '2 · Analysis options',
    body: '<p><b>Background subtraction</b> replaces each well by signal − reference read (here 450 − 570 nm) before anything is fitted.</p><p><b>Detect outliers</b> adds suggestions for points to exclude; nothing is removed until you decide.</p>'},
   {view: 'setup', target: '#processBtn', title: '2 · Process',

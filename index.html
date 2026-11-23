@@ -127,6 +127,8 @@ h1{font-size:20px;font-weight:600;letter-spacing:-.3px}
 /* Per-plate charts */
 .plate-charts-block{margin-bottom:18px;padding:10px 12px;border-radius:10px;border:2px solid transparent;max-height:85vh;overflow-y:auto;overscroll-behavior:contain}
 .next-bar{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;height:24px;margin:6px 0;padding:0;border:1px solid #c7c7cc;border-radius:6px;background:#f2f2f7;color:#1c1c1e;font:600 12px inherit;font-family:inherit;cursor:pointer}
+.res-table .warn-row td{font-size:12px;color:#9a5b00;background:#fff4e0;text-align:center}
+.res-table .warn-row th{color:#9a5b00}
 .res-note{font-size:12px;color:#6c6c70;margin-top:4px}
 .next-bar:hover{background:#e5e5ea}
 .next-bar:disabled{color:#6c6c70;background:#f2f2f7;cursor:default;opacity:.7}
@@ -492,7 +494,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers and sample names to Anthropic, with your own key and after you tick the consent box. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.64.0 &nbsp;·&nbsp; 23/11/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.64.1 &nbsp;·&nbsp; 23/11/2026</div>
 
 <script>
 'use strict';
@@ -3154,8 +3156,11 @@ function scaleColor(vals, v) {
   return `background:rgb(${c.join(',')})`;
 }
 
-// Reported concentration of a sample: '< x' / '> x' when it lies outside the standard curve's reliable range.
-function limitedCon(s, con) { return s && s.limit && s.limitCon != null ? `${s.limit} ${s.limitCon}` : con; }
+// Warning text for a sample outside the standard curve's reliable range (the concentration itself stays numeric).
+function limitWarning(s) {
+  if (!s || !s.limit) return '';
+  return s.limit === '<' ? `Below the standard curve's range: at most ${s.limitCon}` : `Above the standard curve's range: at least ${s.limitCon}`;
+}
 function resultsTableHtml(p) {
   const {ec50Rows, conRows} = review.analysis, grid = review.grid;
   const cols = [];
@@ -3163,15 +3168,15 @@ function resultsTableHtml(p) {
     const name = String(grid[7][p * 14 + c] ?? '').trim();
     if (!name || /^(blank|standard)$/i.test(name)) continue;
     const s = (review.analysis.plateCharts[p] || {samples: []}).samples.find(q => q.name === name);
-    cols.push({name, ed: ec50Rows[p * 14 + c], con: conRows[p * 14 + c], shown: limitedCon(s, conRows[p * 14 + c])});
+    cols.push({name, ed: ec50Rows[p * 14 + c], con: conRows[p * 14 + c], warn: limitWarning(s)});
   }
   if (!cols.length) return '';
   const eds = cols.map(x => x.ed), cons = cols.map(x => x.con);
-  const td = (v, all, shown = v) => `<td style="${scaleColor(all, v)}">${shown == null || shown === '' ? '' : escapeXml(String(shown))}</td>`;
-  const anyLimit = cols.some(x => x.shown !== x.con);
+  const td = (v, all) => `<td style="${scaleColor(all, v)}">${v == null || v === '' ? '' : escapeXml(String(v))}</td>`;
+  const anyWarn = cols.some(x => x.warn);
   return `<table class="res-table"><thead><tr><th></th>${cols.map(x => `<th>${escapeXml(x.name)}</th>`).join('')}</tr></thead><tbody>
     <tr><th>ED50</th>${cols.map(x => td(x.ed, eds)).join('')}</tr>
-    <tr><th>Conc. (${escapeXml((review && review.meta && review.meta.outUnit) || 'µg/mL')})</th>${cols.map(x => td(x.con, cons, x.shown)).join('')}</tr></tbody></table>${anyLimit ? '<div class="res-note">&lt; below / &gt; above the standard curve\'s reliable range (5–95 % of its span, or every reading above 1.5 OD): the concentration is only a bound.</div>' : ''}`;
+    <tr><th>Conc. (${escapeXml((review && review.meta && review.meta.outUnit) || 'µg/mL')})</th>${cols.map(x => td(x.con, cons)).join('')}</tr>${anyWarn ? `<tr class="warn-row"><th>Warning</th>${cols.map(x => `<td title="${escapeXml(x.warn)}">${x.warn ? '⚠ ' + escapeXml(x.warn.startsWith('Below') ? 'below range' : 'above range') : ''}</td>`).join('')}</tr>` : ''}</tbody></table>${anyWarn ? '<div class="res-note">⚠ = outside the standard curve\'s reliable range (5–95 % of its span, or every reading above 1.5 OD); hover for the bound. The concentration shown is not reliable.</div>' : ''}`;
 }
 
 // Samples whose curve fit is poor right now: failed fit, R² below FLAG.MIN_R2, or ED50/slope at a fit bound.
@@ -3981,7 +3986,7 @@ function buildResultsTableSheet() {
   // 384-well subplates are named "<file> · Subplate X" in ID1: show the letter in its own column.
   const subLetter = p => (plateIdValue(r.grid, p, 1).match(/ · Subplate ([A-D])$/) || [])[1];
   const has384 = Array.from({length: r.numPlates}, (_, p) => subLetter(p)).some(Boolean);
-  const data = [['ID1', 'ID2', 'ID3', ...(has384 ? ['Subplate'] : []), 'Sample Name', 'ED50', `Concentration (${r.meta.outUnit || 'µg/mL'})`, 'Standard curve']
+  const data = [['ID1', 'ID2', 'ID3', ...(has384 ? ['Subplate'] : []), 'Sample Name', 'ED50', `Concentration (${r.meta.outUnit || 'µg/mL'})`, 'Standard curve', 'Warning']
     .map(h => ({ v: h, t: 's', s: hs }))];
   for (let p = 0; p < r.numPlates; p++) {
     const ids = [1, 2, 3].map(n => plateIdValue(r.grid, p, n));
@@ -3991,12 +3996,12 @@ function buildResultsTableSheet() {
       if (!name || name.toLowerCase() === 'blank' || name.toLowerCase() === 'standard') continue;
       const from = r.analysis.plateCharts[p].std.from;
       const smp = r.analysis.plateCharts[p].samples.find(q => q.name === name);
-      const row = [...ids, name, ec50Rows[p * 14 + c], limitedCon(smp, conRows[p * 14 + c]), from != null ? `plate ${from + 1}` : 'own plate'];
+      const row = [...ids, name, ec50Rows[p * 14 + c], conRows[p * 14 + c], from != null ? `plate ${from + 1}` : 'own plate', limitWarning(smp)];
       data.push(row.map(v => ({ v: v == null ? '' : v, t: typeof v === 'number' ? 'n' : 's' })));
     }
   }
   const ws = aoaToSheet(data);
-  ws['!cols'] = [{ wch: 8 }, { wch: 12 }, { wch: 28 }, ...(has384 ? [{ wch: 9 }] : []), { wch: 16 }, { wch: 10 }, { wch: 20 }, { wch: 14 }];
+  ws['!cols'] = [{ wch: 8 }, { wch: 12 }, { wch: 28 }, ...(has384 ? [{ wch: 9 }] : []), { wch: 16 }, { wch: 10 }, { wch: 20 }, { wch: 14 }, { wch: 46 }];
   return ws;
 }
 

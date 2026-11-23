@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Working rules for every change
 
-- **Update the footer on every change.** The page footer in `index.html` (`.page-footer`, near the end of the markup) reads `Kasimir Reich · v<version> · <DD/MM/YYYY>`. Set the date to today's date and bump the version in the same edit. Version scheme: `MAJOR.MINOR.PATCH` — patch for fixes and tweaks, minor for new features, major for breaking changes to the workflow or output layout. Current: v1.64.0
+- **Update the footer on every change.** The page footer in `index.html` (`.page-footer`, near the end of the markup) reads `Kasimir Reich · v<version> · <DD/MM/YYYY>`. Set the date to today's date and bump the version in the same edit. Version scheme: `MAJOR.MINOR.PATCH` — patch for fixes and tweaks, minor for new features, major for breaking changes to the workflow or output layout. Current: v1.64.1
 - **Commit after each edit.** When a change is finished, commit it straight away (small, focused commits; message explains the why). Don't let edits pile up uncommitted.
 
 ## What this is
@@ -83,7 +83,7 @@ Processing shows a progress bar with percentage and an ETA (pace so far). Fittin
 
 ## Detection limits
 
-`calculateConcentrations` gives every sample a `limit`: `'<'` when its chosen OD is at or below 5 % of the standard curve's fitted span, `'>'` at or above 95 % or when every reading is above 1.5 OD (`sampleChoicePoint` → `over`). `limitCon` is the bound reported: the concentration at the 5 % edge (below) or the computed value (above, a minimum). The numeric `conRow` (colour scales, Data sheet) is unchanged; the review table and the Results sheet show `< x` / `> x` through `limitedCon`. A flat sample (OD range under `FLAG.MIN_RANGE`) with `'<'` gets a `nosignal` flag and so lands in Needs review. A flat or missing standard has no range, so nothing is limited there. No user-set LOD yet.
+`calculateConcentrations` gives every sample a `limit`: `'<'` when its chosen OD is at or below 5 % of the standard curve's fitted span, `'>'` at or above 95 % or when every reading is above 1.5 OD (`sampleChoicePoint` → `over`). `limitCon` is the bound reported: the concentration at the 5 % edge (below) or the computed value (above, a minimum). The numeric `conRow` (colour scales, Data sheet) is unchanged; the concentration stays numeric everywhere and `limitWarning` text goes into a separate Warning row (review table) and a Warning column (Results sheet). A flat sample (OD range under `FLAG.MIN_RANGE`) with `'<'` gets a `nosignal` flag and so lands in Needs review. A flat or missing standard has no range, so nothing is limited there. No user-set LOD yet.
 
 ## Ignoring suggested outliers
 

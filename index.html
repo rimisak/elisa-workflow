@@ -2202,14 +2202,19 @@ function stdFitPoints(vals, seriesST) {
 function sampleChoicePoint(vals, ceil, doses) {
   if (!(ceil > 0)) ceil = 1.5;
   // "Least diluted" = lowest dilution factor; without doses (or for the default layout) that is the first well.
+  // Replicates (wells sharing a dose) are read as their mean; an excluded / empty replicate simply drops out.
   const order = vals.map((_, i) => i);
   if (doses) order.sort((a, b) => (doses[a] - doses[b]) || (a - b));
   let last = order[0] || 0;
-  for (const i of order) {
-    const v = vals[i];
-    if (v === null || !isFinite(v)) continue;
-    last = i;
-    if (v <= ceil) return {y:v, i};
+  for (let k = 0; k < order.length; ) {
+    const grp = [order[k]];
+    while (doses && k + grp.length < order.length && doses[order[k + grp.length]] === doses[grp[0]]) grp.push(order[k + grp.length]);
+    k += grp.length;
+    const ok = grp.filter(i => vals[i] !== null && isFinite(vals[i]));
+    if (!ok.length) continue;
+    last = ok[0];
+    const v = ok.length === 1 ? vals[ok[0]] : ok.reduce((t, i) => t + vals[i], 0) / ok.length;
+    if (v <= ceil) return {y:v, i:ok[0]};
   }
   return {y:ceil, i:last, over:true};   // every reading above the ceiling: the value is a stand-in
 }
@@ -2366,8 +2371,13 @@ function suggestOutliers(pts, fit, fc, isStd, ceil) {
     let impact = Infinity;
     const rest = pts.filter(p => !edge.includes(p));
     const live = pts.filter(p => !p.excluded).sort((a, b) => (a.x - b.x) || (a.i - b.i));
-    const choice = isStd ? null : live.find(p => p.y <= ceil);
-    if (fit && rest.length >= OUTLIER.MIN_POINTS - 1 && !(choice && edge.includes(choice))) {
+    // the reading a sample is interpolated from: the lowest dose whose mean reading is within range (replicates share a dose)
+    let choice = null;
+    if (!isStd) for (const x of [...new Set(live.map(p => p.x))]) {
+      const g = live.filter(p => p.x === x);
+      if (g.reduce((t, p) => t + p.y, 0) / g.length <= ceil) { choice = g; break; }
+    }
+    if (fit && rest.length >= OUTLIER.MIN_POINTS - 1 && !(choice && choice.some(p => edge.includes(p)))) {
       try { impact = fitImpact(fit, fitBest4PL(rest.map(p => p.x), rest.map(p => p.y), fc, fit), isStd); } catch(_) {}
     }
     for (const q of edge) out.push({key: q.key, impact});

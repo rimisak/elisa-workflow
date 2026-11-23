@@ -84,5 +84,20 @@ const base = {seriesSA: SA, seriesST: ST, conDiv: 1000, universalStd: null};
   check(api.suggestEdgeEffect(pts([0, 0, 0, 0, 0, 0, 0, 0], dose, fall)).length === 0, 'edge rule: points across one row have no G/H wells');
 }
 
+// 4. Replicates are read as their mean at the chosen dose; an excluded replicate drops out of the mean.
+{
+  const d = [50, 50, 150, 150, 450, 450];
+  const v = [2.0, 1.8, 1.0, 1.2, 0.5, 0.5];
+  const c = api.sampleChoicePoint(v, 1.5, d);
+  check(c.y === 1.1 && c.i === 2 && !c.over, `replicates at one dose: mean ${c.y} of 1.0 and 1.2`);
+  const c2 = api.sampleChoicePoint([2.0, 1.8, null, 1.2, 0.5, 0.5], 1.5, d);
+  check(c2.y === 1.2, 'an excluded replicate leaves the other reading');
+  const c3 = api.sampleChoicePoint([2.0, 1.0, 1.0, 1.0, 0.5, 0.5], 1.5, d);
+  check(c3.y === 1.5 && !c3.over, 'a mean exactly at the ceiling is still inside');
+  const c4 = api.sampleChoicePoint([2.0, 2.2, 1.9, 2.0, 1.8, 1.8], 1.5, d);
+  check(c4.over && c4.y === 1.5, 'every dose above the ceiling: stand-in at the ceiling');
+  check(api.sampleChoicePoint([2.0, 1.0, 0.5], 1.5).i === 1, 'no doses given: first reading at or below the ceiling, as before');
+}
+
 console.log(failed ? `\n${failed} check(s) failed` : '\nall layout checks passed');
 process.exit(failed ? 1 : 0);

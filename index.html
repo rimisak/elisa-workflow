@@ -141,12 +141,6 @@ h1{font-size:20px;font-weight:600;letter-spacing:-.3px}
 .info-i:hover .info-pop,.info-i:focus .info-pop{display:block}
 .chart-key{font-size:12px;color:#6e6e73;margin-top:6px;line-height:1.6}
 .chart-key svg{vertical-align:middle;margin-right:4px}
-.curve-stepper{position:relative;display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:18px 0 12px;padding-right:38px !important;padding:10px 14px;background:#eef5ff;border:1px solid #bcd7ff;border-radius:12px;font-size:13px;color:#1d1d1f}
-.curve-stepper .cs-x{position:absolute;top:6px;right:10px;background:none;border:none;font-size:20px;line-height:1;color:#0a58ca;cursor:pointer}
-.curve-stepper .cs-title{font-weight:700}
-.curve-stepper .cs-status{color:#0a58ca;font-weight:600}
-.curve-stepper .cs-help{flex-basis:100%;font-size:12px;color:#48484a}
-.curve-stepper .btn{font-size:13px}
 .chart-legend{display:flex;flex-wrap:wrap;gap:6px 16px;margin-bottom:8px}
 .chart-legend.legend-below{margin:10px 0 8px}
 .legend-item{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#3a3a3c}
@@ -497,7 +491,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers and sample names to Anthropic, with your own key and after you tick the consent box. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.63.0 &nbsp;·&nbsp; 23/11/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.63.1 &nbsp;·&nbsp; 23/11/2026</div>
 
 <script>
 'use strict';
@@ -3280,14 +3274,6 @@ function plateBlockHtml(pc) {
       <div class="chart-card"><div class="chart-title">Standard curve &amp; interpolation${pc.std.from != null ? ` (plate ${pc.std.from + 1}'s standard)` : ''}<span class="info-i" tabindex="0">i<span class="info-pop"><b>How the concentration is chosen.</b> For each sample the least-diluted reading with OD ≤ 1.5 is used (higher ODs are too close to saturation). That OD is read off the standard curve and multiplied by the sample's dilution factor at that reading. If every reading is above 1.5, OD 1.49 at the last dilution is assumed. Reported values never fall below 0.01.</span></span></div>${renderStandardChart(pc)}<div class="chart-key"><svg width="22" height="12"><polyline points="1,2 11,2 11,12" fill="none" stroke="#8e8e93" stroke-width="1.5" stroke-dasharray="2 2"/></svg>Dashed line = the reading chosen for that sample (horizontal), read down to its concentration on the standard curve (vertical)</div></div>
     </div>
     ${nextBar}
-    ${pc.samples.length > 1 && (!stepperDismissed() || tour) ? (() => {
-      const k = pc.samples.findIndex(s => !isHidden(pc, s)), one = nHid === pc.samples.length - 1 && k >= 0;
-      return `<div class="curve-stepper"><button class="cs-x" data-act="dismissStepper" aria-label="Hide this box" title="Hide this box (the ↑ ↓ keys keep working)">×</button><span class="cs-title">Look at one curve at a time</span>
-        <button class="btn btn-black btn-sm" data-act="curvePrev">▲ Previous curve <kbd class="keycap">↑</kbd></button>
-        <button class="btn btn-black btn-sm" data-act="curveNext">▼ Next curve <kbd class="keycap">↓</kbd></button>
-        <span class="cs-status">${one ? `Showing curve ${k + 1} of ${pc.samples.length}: ${escapeXml(pc.samples[k].name)}` : `Showing all ${pc.samples.length - nHid} curves`}</span>
-        <span class="cs-help">Use the buttons or the <b>↑</b> / <b>↓</b> arrow keys on your keyboard. Each press hides all other sample curves and shows only the next one; after the last curve, all curves are shown again. (<b>←</b> / <b>→</b> switch between plates.)</span></div>`;
-    })() : ''}
     <div class="chart-legend legend-below">${legend}</div>
     <div class="chip-secs">${chips}</div>
     <div class="res-wrap">${resultsTableHtml(p)}</div>
@@ -3860,10 +3846,6 @@ document.addEventListener('click', e => {
   switch (act.dataset.act) {
     case 'excludeSuggested': setAllExclusions(ex => new Set([...ex, ...review.suggested])); break;
     case 'clearExcl': setAllExclusions(() => new Set()); break;
-    case 'dismissStepper':
-      try { localStorage.setItem('elisaStepperDismissed', '1'); } catch (e) {}
-      document.querySelectorAll('.curve-stepper').forEach(el => el.remove());
-      break;
     case 'toDownload':
       setSection('secReview', false); setSection('secDownload', true);
       requestAnimationFrame(() => document.getElementById('secDownload').scrollIntoView({block: 'start', behavior: 'smooth'}));
@@ -4797,7 +4779,6 @@ async function tourRun() {
   if (!review) throw new Error('Processing did not finish');
 }
 // Current plate: the first one, or (with `flagged`) the first plate that still has something to look at.
-function stepperDismissed() { try { return localStorage.getItem('elisaStepperDismissed') === '1'; } catch (e) { return false; } }
 function tourGoPlate(flagged) {
   const r = review; if (!r) return;
   const ok = q => r.analysis.plateCharts[q];
@@ -4833,8 +4814,8 @@ const TOUR_STEPS = [
    body: '<p>The plate title is built from the three optional <b>ID fields</b> of the plate reader export (<i>ID1 · ID2 · ID3</i>). Use them to put any extra information about a plate into its title, such as the assay, the date or a remark.</p><p>On the sample plates, ID1 names the issue, ID2 says what is wrong in the data and ID3 suggests what to do, so you can see what each plate is meant to show.</p>'},
   {view: 'review', enter: () => tourGoPlate(false), target: tourPlate('.plate-charts-row'), title: '3 · Curves and ED50',
    body: '<p><b>Left:</b> each sample\'s dose–response with its fitted curve and ED50.</p><p><b>Right:</b> the standard curve, with the sample readings interpolated onto it.</p><p>Click a legend entry to hide a curve, shift-click to show only that one.</p>'},
-  {view: 'review', enter: () => { if (stepperDismissed()) renderReview(); }, target: tourPlate('.curve-stepper'), title: '3 · One curve at a time',
-   body: '<p>Step through this plate\'s sample curves one by one with the <b>▲ ▼</b> buttons or the <kbd>↑</kbd> <kbd>↓</kbd> keys. Past the last curve all curves are shown again.</p><p>The <b>i</b> next to a chart title explains ED50 and how the concentration is chosen.</p>'},
+  {view: 'review', target: () => [...document.querySelectorAll('#reviewList .plate-charts-block.current .next-bar')].pop(), title: '3 · One curve at a time',
+   body: '<p>Step through this plate\'s sample curves one by one with the <b>Previous / Next sample</b> buttons above and below the charts or the <kbd>↑</kbd> <kbd>↓</kbd> keys. Past the last curve all curves are shown again; <kbd>←</kbd> <kbd>→</kbd> switch between plates.</p><p>The <b>i</b> next to a chart title explains ED50 and how the concentration is chosen.</p>'},
   {view: 'review', target: tourPlate('.res-wrap'), title: '3 · Results table',
    body: '<p>The fitted values and interpolated concentrations for every sample on this plate. They update immediately whenever you change anything above.</p>'},
   {view: 'review', enter: () => tourGoPlate(true), target: tourPlate('.chip-secs'), title: '3 · Outliers',

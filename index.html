@@ -502,7 +502,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers and sample names to Anthropic, with your own key and after you tick the consent box. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.77.0 &nbsp;·&nbsp; 23/11/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.78.0 &nbsp;·&nbsp; 23/11/2026</div>
 
 <script>
 'use strict';
@@ -693,11 +693,17 @@ function textSig(t) {
   for (let i = 0; i < t.length; i++) h = ((h << 5) + h + t.charCodeAt(i)) | 0;
   return t.length + ':' + (h >>> 0);
 }
+// A plate's custom layout (Layout sheet block) as a short signature, '' for the Names-column default. A plate whose
+// layout changed keeps none of its exclusions: the keys (series position | well index) would point at other wells.
+function layoutSig(meta, p) {
+  const L = layoutFor(meta.layout, p);
+  return L ? textSig(JSON.stringify(L)) : '';
+}
 function remapSession(sess, files) {
   if (!sess || !sess.files) return sess;  // saved before plates were tracked by file: plate numbers as they are
-  const old = new Map(sess.files.map((f, i) => [f.name, {i, sig: f.sig}]));
+  const old = new Map(sess.files.map((f, i) => [f.name, {i, sig: f.sig, lay: f.lay || ''}]));
   const map = {};  // old plate index -> new plate index, for plates whose file is unchanged
-  files.forEach((f, p) => { const o = old.get(f.name); if (o && o.sig === f.sig) map[o.i] = p; });
+  files.forEach((f, p) => { const o = old.get(f.name); if (o && o.sig === f.sig && o.lay === (f.lay || '')) map[o.i] = p; });
   const key = k => { const j = k.indexOf('|'), n = map[k.slice(0, j)]; return n == null ? null : n + k.slice(j); };
   const keys = a => (a || []).map(key).filter(k => k != null);
   const stdFrom = {};
@@ -4569,6 +4575,7 @@ async function runProcessing(saved) {
     log('Fitting curves and calculating results...', 'info');
     prog.set(5, 'Fitting curves…');
     await new Promise(r => setTimeout(r, 10));
+    files.forEach((f, p) => { const l = layoutSig(meta, p); if (l) f.lay = l; });
     // A saved session is mapped onto these plates first, so its exclusions and borrowed standards are
     // already part of the first fit instead of triggering a second refit afterwards.
     if (saved) {

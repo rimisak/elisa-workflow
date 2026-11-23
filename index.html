@@ -502,7 +502,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers and sample names to Anthropic, with your own key and after you tick the consent box. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.72.2 &nbsp;·&nbsp; 23/11/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.73.0 &nbsp;·&nbsp; 23/11/2026</div>
 
 <script>
 'use strict';
@@ -914,7 +914,13 @@ function updateMetaInfo() {
     }
     h += `<details ${pairOpen ? 'open' : ''} ontoggle="pairOpen=this.open"><summary style="cursor:pointer;font-weight:600">Which plate belongs to which Names row</summary><div>Plates are matched in file-name order (numbers sorted naturally: 2 before 10), top Names row first.</div>${rows.join('')}</details>`;
   }
-  h += metaCheck(meta.names).map(m => `<div style="color:#b26a00">⚠ ${escapeXml(m)}</div>`).join('');
+  const nPlates = Math.max(csvFiles.length, meta.names.length);
+  if (meta.layout) {
+    const first = meta.layout.all || meta.layout.byPlate[Object.keys(meta.layout.byPlate)[0]];
+    const nB = Object.keys(meta.layout.byPlate).length + (meta.layout.all ? 1 : 0);
+    h += `<details><summary style="cursor:pointer;font-weight:600">Custom plate layout (${nB} block${nB === 1 ? '' : 's'})</summary>${first ? renderLayoutMap(first) : ''}</details>`;
+  }
+  h += [...metaCheck(meta.names), ...layoutCheck(meta.layout, nPlates)].map(m => `<div style="color:#b26a00">⚠ ${escapeXml(m)}</div>`).join('');
   box.innerHTML = h;
 }
 function clearMeta() {
@@ -1125,6 +1131,17 @@ function buildTemplateWorkbook(numPlates, plateLabel = p => `plate ${p+1} - dXX 
   const wsSet = XLSX.utils.aoa_to_sheet(setData);
   wsSet['!cols'] = [{wch:34},{wch:14},{wch:14},{wch:14}];
   XLSX.utils.book_append_sheet(wb, wsSet, ADV_SHEET);
+
+  // Layout sheet (optional): empty well map for all plates; fill it to override the Names columns (see parseLayout).
+  const layData = [['All plates'], ...'ABCDEFGH'.split('').map(l => [l, ...Array(12).fill('')])];
+  layData.push([]);
+  layData.push(['Optional. Describe where every sample, the standard and the blanks sit on the plate; leave the map empty to use the Names sheet.']);
+  layData.push(['One block per plate: a row reading "Plate 3" (or "All plates" for every plate) followed by rows A-H. Wells with the same name form one curve.']);
+  layData.push(['A cell is "name" or "name@dose" (dilution factor for a sample, concentration for the standard), e.g. S1@50, standard@1000, blank.']);
+  layData.push(['Without @dose the wells of a curve take the Dilutions-sheet series in reading order (left to right, top to bottom). Replicates need an explicit @dose.']);
+  const wsLay = XLSX.utils.aoa_to_sheet(layData);
+  wsLay['!cols'] = [{wch:14}, ...Array(12).fill({wch:12})];
+  XLSX.utils.book_append_sheet(wb, wsLay, LAYOUT_SHEET);
 
   // Required cells in yellow, optional blocks in grey. (Name cells B–M are left unfilled on purpose:
   // a fill there is read as the sample colour.)
@@ -1744,6 +1761,97 @@ function subtractBackground(grid, numPlates) {
 // "Settings" sheet: rows Bottom / Top / IC50 / Hill, columns Lower Bound / Initial Guess / Upper Bound.
 // Missing sheet, row or unusable numbers fall back to DEFAULT_FIT (per parameter).
 const FIT_PARAMS = ['bottom', 'top', 'ic50', 'hill'];
+// ─── CUSTOM LAYOUT (optional "Layout" sheet in the metadata workbook) ────────────────────────────────────
+// A well map per plate: a row whose column A reads "Plate 3" (or "All plates") followed by 8 rows (A-H) of 12 cells
+// (columns B-M). A cell is "name" or "name@dose" (dose = dilution factor for samples, concentration for the
+// standard; a decimal comma is fine); empty = unused. Wells sharing a name form one series, read in row-major order.
+// Without "@dose" the k-th well of a series takes the k-th value of the Dilutions-sheet series (sample / standard);
+// replicates therefore need an explicit dose. "standard" and "blank…" are matched ignoring case.
+// Returns null when there is no (non-empty) Layout sheet, else {byPlate: {n: series[]}, all: series[]|null, warnings}.
+// series: {name, role: 'sample'|'standard'|'blank', cells: [{row, col, dose}]}   (row 0-7 = A-H, col 0-11)
+const LAYOUT_SHEET = 'Layout';
+function parseLayout(wb, seriesST, seriesSA) {
+  const ws = wb.Sheets[LAYOUT_SHEET];
+  if (!ws) return null;
+  const rows = XLSX.utils.sheet_to_json(ws, {header: 1, defval: ''});
+  const out = {byPlate: {}, all: null, warnings: []};
+  let any = false;
+  for (let r = 0; r < rows.length; r++) {
+    const m = String(rows[r][0] == null ? '' : rows[r][0]).trim().match(/^(?:plate\s*(\d+)|all(?:\s+plates)?)$/i);
+    if (!m) continue;
+    const label = m[1] ? `Plate ${m[1]}` : 'All plates';
+    const groups = new Map();   // key -> series
+    for (let i = 0; i < 8; i++) {
+      const row = rows[r + 1 + i] || [];
+      for (let j = 0; j < 12; j++) {
+        const raw = row[j + 1];
+        const txt = raw == null ? '' : String(raw).trim();
+        if (!txt) continue;
+        const [nm, ...rest] = txt.split('@');
+        let name = nm.trim(), dose = null;
+        if (rest.length) {
+          dose = Number(rest.join('@').trim().replace(',', '.'));
+          if (!isFinite(dose) || dose <= 0) { out.warnings.push(`${label}, well ${'ABCDEFGH'[i]}${j + 1}: "${txt}" has no valid dose after "@"`); dose = null; }
+        }
+        const low = name.toLowerCase();
+        const role = low === 'standard' ? 'standard' : (low.startsWith('blank') ? 'blank' : 'sample');
+        if (role === 'standard') name = 'standard'; else if (role === 'blank') name = 'blank' + name.slice(5);
+        if (!name) continue;
+        if (!groups.has(name)) groups.set(name, {name, role, cells: []});
+        groups.get(name).cells.push({row: i, col: j, dose});
+      }
+    }
+    const series = [...groups.values()];
+    for (const sr of series) {
+      const base = sr.role === 'standard' ? seriesST : seriesSA;
+      sr.cells.forEach((cell, k) => {
+        if (sr.role === 'blank') return;
+        if (cell.dose == null) {
+          if (k < base.length) cell.dose = base[k];
+          else out.warnings.push(`${label}, "${sr.name}": well ${k + 1} needs an explicit dose ("${sr.name}@value"), the Dilutions sheet only defines ${base.length} steps`);
+        }
+      });
+      if (sr.role !== 'blank' && sr.cells.length < 3) out.warnings.push(`${label}, "${sr.name}": only ${sr.cells.length} well(s), a curve needs at least 3`);
+    }
+    if (!series.length) continue;   // empty block (the template): ignored
+    any = true;
+    if (!series.some(sr => sr.role === 'standard')) out.warnings.push(`${label}: no well named "standard"`);
+    if (m[1]) {
+      const n = Number(m[1]);
+      if (out.byPlate[n]) out.warnings.push(`${label} is defined twice, the first block is used`); else out.byPlate[n] = series;
+    } else if (out.all) out.warnings.push('"All plates" is defined twice, the first block is used');
+    else out.all = series;
+  }
+  return any ? out : null;
+}
+// Plates without their own block use "All plates"; with neither, the Names columns apply (default layout).
+function layoutFor(layout, p) {
+  return layout ? (layout.byPlate[p + 1] || layout.all || null) : null;
+}
+function layoutCheck(layout, numPlates, nNames) {
+  if (!layout) return [];
+  const w = [...layout.warnings];
+  for (const n of Object.keys(layout.byPlate)) if (Number(n) > numPlates) w.push(`Layout: Plate ${n} has no plate file / Names row`);
+  if (!layout.all) for (let p = 0; p < numPlates; p++) if (!layout.byPlate[p + 1]) w.push(`Layout: plate ${p + 1} has no block and no "All plates" block, so it uses the Names columns`);
+  return w;
+}
+// Mini plate map of a layout: sample series in rotating colours, standard orange, blank grey.
+function renderLayoutMap(series, cs = 22) {
+  const pal = ['#007aff', '#34c759', '#af52de', '#ff2d55', '#5ac8fa', '#a2845e', '#5856d6', '#30b0c7'];
+  let svg = `<svg viewBox="0 0 ${28 + 12 * cs} ${8 * cs + 22}" style="width:100%;max-width:420px;display:block" role="img" aria-label="Plate layout map">`;
+  for (let j = 0; j < 12; j++) svg += `<text x="${28 + j * cs + cs / 2}" y="12" text-anchor="middle" font-size="9" fill="#6c6c70">${j + 1}</text>`;
+  for (let i = 0; i < 8; i++) {
+    svg += `<text x="20" y="${22 + i * cs + cs / 2 + 3}" text-anchor="end" font-size="9" fill="#6c6c70">${'ABCDEFGH'[i]}</text>`;
+    for (let j = 0; j < 12; j++) svg += `<circle cx="${28 + j * cs + cs / 2}" cy="${22 + i * cs + cs / 2}" r="${cs / 2 - 2}" fill="#fff" stroke="#d1d1d6"/>`;
+  }
+  let k = 0;
+  for (const sr of series) {
+    const col = sr.role === 'standard' ? '#ff9500' : sr.role === 'blank' ? '#aeaeb2' : pal[k++ % pal.length];
+    sr.cells.forEach(c => { svg += `<circle cx="${28 + c.col * cs + cs / 2}" cy="${22 + c.row * cs + cs / 2}" r="${cs / 2 - 2}" fill="${col}"><title>${escapeXml(sr.name)}${c.dose != null ? ' @ ' + c.dose : ''}</title></circle>`; });
+  }
+  return svg + '</svg>';
+}
+
 const ADV_SHEET = 'Advanced (optional)';
 function parseFitSettings(wb) {
   const fit = JSON.parse(JSON.stringify(DEFAULT_FIT));
@@ -1884,7 +1992,8 @@ function parseMetadata(bytes) {
   );
 
   const {fit, fromSheet, fitSource, fitWarnings, universalStd, odLimits} = parseFitSettings(wb);
-  return {names, colors, seriesST, seriesSA, stdStart, stdDil, sampleStart, sampleDil, unit, conDiv, outUnit, fit, fromSheet, fitSource, fitWarnings, universalStd, odLimits};
+  const layout = parseLayout(wb, seriesST, seriesSA);
+  return {layout, names, colors, seriesST, seriesSA, stdStart, stdDil, sampleStart, sampleDil, unit, conDiv, outUnit, fit, fromSheet, fitSource, fitWarnings, universalStd, odLimits};
 }
 
 // ─── PROCESSING PIPELINE ──────────────────────────────────────────────────────

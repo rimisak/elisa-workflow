@@ -20,7 +20,7 @@ function grab(name) {
   return appJs.slice(i, k + 1);
 }
 const names = ['DEFAULT_FIT', 'STD_CON_FLOOR', 'EDGE', 'OUTLIER', 'roundCon', 'clampED50', 'model4PL', 'solveGaussian', 'levenbergMarquardt', 'inverse4PL',
-  'estimateIC50', 'fitBest4PL', 'stdFitConfig', 'stdFitPoints', 'sampleChoicePoint', 'calculateConcentrations', 'exKey', 'LAYOUT_SHEET', 'parseLayout',
+  'estimateIC50', 'fitBest4PL', 'stdFitConfig', 'stdFitPoints', 'sampleChoicePoint', 'calculateConcentrations', 'exKey', 'LAYOUT_SHEET', 'LAYOUT_SHEET_OLD', 'parseLayout',
   'layoutFor', 'uniqDoses', 'plateLayout', 'exclCells', 'getSeries', 'ec50Gen', 'plateEntryGen', 'drain', 'suggestEdgeEffect', 'rowKeysFor', 'isRefName', 'buildCondfmtRanges'];
 const XLSX = {utils: {sheet_to_json: ws => ws.rows, encode_col: c => { let s = ''; for (c++; c > 0; c = Math.floor((c - 1) / 26)) s = String.fromCharCode(65 + (c - 1) % 26) + s; return s; }}};
 const api = new Function('XLSX', names.filter(n => n !== 'rowKeysFor').map(grab).join('\n') + `\nreturn {${names.filter(n => n !== 'rowKeysFor').join(',')}};`)(XLSX);

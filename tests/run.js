@@ -24,7 +24,7 @@ function grab(name) {
   return appJs.slice(i, k + 1);
 }
 const names = ['DEFAULT_FIT', 'ADAPT_MAX_OD', 'STD_CON_FLOOR', 'roundCon', 'clampED50', 'model4PL', 'solveGaussian', 'levenbergMarquardt', 'inverse4PL',
-  'estimateIC50', 'fitBest4PL', 'stdFitConfig', 'stdFitPoints', 'sampleChoicePoint', 'calculateConcentrations', 'adaptFitDefaults', 'LAYOUT_SHEET', 'parseLayout', 'layoutFor', 'layoutCheck', 'textSig', 'layoutSig', 'remapSession'];
+  'estimateIC50', 'fitBest4PL', 'stdFitConfig', 'stdFitPoints', 'sampleChoicePoint', 'calculateConcentrations', 'adaptFitDefaults', 'LAYOUT_SHEET', 'LAYOUT_SHEET_OLD', 'parseLayout', 'layoutFor', 'layoutCheck', 'textSig', 'layoutSig', 'remapSession'];
 const XLSX = {utils: {sheet_to_json: ws => ws.rows}};   // parseLayout only reads rows
 const api = new Function('XLSX', names.map(grab).join('\n') + `\nreturn {${names.join(',')}};`)(XLSX);
 
@@ -90,6 +90,7 @@ for (const dil of [2, 3, 5]) {
   const wb = rows => ({Sheets: {Layout: {rows}}});
   check(api.parseLayout({Sheets: {}}, ST, SA) === null, 'no Layout sheet: null');
   check(api.parseLayout(wb([['All plates'], ...blank()]), ST, SA) === null, 'empty Layout block: ignored');
+  check(api.parseLayout({Sheets: {[api.LAYOUT_SHEET]: {rows: [['All plates'], ['A', 'x@1', 'x@2', 'x@3']]}}}, ST, SA) !== null, 'the sheet "Layout (optional)" is read (and the old name "Layout" above)');
   // Plate 2: standard across row H (left to right), sample S1 down column 1 with a reversed series, duplicates of S2 in columns 3/4.
   const b = blank();
   for (let j = 0; j < 8; j++) b[7][j + 1] = 'Standard';

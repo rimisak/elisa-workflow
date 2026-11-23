@@ -502,7 +502,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers and sample names to Anthropic, with your own key and after you tick the consent box. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.78.1 &nbsp;·&nbsp; 23/11/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.78.2 &nbsp;·&nbsp; 23/11/2026</div>
 
 <script>
 'use strict';
@@ -1089,6 +1089,8 @@ function createTemplate() {
   // One Names row per loaded CSV file (6 when none are loaded yet).
   downloadData(XLSX.write(buildTemplateWorkbook(csvFiles.length || 6), {bookType:'xlsx', type:'array'}), 'MetaData.xlsx');
 }
+// Fill of the cells the template asks you to fill in. Not a sample colour: parseMetadata ignores exactly this value.
+const TEMPLATE_YELLOW = 'FFF3B0';
 function buildTemplateWorkbook(numPlates, plateLabel = p => `plate ${p+1} - dXX assayXX`) {
   const wb = XLSX.utils.book_new();
   // Header row labels the 12 physical plate columns; data rows are pre-filled
@@ -1150,17 +1152,16 @@ function buildTemplateWorkbook(numPlates, plateLabel = p => `plate ${p+1} - dXX 
   wsLay['!cols'] = [{wch:14}, ...Array(12).fill({wch:12})];
   XLSX.utils.book_append_sheet(wb, wsLay, LAYOUT_SHEET);
 
-  // Required cells in yellow, optional blocks in grey. (Name cells B–M are left unfilled on purpose:
-  // a fill there is read as the sample colour.)
-  const req = {fill:{patternType:'solid', fgColor:{rgb:'FFF3B0'}}, font:{bold:true}};
+  // Required cells in yellow, optional blocks in grey. The yellow on the Names cells is only a marker: a name
+  // cell's fill is read as the sample colour, except exactly this yellow (TEMPLATE_YELLOW, see parseMetadata).
+  const req = {fill:{patternType:'solid', fgColor:{rgb:TEMPLATE_YELLOW}}, font:{bold:true}};
   const opt = {fill:{patternType:'solid', fgColor:{rgb:'E5E5EA'}}, font:{bold:true, color:{rgb:'6E6E73'}}};
   const mark = (ws, addr, st) => { if (ws[addr]) ws[addr].s = st; };
-  mark(wsNames, 'A1', req);
-  for (let p = 0; p < numPlates; p++) mark(wsNames, XLSX.utils.encode_cell({r:p+1, c:0}), req);
-  ['B1','C1','D1','E1','F1','G1','H1','I1','J1','K1','L1','M1'].forEach(a => mark(wsNames, a, req));
+  for (let p = 0; p < numPlates; p++) for (let c = 1; c <= 12; c++) mark(wsNames, XLSX.utils.encode_cell({r:p+1, c}), req);   // the sample names themselves
   XLSX.utils.sheet_add_aoa(wsNames, [['Yellow = must be filled in. Fill every column of every plate row: call the standard "standard" and empty wells "blank". One row per plate file, in file-name order.']], {origin:'O1'});
   ['B2','B3','B6','B7'].forEach(a => mark(wsDil, a, req));
   XLSX.utils.sheet_add_aoa(wsDil, [['Yellow = must be filled in.'], [], [], [], ['Standard: start concentration (B2) and the dilution factor per step (B3).'], ['Samples: start dilution (B6) and the dilution factor per step (B7).']], {origin:'D1'});
+  mark(wsLay, 'A1', opt);
   mark(wsSet, 'A1', opt); mark(wsSet, 'B1', opt); mark(wsSet, 'C1', opt); mark(wsSet, 'D1', opt);
   mark(wsSet, 'A8', opt); mark(wsSet, 'B8', opt); mark(wsSet, 'A15', opt); mark(wsSet, 'B15', opt);
 
@@ -1776,9 +1777,11 @@ const FIT_PARAMS = ['bottom', 'top', 'ic50', 'hill'];
 // replicates therefore need an explicit dose. "standard" and "blank…" are matched ignoring case.
 // Returns null when there is no (non-empty) Layout sheet, else {byPlate: {n: series[]}, all: series[]|null, warnings}.
 // series: {name, role: 'sample'|'standard'|'blank', cells: [{row, col, dose}]}   (row 0-7 = A-H, col 0-11)
-const LAYOUT_SHEET = 'Layout';
+const LAYOUT_SHEET = 'Layout (optional)';
+// the old sheet name is still read
+const LAYOUT_SHEET_OLD = 'Layout';
 function parseLayout(wb, seriesST, seriesSA) {
-  const ws = wb.Sheets[LAYOUT_SHEET];
+  const ws = wb.Sheets[LAYOUT_SHEET] || wb.Sheets[LAYOUT_SHEET_OLD];
   if (!ws) return null;
   const rows = XLSX.utils.sheet_to_json(ws, {header: 1, defval: ''});
   const out = {byPlate: {}, all: null, warnings: []};
@@ -2011,6 +2014,7 @@ function parseMetadata(bytes) {
       if (patternType !== 'solid' || !fg || !fg.rgb) return null;
       const rgb = fg.rgb.toUpperCase();
       if (rgb === 'FFFFFF' || rgb === 'FFFFFFFF' || rgb === '00000000') return null;
+      if (rgb === TEMPLATE_YELLOW || rgb === 'FF' + TEMPLATE_YELLOW) return null;   // the template's "fill this in" marker
       return rgb.length === 8 ? rgb.slice(2) : rgb;  // strip alpha prefix if present
     })
   );

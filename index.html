@@ -502,7 +502,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers and sample names to Anthropic, with your own key and after you tick the consent box. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.76.0 &nbsp;·&nbsp; 23/11/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.77.0 &nbsp;·&nbsp; 23/11/2026</div>
 
 <script>
 'use strict';
@@ -4752,6 +4752,11 @@ Poor-fit curves: the list poor_fit_curves holds every curve (samples and the sta
 Plate decision: use "accept" whenever the plate is fine once your exclusions are applied. The goal is LESS manual work for the scientist, so decide yourself whenever you reasonably can. Use "needs_human" only for things that excluding points cannot fix: no usable standard curve (flat, missing, failed fit), a failed fit on many samples, or data so ambiguous that you cannot tell which readings are wrong. Give a one-sentence reason in notes.
 
 Answer only with the requested JSON. Keep every text field as short as possible (justifications: one sentence of at most 15 words; notes: at most 12 words). For each decision give the well-column (column, 1-12, as in the data), the dose_index, and the action. Give no reason for these decisions.`;
+// Added to the system prompt for plates that use a Layout-sheet block (readings are not simply rows A-H).
+const AI_CUSTOM_NOTE = `
+
+This plate uses a CUSTOM layout. dose_index is the position of a reading within its series, in the order of that series' "wells" list (it is not a plate row). Each series carries "wells" (well labels such as B3), "doses" (dilution factor for a sample, concentration for the standard; any order, and replicate wells may share a dose) and od_by_dose_index aligned with both. Judge the dose-response by dose, not by index: a sample's OD falls as its dilution factor grows, the standard rises with concentration. Replicates at one dose should agree; one far from its partner is an outlier candidate. The row-based edge rules above (rows G/H, A/B) apply only to readings whose well label is in those rows. Where the text above says dose_index 0-7 or row A to H, read it as "position in the series' wells list".`;
+function aiSystemFor(p) { return AI_SYSTEM + (layoutFor(review.meta.layout, p) ? AI_CUSTOM_NOTE : ''); }
 const AI_SCHEMA = {
   type: 'object',
   properties: {
@@ -4772,25 +4777,29 @@ function aiCurrentPlate() {
 // Numbers only: no file names, no ID fields, no metadata text.
 function aiPlatePayload(p) {
   const r = review, pc = r.analysis.plateCharts[p], fl = plateFlags(pc);
+  const custom = !!layoutFor(r.meta.layout, p);
   const rnd = (v, d = 4) => typeof v === 'number' && isFinite(v) ? Math.round(v * 10 ** d) / 10 ** d : null;
   const mk = (name, s, isStd) => {
-    const od = Array(8).fill(null), already = [], sug = [];
+    const n = Math.max(8, ...s.points.map(q => q.i + 1));
+    const od = Array(n).fill(null), already = [], sug = [];
+    const wells = custom ? Array(n).fill(null) : null, doses = custom ? Array(n).fill(null) : null;
     let column = null;
     for (const q of s.points) {
       const [, c, i] = q.key.split('|').map(Number);
       column = c; od[i] = rnd(q.y);
+      if (custom) { wells[i] = q.label; doses[i] = rnd(q.x, 6); }
       if (q.excluded) already.push(i);
       else if (r.suggested.has(q.key)) sug.push({dose_index: i, ed50_shift: rnd(r.sugImpact.get(q.key), 3)});
     }
     const live = s.points.filter(q => !q.excluded);
     const r2 = s.params ? r2Of(live, s.params) : null;
-    return {name, column, is_standard: isStd, od_by_dose_index: od, already_excluded: already,
+    return {name, column, is_standard: isStd, ...(custom ? {wells, doses} : {}), od_by_dose_index: od, already_excluded: already,
       fit: s.params ? {bottom: rnd(s.params[0]), top: rnd(s.params[1]), ed50: rnd(s.params[2], 2), hill: rnd(s.params[3], 3), r2: rnd(r2, 4)} : null,
       software_suggested_outliers: sug};
   };
   return {
     plate: p + 1,
-    sample_dilution_factors: r.meta.seriesSA, standard_concentrations: r.meta.seriesST,
+    ...(custom ? {layout: 'custom'} : {sample_dilution_factors: r.meta.seriesSA, standard_concentrations: r.meta.seriesST}),
     series: [...pc.samples.map(s => mk(s.name, s, false)), mk('standard', pc.std, true)],
     poor_fit_curves: aiPoorFits(pc, fl),
     software_flags: fl.reasons
@@ -4852,7 +4861,7 @@ async function aiReviewPlate(p, signal) {
   let data;
   for (let attempt = 0; ; attempt++) {
     try {
-      data = await aiCall({model: aiState.model, max_tokens: 16000, system: AI_SYSTEM,
+      data = await aiCall({model: aiState.model, max_tokens: 16000, system: aiSystemFor(p),
         messages: [{role: 'user', content: text}],
         output_config: {effort: aiState.thorough ? 'medium' : 'low', format: {type: 'json_schema', schema: AI_SCHEMA}}}, true, signal);
       break;
@@ -4874,7 +4883,7 @@ async function aiReviewPlate(p, signal) {
     const key = exKey(p, x.column, x.dose_index), q = pts.get(key);
     if (!q || q.excluded || seen.has(key)) { skipped++; continue; }
     seen.add(key);
-    const item = {key, label: 'ABCDEFGH'[x.dose_index] + x.column, od: q.y};
+    const item = {key, label: q.label || ('ABCDEFGH'[x.dose_index] + x.column), od: q.y};
     if (x.action === 'ignore') { if (review.suggested.has(key)) ign.push(item); else skipped++; }
     else excl.push(item);
   }

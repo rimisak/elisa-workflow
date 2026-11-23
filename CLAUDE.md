@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Working rules for every change
 
-- **Update the footer on every change.** The page footer in `index.html` (`.page-footer`, near the end of the markup) reads `Kasimir Reich · v<version> · <DD/MM/YYYY>`. Set the date to today's date and bump the version in the same edit. Version scheme: `MAJOR.MINOR.PATCH` — patch for fixes and tweaks, minor for new features, major for breaking changes to the workflow or output layout. Current: v1.63.1
+- **Update the footer on every change.** The page footer in `index.html` (`.page-footer`, near the end of the markup) reads `Kasimir Reich · v<version> · <DD/MM/YYYY>`. Set the date to today's date and bump the version in the same edit. Version scheme: `MAJOR.MINOR.PATCH` — patch for fixes and tweaks, minor for new features, major for breaking changes to the workflow or output layout. Current: v1.64.0
 - **Commit after each edit.** When a change is finished, commit it straight away (small, focused commits; message explains the why). Don't let edits pile up uncommitted.
 
 ## What this is
@@ -80,6 +80,10 @@ Processing shows a progress bar with percentage and an ETA (pace so far). Fittin
 - **`parseCsvText` uses `Number()`, not `parseFloat()`** — deliberately, so labels like `"1. Raw Data (450 1)"` stay strings instead of becoming `1`.
 - **Reading vs writing styles differ in `xlsx-js-style`.** When reading the metadata Names sheet, fill info is on `cell.s` directly (`s.patternType`, `s.fgColor`); when writing, it's nested under `s.fill`. `parseMetadata` handles both forms.
 - **Metadata format is positional.** `Dilutions` sheet reads fixed cells `B2/B3` (standard start/dilution) and `B6/B7` (sample start/dilution). `Advanced (optional)` sheet (formerly `Settings`, both read) holds the 4PL bounds; `standard`/`blank…` names are matched ignoring case. `Names` sheet has one row per plate; header row is detected by `A1 === 'Plate'`. `createTemplate` generates a matching blank workbook (one Names row per loaded CSV, 6 if none).
+
+## Detection limits
+
+`calculateConcentrations` gives every sample a `limit`: `'<'` when its chosen OD is at or below 5 % of the standard curve's fitted span, `'>'` at or above 95 % or when every reading is above 1.5 OD (`sampleChoicePoint` → `over`). `limitCon` is the bound reported: the concentration at the 5 % edge (below) or the computed value (above, a minimum). The numeric `conRow` (colour scales, Data sheet) is unchanged; the review table and the Results sheet show `< x` / `> x` through `limitedCon`. A flat sample (OD range under `FLAG.MIN_RANGE`) with `'<'` gets a `nosignal` flag and so lands in Needs review. A flat or missing standard has no range, so nothing is limited there. No user-set LOD yet.
 
 ## Ignoring suggested outliers
 

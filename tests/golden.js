@@ -22,7 +22,7 @@ function grab(name) {
 }
 const names = ['DEFAULT_FIT', 'STD_CON_FLOOR', 'roundCon', 'clampED50', 'model4PL', 'solveGaussian', 'levenbergMarquardt', 'inverse4PL',
   'estimateIC50', 'fitBest4PL', 'stdFitConfig', 'stdFitPoints', 'sampleChoicePoint', 'calculateConcentrations',
-  'exKey', 'getSeries', 'ec50Gen', 'plateEntryGen', 'drain', ...(appJs.includes('function plateLayout(') ? ['plateLayout'] : [])];
+  'exKey', 'getSeries', 'ec50Gen', 'plateEntryGen', 'drain', ...(appJs.includes('function plateLayout(') ? ['plateLayout', 'exclCells'] : [])];
 const api = new Function(names.map(grab).join('\n') + `\nreturn {${names.join(',')}};`)();
 const SA = Array.from({length: 8}, (_, i) => 50 * Math.pow(3, i));
 const ST = Array.from({length: 8}, (_, i) => 1000 / Math.pow(5, i));
@@ -40,4 +40,11 @@ const r = api.drain(api.plateEntryGen(grid, 0, meta, api.DEFAULT_FIT, excl, () =
 const out = JSON.stringify(r, (k, v) => typeof v === 'number' ? Math.round(v * 1e9) / 1e9 : v, 1);
 const f = path.join(__dirname, 'golden-plate.json');
 if (process.argv.includes('--write')) { fs.writeFileSync(f, out); console.log('written', out.length); }
-else { const ok = fs.readFileSync(f, 'utf8') === out; console.log(ok ? 'ok   golden plate unchanged' : 'FAIL golden plate differs'); process.exit(ok ? 0 : 1); }
+else { const ok = fs.readFileSync(f, 'utf8') === out; console.log(ok ? 'ok   golden plate unchanged' : 'FAIL golden plate differs'); if (!ok) process.exitCode = 1; }
+// exclusion keys map back to the grid cells that get struck through (plate 0, series 3 dose 2 -> row 11, col 3)
+if (api.exclCells) {
+  const cells = api.exclCells(grid, excl);
+  const ok = cells.size === 2 && cells.has('11|3') && cells.has('16|12');
+  console.log(ok ? 'ok   excluded wells map to grid cells' : 'FAIL exclCells ' + [...cells]);
+  if (!ok) process.exit(1);
+}

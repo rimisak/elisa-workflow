@@ -1118,7 +1118,7 @@ function buildTemplateWorkbook(numPlates, plateLabel = p => `plate ${p+1} - dXX 
   setData.push([]);
   setData.push(['Reliable range and lowest reported values (optional)', 'Value']);
   ['Floor OD', 'Ceiling OD', 'Min. ED50', 'Min. concentration'].forEach(n => setData.push([n, '']));
-  setData.push(['Empty = automatic. Floor/ceiling OD: a sample at or below the floor (above the ceiling) is reported as < (>); automatic is 5 % / 95 % of each plate\'s standard span. Min. ED50 / concentration: lower values are reported as this number; automatic is the least-diluted sample dilution / the lower end of the reliable range.']);
+  setData.push(['Empty = automatic. Floor/ceiling OD: a sample at or below the floor (above the ceiling) is marked < (>); automatic is 5 % / 95 % of each plate\'s standard span. Min. ED50 / concentration: lower values are reported as this number; empty = no minimum.']);
   setData.push([]);
   setData.push(['Curve-fit settings for the 4PL. Delete this sheet to use the built-in defaults.']);
   setData.push(['Hill: enter positive values (sample curves fall with dilution); the standard curve uses the mirrored negative range automatically.']);
@@ -1904,10 +1904,21 @@ function plateLayout(grid, plateIdx) {
     const rawName = grid[7][colIdx];
     const name = (rawName !== null && rawName !== undefined) ? String(rawName) : '';
     const wells = [];
-    for (let r = 9; r <= 16; r++) wells.push({gr: r, gc: colIdx});
+    for (let r = 9; r <= 16; r++) wells.push({gr: r, gc: colIdx, label: 'ABCDEFGH'[r - 9] + c});
     out.push({c, colIdx, name, role: name === 'standard' ? 'standard' : (name.startsWith('blank') ? 'blank' : 'sample'), wells});
   }
   return out;
+}
+
+// Grid cells ("gr|gc") of every excluded point, for striking them through in the output sheet.
+function exclCells(grid, excl) {
+  const cells = new Set();
+  for (const k of excl) {
+    const [p, c, i] = k.split('|').map(Number);
+    const w = plateLayout(grid, p)[c - 1]?.wells[i];
+    if (w) cells.add(w.gr + '|' + w.gc);
+  }
+  return cells;
 }
 
 function getSeries(grid, plateIdx, excl) {
@@ -1999,11 +2010,10 @@ function fitBest4PL(xdata, ydata, fc, warm) {
   return bestParams;
 }
 
-// Lowest reported ED50. fc.minED50 (number) is a fixed value; null/undefined = automatic: the least-diluted sample dilution,
-// because an ED50 below the first dilution cannot be quantified (the curve is already past its midpoint there).
+// Lowest reported ED50: only when fc.minED50 is set (a number); otherwise the fitted value is reported as it is and an
+// ED50 outside the tested dilutions is flagged by ed50Warnings ("below dilutions") instead of being changed.
 function clampED50(v, sa, fc) {
-  const pos = (sa || []).filter(x => isFinite(x) && x > 0);
-  const lo = fc && Number.isFinite(fc.minED50) ? fc.minED50 : (pos.length ? Math.min(...pos) : 0);
+  const lo = fc && Number.isFinite(fc.minED50) ? fc.minED50 : 0;
   return Math.max(lo, v < 100 ? Math.round(v * 100) / 100 : Math.round(v));
 }
 // Concentrations: 2 decimals from 1 up, 3 significant digits below (so small values are not rounded to 0).
@@ -2119,7 +2129,7 @@ function calculateConcentrations(series, seriesST, seriesSA, fc, universalStd, c
         conRow.push('/'); choValRow.push('/'); choDilRow.push('/');
       } else {
         const con = inverse4PL(first.y, top, bottom, hill, ic50) * (seriesST[0] / seriesST[first.i]) / conDiv;
-        conRow.push(Math.max(userMinCon != null ? userMinCon : STD_CON_FLOOR, roundCon(con)));   // never report 0 for the standard
+        conRow.push(Math.max(userMinCon != null ? userMinCon : 0, roundCon(con)));
         choValRow.push(first.y);
         choDilRow.push(String(seriesST[first.i]) + ' (Con)');
       }
@@ -2128,10 +2138,8 @@ function calculateConcentrations(series, seriesST, seriesSA, fc, universalStd, c
       const ch = sampleChoicePoint(vals, choiceCeil);
       const dilFactor = seriesSA[Math.min(ch.i, seriesSA.length-1)];
       const con = inverse4PL(ch.y, top, bottom, hill, ic50) * dilFactor / conDiv;
-      // Automatic floor: the concentration at the lower end of the standard's reliable range (5 % of its span), i.e. the lowest
-      // value that can be quantified for this sample; without a usable standard range, STD_CON_FLOOR.
-      const autoMin = rangeOk ? Math.max(1e-6, inverse4PL(lowOD, top, bottom, hill, ic50) * dilFactor / conDiv) : STD_CON_FLOOR;
-      conRow.push(Math.max(userMinCon != null ? userMinCon : (isFinite(autoMin) ? roundCon(autoMin) : STD_CON_FLOOR), roundCon(con)));
+      // No automatic floor: values outside the standard's reliable range are reported as fitted and marked < / > in the warning row.
+      conRow.push(Math.max(userMinCon != null ? userMinCon : 0, roundCon(con)));
       choValRow.push(ch.y);
       choDilRow.push(dilFactor);
       sampleChoices.push({
@@ -2350,7 +2358,7 @@ function plateSig(p, excl, std) {
 }
 
 function fitWorkerSource() {
-  const fns = [model4PL, solveGaussian, levenbergMarquardt, inverse4PL, exKey, plateLayout, getSeries, estimateIC50,
+  const fns = [model4PL, solveGaussian, levenbergMarquardt, inverse4PL, exKey, plateLayout, exclCells, getSeries, estimateIC50,
                fitBest4PL, fitImpact, clampED50, roundCon, ec50Gen, stdFitPoints, sampleChoicePoint, stdFitConfig, calculateConcentrations,
                plateEntryGen, suggestOutliers, suggestEdgeEffect];
   return `const OUTLIER = ${JSON.stringify(OUTLIER)};
@@ -2657,6 +2665,7 @@ function buildDataSheet(grid, numPlates, meta, fc, logFn, excl, cache, stdFrom, 
   // Convert fullData to styled cells.
   // OD / EC50 / Con color scales are Excel conditional formatting (added below).
   // Only the sample-name row gets explicit cell styling here.
+  const struck = exclCells(grid, excl);
   const styledData = fullData.map((row, R) => {
     if (!row) return [];
     return row.map((v, C) => {
@@ -2666,7 +2675,7 @@ function buildDataSheet(grid, numPlates, meta, fc, logFn, excl, cache, stdFrom, 
       const isDataCol  = colInPlate >= 1 && colInPlate <= 12;
 
       // Row 7: sample names — bold, with fill color copied from MetaData Names sheet
-      if (R >= 9 && R <= 16 && isDataCol && typeof v === 'number' && excl.has(exKey(plateIdx, colInPlate, R - 9)))
+      if (typeof v === 'number' && struck.has(R + '|' + C))
         return {v, t:'n', s:{font:{strike:true, color:{rgb:'FF9A9A9A'}}}};
       if (R === 7 && isDataCol) {
         const nameColor = colors && colors[plateIdx] && colors[plateIdx][colInPlate - 1];
@@ -2779,8 +2788,8 @@ function buildProtocolSheet(meta, plateFits, plateCharts, fit) {
   for (let i = 0; i < 4; i++) data.push(bnd(nameOf[i], fit.lower[i], fit.p0[i], fit.upper[i]));
   data.push(bnd('Hill (standard)', std.lower[3], std.p0[3], std.upper[3]));
   data.push([{v:'Standard curve uses the mirrored (negative) Hill range so it rises with concentration.', t:'s', s:{font:{sz:9}}}]);
-  data.push([{v:'Lowest reported ED50', t:'s', s:lblS}, {v: Number.isFinite(fit.minED50) ? fit.minED50 : 'auto (least-diluted sample dilution)', t: Number.isFinite(fit.minED50) ? 'n' : 's'}]);
-  data.push([{v:`Lowest reported concentration (${meta.outUnit || meta.unit})`, t:'s', s:lblS}, {v: Number.isFinite(fit.minCon) ? fit.minCon : 'auto (lower end of the standard\'s reliable range)', t: Number.isFinite(fit.minCon) ? 'n' : 's'}]);
+  data.push([{v:'Lowest reported ED50', t:'s', s:lblS}, {v: Number.isFinite(fit.minED50) ? fit.minED50 : 'none (fitted value reported)', t: Number.isFinite(fit.minED50) ? 'n' : 's'}]);
+  data.push([{v:`Lowest reported concentration (${meta.outUnit || meta.unit})`, t:'s', s:lblS}, {v: Number.isFinite(fit.minCon) ? fit.minCon : 'none (fitted value reported)', t: Number.isFinite(fit.minCon) ? 'n' : 's'}]);
   data.push([]);
 
   if (meta.universalStd) {
@@ -3574,7 +3583,7 @@ function advFitHtml(err) {
     <div class="adv-lim"><b>Lowest reported values (all plates)</b><br>
       <label>Min. ED50 <input type="number" step="any" min="0" data-clamp="minED50" placeholder="auto" value="${Number.isFinite(fitConfig.minED50) ? fitConfig.minED50 : ''}"></label>
       <label>Min. concentration <input type="number" step="any" min="0" data-clamp="minCon" placeholder="auto" value="${Number.isFinite(fitConfig.minCon) ? fitConfig.minCon : ''}"></label>
-      <div class="adv-note">Anything lower is reported as this value. Empty = automatic: the ED50 minimum is the least-diluted sample dilution (a lower ED50 cannot be quantified); the concentration minimum is the value at the lower end of each plate's reliable standard range (5 % of its span). A number overrides it for every plate; 0 switches the limit off for the ED50. Applied together with the fit bounds below (refits all plates).</div></div>
+      <div class="adv-note">Anything lower is reported as this value. Empty = no minimum: the fitted value is reported as it is, and values outside the tested dilutions or the standard's reliable range are marked in the warning rows. Applied together with the fit bounds below (refits all plates).</div></div>
     <div class="adv-btns"><button class="btn btn-secondary btn-sm" data-act="applyFit">Apply &amp; refit all plates</button>
     <button class="btn btn-secondary btn-sm" data-act="resetFit">Reset</button></div>
     <div class="adv-lim"><b>Reliable range of the standard curve (all plates)</b><br>
@@ -4172,11 +4181,12 @@ function buildExcludedSheet() {
   const keys = [...r.excl].map(k => k.split('|').map(Number))
     .sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
   for (const [p, c, i] of keys) {
+    const ser = plateLayout(r.grid, p)[c - 1], well = ser.wells[i];
     const name = String(r.grid[7][off(p) + c] ?? '');
     const x = name === 'standard' ? r.meta.seriesST[i] : r.meta.seriesSA[i];
-    const od = r.grid[9 + i][off(p) + c];
+    const od = r.grid[well.gr][well.gc];
     const aiWhy = r.aiReasons && r.aiReasons.get(exKey(p, c, i));
-    const row = [p + 1, name, 'ABCDEFGH'[i] + c, Math.round(x * 100) / 100,
+    const row = [p + 1, name, well.label, Math.round(x * 100) / 100,
       typeof od === 'number' ? Math.round(od * 1e4) / 1e4 : '',
       aiWhy ? 'Claude suggested + applied' : r.suggested.has(exKey(p, c, i)) ? 'Suggested + accepted' : 'Manual'];
     data.push(row.map(v => ({ v, t: typeof v === 'number' ? 'n' : 's' })));

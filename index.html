@@ -493,7 +493,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers and sample names to Anthropic, with your own key and after you tick the consent box. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.58.0 &nbsp;·&nbsp; 23/11/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.59.0 &nbsp;·&nbsp; 23/11/2026</div>
 
 <script>
 'use strict';
@@ -1737,6 +1737,13 @@ function parseMetadata(bytes) {
   const sampleStart = dilSheet['B6'] ? dilSheet['B6'].v : 50;
   const sampleDil   = dilSheet['B7'] ? dilSheet['B7'].v : 3;
 
+  // Unit of the standard concentration: the bracket in the Dilutions!A2 label, e.g. "(ng/mL)". ng/mL standards are
+  // reported as µg/mL (÷1000, as always); any other unit is reported unchanged.
+  const unitM = String((dilSheet['A2'] && dilSheet['A2'].v) || '').match(/\(([^)]+)\)/);
+  const unit = unitM ? unitM[1].trim() : 'ng/mL';
+  const isNg = /^ng\s*\/\s*ml$/i.test(unit);
+  const conDiv = isNg ? 1000 : 1, outUnit = isNg ? 'µg/mL' : unit;
+
   const seriesST = Array.from({length:8}, (_,i) => stdStart / Math.pow(stdDil, i));
   const seriesSA = Array.from({length:8}, (_,i) => sampleStart * Math.pow(sampleDil, i));
 
@@ -1782,7 +1789,7 @@ function parseMetadata(bytes) {
   );
 
   const {fit, fromSheet, fitSource, fitWarnings, universalStd} = parseFitSettings(wb);
-  return {names, colors, seriesST, seriesSA, stdStart, stdDil, sampleStart, sampleDil, fit, fromSheet, fitSource, fitWarnings, universalStd};
+  return {names, colors, seriesST, seriesSA, stdStart, stdDil, sampleStart, sampleDil, unit, conDiv, outUnit, fit, fromSheet, fitSource, fitWarnings, universalStd};
 }
 
 // ─── PROCESSING PIPELINE ──────────────────────────────────────────────────────
@@ -1947,7 +1954,8 @@ function stdFitConfig(fc) {
 // Lowest concentration reported in the Interp. Con. row, for standard and samples alike.
 const STD_CON_FLOOR = 0.01;
 
-function calculateConcentrations(series, seriesST, seriesSA, fc, universalStd) {
+function calculateConcentrations(series, seriesST, seriesSA, fc, universalStd, conDiv) {
+  if (!(conDiv > 0)) conDiv = 1000;   // reported concentrations: ng/mL standards -> µg/mL
   fc = stdFitConfig(fc);
   const stdPts = stdFitPoints(series.get('standard') || [], seriesST);
   const xST = stdPts.map(p=>p.x), stdVals = stdPts.map(p=>p.y);
@@ -1979,7 +1987,7 @@ function calculateConcentrations(series, seriesST, seriesSA, fc, universalStd) {
       if (!first) {
         conRow.push('/'); choValRow.push('/'); choDilRow.push('/');
       } else {
-        const con = inverse4PL(first.y, top, bottom, hill, ic50) * Math.pow(5, first.i) / 1000;
+        const con = inverse4PL(first.y, top, bottom, hill, ic50) * (seriesST[0] / seriesST[first.i]) / conDiv;
         conRow.push(Math.max(STD_CON_FLOOR, Math.round(con * 100)/100));   // never report 0 for the standard
         choValRow.push(first.y);
         choDilRow.push(String(seriesST[first.i]) + ' (Con)');
@@ -1988,7 +1996,7 @@ function calculateConcentrations(series, seriesST, seriesSA, fc, universalStd) {
     } else {
       const ch = sampleChoicePoint(vals);
       const dilFactor = seriesSA[Math.min(ch.i, seriesSA.length-1)];
-      const con = inverse4PL(ch.y, top, bottom, hill, ic50) * dilFactor / 1000;
+      const con = inverse4PL(ch.y, top, bottom, hill, ic50) * dilFactor / conDiv;
       conRow.push(Math.max(STD_CON_FLOOR, Math.round(con * 100)/100));   // interpolated values never fall to 0
       choValRow.push(ch.y);
       choDilRow.push(dilFactor);
@@ -2247,7 +2255,7 @@ function createFitPool(grid, meta, fc, maxWorkers) {
   const size = Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 4) - 1, maxWorkers || 8));
   const workers = [], idle = [], queue = [], running = new Map();
   let url = null, closed = false, nextId = 1;
-  const slim = {seriesST: meta.seriesST, seriesSA: meta.seriesSA, universalStd: meta.universalStd || null, detectOutliers: meta.detectOutliers !== false};
+  const slim = {seriesST: meta.seriesST, seriesSA: meta.seriesSA, universalStd: meta.universalStd || null, conDiv: meta.conDiv, detectOutliers: meta.detectOutliers !== false};
   const pump = () => {
     while (idle.length && queue.length) {
       const w = idle.pop(), job = queue.shift();
@@ -2405,7 +2413,7 @@ function* plateEntryGen(grid, p, meta, fc, excl, logFn, stdOverride) {
   const {row: ec50Row, fits: ec50Fits} = yield* ec50Gen(series, seriesSA, fc);
   logFn(`  Plate ${p+1}: calculating concentrations...`);
   const {conRow, choValRow, choDilRow, fittedParams, STindex,
-         stdPoints, stdParams, sampleChoices} = calculateConcentrations(series, seriesST, seriesSA, fc, stdOverride || meta.universalStd);
+         stdPoints, stdParams, sampleChoices} = calculateConcentrations(series, seriesST, seriesSA, fc, stdOverride || meta.universalStd, meta.conDiv);
   yield 1;   // standard curve + interpolation done
 
   // Merge graph-1 (ec50Fits) and graph-2 (sampleChoices) geometry by series
@@ -2613,7 +2621,7 @@ function buildProtocolSheet(meta, plateFits, plateCharts, fit) {
   data[1] = review && review.aiRun && review.aiReasons && review.aiReasons.size
     ? [{v:'Claude auto-review', t:'s', s:lblS}, {v:`${review.aiRun.model}, ${review.aiRun.date} (see Origin in the Excluded Points sheet)`, t:'s'}] : [];
   data[2] = [{v:'Standard Curve', t:'s', s:hdrS}];
-  data[3] = [{v:'Starting Concentration (ng/mL)', t:'s', s:lblS}, {v:stdStart, t:'n'}];
+  data[3] = [{v:`Starting Concentration (${meta.unit})`, t:'s', s:lblS}, {v:stdStart, t:'n'}];
   data[4] = [{v:'Dilution Factor', t:'s', s:lblS}, {v:stdDil, t:'n'}];
   data[5] = [{v:'Dilution Series', t:'s', s:lblS},
              ...seriesST.map(v=>({v:r4(v), t:'n'}))];
@@ -2638,11 +2646,11 @@ function buildProtocolSheet(meta, plateFits, plateCharts, fit) {
   if (meta.universalStd) {
     const [bottom, top, ic50, hill] = meta.universalStd;
     data.push([{v:'Universal Standard Curve (4PL), from the Advanced sheet, used for all plates', t:'s', s:hdrS}]);
-    data.push(['','Bottom','Top','IC50 (ng/mL)','Hill'].map(v=>({v,t:'s',s:boldS})));
+    data.push(['','Bottom','Top',`IC50 (${meta.unit})`,'Hill'].map(v=>({v,t:'s',s:boldS})));
     data.push([{v:'All plates', t:'s', s:lblS}, {v:r4(bottom), t:'n'}, {v:r4(top), t:'n'}, {v:r4(ic50), t:'n'}, {v:r4(hill), t:'n'}]);
   } else {
   data.push([{v:'Fitted Standard Curve Parameters (4PL)', t:'s', s:hdrS}]);
-  data.push(['Plate','Bottom','Top','IC50 (ng/mL)','Hill','Conc. Points Used'].map(v=>({v,t:'s',s:boldS})));
+  data.push(['Plate','Bottom','Top',`IC50 (${meta.unit})`,'Hill','Conc. Points Used'].map(v=>({v,t:'s',s:boldS})));
   plateFits.forEach(({params}, i) => {
     const [bottom, top, ic50, hill] = params;
     const from = plateCharts[i].std.from;
@@ -3081,7 +3089,7 @@ function resultsTableHtml(p) {
   const td = (v, all) => `<td style="${scaleColor(all, v)}">${v == null || v === '' ? '' : escapeXml(String(v))}</td>`;
   return `<table class="res-table"><thead><tr><th></th>${cols.map(x => `<th>${escapeXml(x.name)}</th>`).join('')}</tr></thead><tbody>
     <tr><th>ED50</th>${cols.map(x => td(x.ed, eds)).join('')}</tr>
-    <tr><th>Conc. (µg/mL)</th>${cols.map(x => td(x.con, cons)).join('')}</tr></tbody></table>`;
+    <tr><th>Conc. (${escapeXml((review && review.meta && review.meta.outUnit) || 'µg/mL')})</th>${cols.map(x => td(x.con, cons)).join('')}</tr></tbody></table>`;
 }
 
 // Samples whose curve fit is poor right now: failed fit, R² below FLAG.MIN_R2, or ED50/slope at a fit bound.
@@ -3888,7 +3896,7 @@ function buildResultsTableSheet() {
   // 384-well subplates are named "<file> · Subplate X" in ID1: show the letter in its own column.
   const subLetter = p => (plateIdValue(r.grid, p, 1).match(/ · Subplate ([A-D])$/) || [])[1];
   const has384 = Array.from({length: r.numPlates}, (_, p) => subLetter(p)).some(Boolean);
-  const data = [['ID1', 'ID2', 'ID3', ...(has384 ? ['Subplate'] : []), 'Sample Name', 'ED50', 'Concentration (µg/mL)', 'Standard curve']
+  const data = [['ID1', 'ID2', 'ID3', ...(has384 ? ['Subplate'] : []), 'Sample Name', 'ED50', `Concentration (${r.meta.outUnit || 'µg/mL'})`, 'Standard curve']
     .map(h => ({ v: h, t: 's', s: hs }))];
   for (let p = 0; p < r.numPlates; p++) {
     const ids = [1, 2, 3].map(n => plateIdValue(r.grid, p, n));
@@ -4089,7 +4097,7 @@ async function runProcessing(saved) {
     meta.detectOutliers = document.getElementById('detectChk').checked;
     log(`  ${meta.names.length} plate name row(s) found.`);
     for (const m of metaCheck(meta.names)) log(`  ${m}`, 'warn');
-    log(`  Standard: ${meta.stdStart} ng/mL, 1:${meta.stdDil} dilution.`);
+    log(`  Standard: ${meta.stdStart} ${meta.unit}, 1:${meta.stdDil} dilution. Concentrations are reported in ${meta.outUnit}.`);
     log(`  Samples: 1:${meta.sampleStart} start, 1:${meta.sampleDil} dilution.`);
     const adaptNote = adaptFitDefaults(meta, grid, numPlates);
     if (adaptNote) { meta.fitSource += ' (adapted to data)'; log('  Fit bounds: ' + adaptNote + '. Change them under Advanced fit settings in the review.', 'warn'); }
@@ -4097,7 +4105,7 @@ async function runProcessing(saved) {
     if (saved && saved.fit) { meta.fit = saved.fit; meta.fitSource = 'manual override (Review)'; }
     fitConfig = meta.fit;
     runInfoHtml =
-      `<h4>Standard</h4><div>${meta.stdStart} ng/mL, 1:${meta.stdDil} dilution</div>` +
+      `<h4>Standard</h4><div>${meta.stdStart} ${escapeXml(meta.unit)}, 1:${meta.stdDil} dilution</div>` +
       `<h4>Samples</h4><div>1:${meta.sampleStart} start, 1:${meta.sampleDil} dilution</div>` +
       `<h4>Curve-fit settings</h4><div>${meta.fitSource}</div>`;
     const ri = document.getElementById('reviewRunInfo');

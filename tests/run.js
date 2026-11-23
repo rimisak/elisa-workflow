@@ -1,0 +1,69 @@
+// Regression checks for the fitting core. No dependencies: `node tests/run.js`.
+// The app is one HTML file, so the pure functions are cut out of index.html by name and evaluated here.
+const fs = require('fs');
+const path = require('path');
+const src = fs.readFileSync(process.argv[2] || path.join(__dirname, '..', 'index.html'), 'utf8');
+const app = src.slice(src.indexOf('<script>', src.indexOf('Dual licenced')) + 8);
+const appJs = app.slice(app.indexOf('<script>') + 8);   // third <script>: the app itself
+
+// Returns the source of a top-level `function name(...) {...}` or `const NAME = ...;` by brace matching.
+function grab(name) {
+  const c = appJs.match(new RegExp(`^const ${name} *=[\\s\\S]*?;[ \\t]*$`, 'm'));
+  if (c) return c[0];
+  const i = appJs.search(new RegExp(`^(async )?function\\*? ${name}\\(`, 'm'));
+  if (i < 0) throw new Error('not found: ' + name);
+  let depth = 0, k = appJs.indexOf('{', i), str = null;
+  for (; k < appJs.length; k++) {
+    const ch = appJs[k];
+    if (str) { if (ch === '\\') k++; else if (ch === str) str = null; continue; }
+    if (ch === '"' || ch === "'" || ch === '`') { str = ch; continue; }
+    if (ch === '/' && appJs[k + 1] === '/') { k = appJs.indexOf('\n', k); continue; }
+    if (ch === '{') depth++;
+    else if (ch === '}' && --depth === 0) break;
+  }
+  return appJs.slice(i, k + 1);
+}
+const names = ['DEFAULT_FIT', 'ADAPT_MAX_OD', 'STD_CON_FLOOR', 'model4PL', 'solveGaussian', 'levenbergMarquardt', 'inverse4PL',
+  'estimateIC50', 'fitBest4PL', 'stdFitConfig', 'stdFitPoints', 'sampleChoicePoint', 'calculateConcentrations', 'adaptFitDefaults'];
+const api = new Function(names.map(grab).join('\n') + `\nreturn {${names.join(',')}};`)();
+
+let failed = 0;
+const check = (ok, msg) => { console.log((ok ? 'ok   ' : 'FAIL ') + msg); if (!ok) failed++; };
+const near = (a, b, tol) => Math.abs(a - b) <= tol * Math.abs(b);
+const clone = o => JSON.parse(JSON.stringify(o));
+const x = Array.from({length: 8}, (_, i) => 50 * Math.pow(3, i));
+const curve = (b, t, ic, h) => x.map(v => b + (t - b) / (1 + Math.pow(v / ic, h)));
+
+// 1. 4PL recovers ED50 on clean curves, including a low-signal assay.
+for (const tr of [[0.03, 2.8, 300, 1], [0.03, 2.2, 40, 0.8], [0.02, 1.2, 300, 1], [0.0, 0.8, 900, 1.3]]) {
+  const y = curve(...tr), meta = {fit: clone(api.DEFAULT_FIT), fromSheet: [0, 0, 0, 0]};
+  const grid = Array.from({length: 29}, () => Array(14).fill(''));
+  y.forEach((v, i) => { for (let c = 1; c <= 12; c++) grid[9 + i][c] = v; });
+  api.adaptFitDefaults(meta, grid, 1);
+  const f = api.fitBest4PL(x, y, meta.fit);
+  check(near(f[2], tr[2], 0.03), `ED50 recovered for truth ${JSON.stringify(tr)} -> ${f[2].toFixed(1)}`);
+}
+
+// 2. adaptFitDefaults only acts on low-signal runs and respects the Advanced sheet.
+{
+  const mk = scale => { const g = Array.from({length: 29}, () => Array(14).fill('')); curve(0.03, 2.8, 300, 1).forEach((v, i) => { for (let c = 1; c <= 12; c++) g[9 + i][c] = v * scale; }); return g; };
+  const run = (scale, set) => { const m = {fit: clone(api.DEFAULT_FIT), fromSheet: set}; return [api.adaptFitDefaults(m, mk(scale), 1), m.fit]; };
+  check(run(1, [0, 0, 0, 0])[0] === '', 'strong signal keeps the built-in bounds');
+  check(run(0.3, [0, 0, 0, 0])[0] !== '', 'weak signal adapts the bounds');
+  const [note, fit] = run(0.3, [0, 1, 0, 0]);
+  check(fit.lower[1] === api.DEFAULT_FIT.lower[1] && note !== '', 'a top bound set on the Advanced sheet is not touched');
+}
+
+// 3. The standard well reads back its own starting concentration for any standard dilution factor, even when
+//    the first well is excluded (the old code assumed a 1:5 series there).
+for (const dil of [2, 3, 5]) {
+  const seriesST = Array.from({length: 8}, (_, i) => 1000 / Math.pow(dil, i));
+  const rising = seriesST.map(c => 0.03 + (2.8 - 0.03) / (1 + Math.pow(c / 120, -1)));
+  rising[0] = null;   // first standard well excluded: the first usable well is the 2nd dilution
+  const series = new Map([['standard', rising], ['s1', curve(0.03, 2.8, 300, 1)]]);
+  const r = api.calculateConcentrations(series, seriesST, [50, 150, 450, 1350, 4050, 12150, 36450, 109350], api.DEFAULT_FIT, null, 1000);
+  check(near(r.conRow[1], 1, 0.05), `standard dilution 1:${dil}: standard reads ${r.conRow[1]} ug/mL (expected 1)`);
+}
+
+console.log(failed ? `\n${failed} check(s) failed` : '\nall checks passed');
+process.exit(failed ? 1 : 0);

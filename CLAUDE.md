@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Working rules for every change
 
-- **Update the footer on every change.** The page footer in `index.html` (`.page-footer`, near the end of the markup) reads `Kasimir Reich · v<version> · <DD/MM/YYYY>`. Set the date to today's date and bump the version in the same edit. Version scheme: `MAJOR.MINOR.PATCH` — patch for fixes and tweaks, minor for new features, major for breaking changes to the workflow or output layout. Current: v1.58.0
+- **Update the footer on every change.** The page footer in `index.html` (`.page-footer`, near the end of the markup) reads `Kasimir Reich · v<version> · <DD/MM/YYYY>`. Set the date to today's date and bump the version in the same edit. Version scheme: `MAJOR.MINOR.PATCH` — patch for fixes and tweaks, minor for new features, major for breaking changes to the workflow or output layout. Current: v1.59.0
 - **Commit after each edit.** When a change is finished, commit it straight away (small, focused commits; message explains the why). Don't let edits pile up uncommitted.
 
 ## What this is
@@ -17,7 +17,7 @@ Two runtime dependencies, inlined in `<script>` tags at the top of `index.html` 
 
 ## Running / developing
 
-There is no build, lint, or test suite. To preview, serve the directory statically (config in `.claude/launch.json`):
+There is no build or lint; `node tests/run.js` runs a small regression suite for the fitting core. To preview, serve the directory statically (config in `.claude/launch.json`):
 
 ```
 npx serve -p 7823 .
@@ -75,6 +75,8 @@ Processing shows a progress bar with percentage and an ETA (pace so far). Fittin
 - **Narrow screens**: below 900 px the review drops the fixed two-column `rv-lock` layout into one scrolling column (`@media(max-width:900px)` after the `rv-lock` rules).
 - **Privacy note + `clearStoredData`**: `.page-privacy` above the footer explains what stays in the browser / goes to Anthropic; the button wipes IndexedDB `elisa-app`, all `elisa*` localStorage keys and the in-memory API key.
 - **Dialogs and keyboard**: never use `alert()`/`confirm()`; use `uiAlert`/`uiConfirm` (Promises, `.ui-dlg`, class `tour-ui` so review mode keeps it visible; review shortcuts are suppressed while one is open). `newAnalysis`, `loadSampleData`, `startTour` are therefore async. "Accept all remaining plates" asks first. Chart points (`pointSvg`) are `tabindex=0` buttons (Enter/Space toggles); upload zones are keyboard buttons; global `:focus-visible` outline. Muted text is `#6c6c70` (≥4.5:1) and the smallest UI font is 12px.
+- **Units**: the unit is the bracket in `Dilutions!A2` (`meta.unit`, default ng/mL). ng/mL standards are reported in µg/mL (`meta.conDiv` 1000, `meta.outUnit`); other units are reported unchanged (`conDiv` 1). `conDiv` is the last argument of `calculateConcentrations` and is serialised into the worker's slim meta. The standard well's back-calculation uses `seriesST[0] / seriesST[i]` (the old code assumed a 1:5 series when the first standard well was excluded).
+- **Tests**: `node tests/run.js` cuts the pure fitting functions out of `index.html` by name (`grab`) and checks ED50 recovery, the low-signal bound adaptation and the standard back-calculation. Add the function name to `names` when a new check needs another one.
 - **`parseCsvText` uses `Number()`, not `parseFloat()`** — deliberately, so labels like `"1. Raw Data (450 1)"` stay strings instead of becoming `1`.
 - **Reading vs writing styles differ in `xlsx-js-style`.** When reading the metadata Names sheet, fill info is on `cell.s` directly (`s.patternType`, `s.fgColor`); when writing, it's nested under `s.fill`. `parseMetadata` handles both forms.
 - **Metadata format is positional.** `Dilutions` sheet reads fixed cells `B2/B3` (standard start/dilution) and `B6/B7` (sample start/dilution). `Advanced (optional)` sheet (formerly `Settings`, both read) holds the 4PL bounds; `standard`/`blank…` names are matched ignoring case. `Names` sheet has one row per plate; header row is detected by `A1 === 'Plate'`. `createTemplate` generates a matching blank workbook (one Names row per loaded CSV, 6 if none).

@@ -365,6 +365,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
   </div>
   <div class="toolbar-actions">
     <button class="btn btn-secondary btn-sm" onclick="startTour()" title="Walk through a full analysis with sample data">▶ Guided tour</button>
+    <button class="btn btn-secondary btn-sm" onclick="loadSampleData()" title="Fill both upload slots with 15 synthetic example plates and a metadata workbook">Load sample data</button>
     <button class="btn btn-black btn-sm new-analysis-btn" id="newAnalysisBtn" onclick="newAnalysis()" title="Clear both files and the current analysis, then start over" disabled>New analysis</button>
   </div>
 </div>
@@ -501,7 +502,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers and sample names to Anthropic, with your own key and after you tick the consent box. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.67.0 &nbsp;·&nbsp; 23/11/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.68.0 &nbsp;·&nbsp; 23/11/2026</div>
 
 <script>
 'use strict';

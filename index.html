@@ -502,7 +502,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers and sample names to Anthropic, with your own key and after you tick the consent box. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.75.0 &nbsp;·&nbsp; 23/11/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.76.0 &nbsp;·&nbsp; 23/11/2026</div>
 
 <script>
 'use strict';
@@ -1138,6 +1138,7 @@ function buildTemplateWorkbook(numPlates, plateLabel = p => `plate ${p+1} - dXX 
   layData.push(['Optional. Describe where every sample, the standard and the blanks sit on the plate; leave the map empty to use the Names sheet.']);
   layData.push(['One block per plate: a row reading "Plate 3" (or "All plates" for every plate) followed by rows A-H. Wells with the same name form one curve.']);
   layData.push(['A cell is "name" or "name@dose" (dilution factor for a sample, concentration for the standard), e.g. S1@50, standard@1000, blank.']);
+  layData.push(['Several standard curves on one plate: name every standard well "standard" (give each curve its own @dose values); they are fitted together as one standard. Blanks can sit anywhere.']);
   layData.push(['Without @dose the wells of a curve take the Dilutions-sheet series in reading order (left to right, top to bottom). Replicates need an explicit @dose.']);
   const wsLay = XLSX.utils.aoa_to_sheet(layData);
   wsLay['!cols'] = [{wch:14}, ...Array(12).fill({wch:12})];
@@ -1829,6 +1830,11 @@ function layoutFor(layout, p) {
   return layout ? (layout.byPlate[p + 1] || layout.all || null) : null;
 }
 // The 12 names written to the plate's name row: the Layout sheet's curve names when it covers the plate, else the Names row.
+// Blank and standard wells are reference curves, not samples (matched ignoring case; "blank 2" counts as a blank).
+function isRefName(n) {
+  const l = String(n).trim().toLowerCase();
+  return l === 'standard' || l.startsWith('blank');
+}
 function plateNameRow(meta, p) {
   const L = layoutFor(meta.layout, p);
   if (!L) return meta.names[p] || [];
@@ -2853,13 +2859,16 @@ function buildDataSheet(grid, numPlates, meta, fc, logFn, excl, cache, stdFrom, 
 
 
   // Build conditional formatting spec — injected into XLSX XML via JSZip after write.
-  const condfmt = buildCondfmtRanges(numPlates);
+  const condfmt = buildCondfmtRanges(numPlates, grid, meta);
 
   return {ws, condfmt, plateFits, plateCharts, ec50Rows: allEC50Rows, conRows: allConRows};
 }
 
 // ─── CONDITIONAL FORMATTING RANGE BUILDER ─────────────────────────────────────
-function buildCondfmtRanges(numPlates) {
+// Plates with a Layout block get their ED50 / concentration colour scales over the sample columns only (wherever the
+// blank and standard curves sit): one rule per plate, several ranges in its sqref. Other plates keep the fixed
+// blank = column 1, standard = column 12 convention.
+function buildCondfmtRanges(numPlates, grid, meta) {
   const GYR = {cfvo:[{type:'percentile',val:'1'},{type:'percentile',val:'50'},{type:'percentile',val:'99'}],
                colors:['FF63BE7B','FFFFEB84','FFF8696B']};
   const BWR = {cfvo:[{type:'percentile',val:'1'},{type:'percentile',val:'50'},{type:'percentile',val:'99'}],
@@ -2868,12 +2877,24 @@ function buildCondfmtRanges(numPlates) {
   for (let p = 0; p < numPlates; p++) {
     const c1  = XLSX.utils.encode_col(p*14+1);   // blank col
     const c12 = XLSX.utils.encode_col(p*14+12);  // standard col
-    const c2  = XLSX.utils.encode_col(p*14+2);   // first sample (skip blank)
-    const c11 = XLSX.utils.encode_col(p*14+11);  // last sample  (skip standard)
+    let c2  = XLSX.utils.encode_col(p*14+2);   // first sample (skip blank)
+    let c11 = XLSX.utils.encode_col(p*14+11);  // last sample  (skip standard)
+    let ed = `${c2}31:${c11}31`, con = `${c2}35:${c11}35`;
+    if (meta && meta.layout && layoutFor(meta.layout, p)) {
+      const runs = [];
+      plateLayout(grid, p, meta).forEach(sr => {
+        if (sr.role !== 'sample') return;
+        const last = runs[runs.length - 1];
+        if (last && last[1] === sr.c - 1) last[1] = sr.c; else runs.push([sr.c, sr.c]);
+      });
+      const col = c => XLSX.utils.encode_col(p*14+c);
+      ed = runs.map(([a, z]) => `${col(a)}31:${col(z)}31`).join(' ');
+      con = runs.map(([a, z]) => `${col(a)}35:${col(z)}35`).join(' ');
+    }
     rules.push({ref:`${c1}10:${c12}17`,  ...GYR});  // 450 nm  rows 10-17
     rules.push({ref:`${c1}22:${c12}29`,  ...BWR});  // 570 nm  rows 22-29
-    rules.push({ref:`${c2}31:${c11}31`,  ...GYR});  // EC50    row  31
-    rules.push({ref:`${c2}35:${c11}35`,  ...GYR});  // Con.    row  35
+    if (ed) rules.push({ref: ed,  ...GYR});  // EC50    row  31
+    if (con) rules.push({ref: con,  ...GYR});  // Con.    row  35
   }
   return rules;
 }
@@ -3447,7 +3468,7 @@ function resultsTableHtml(p) {
   const cols = [];
   for (let c = 1; c <= 12; c++) {
     const name = String(grid[7][p * 14 + c] ?? '').trim();
-    if (!name || /^(blank|standard)$/i.test(name)) continue;
+    if (!name || isRefName(name)) continue;
     const s = (review.analysis.plateCharts[p] || {samples: []}).samples.find(q => q.name === name);
     cols.push({name, ed: ec50Rows[p * 14 + c], con: conRows[p * 14 + c], warn: limitWarning(review.analysis.plateCharts[p], s), edw: ed50Warnings(review.analysis.plateCharts[p], s),
       hiEd: !!s && !warnIgnored(review.analysis.plateCharts[p], s) && ed50Warnings(review.analysis.plateCharts[p], s).some(w => w.kind === 'nosignal' || w.kind === 'range'),
@@ -4325,7 +4346,7 @@ function buildResultsTableSheet() {
     if (has384) ids.push(subLetter(p) || '');
     for (let c = 1; c <= 12; c++) {
       const name = String(r.grid[7][p * 14 + c] ?? '').trim();
-      if (!name || name.toLowerCase() === 'blank' || name.toLowerCase() === 'standard') continue;
+      if (!name || isRefName(name)) continue;
       const from = r.analysis.plateCharts[p].std.from;
       const smp = r.analysis.plateCharts[p].samples.find(q => q.name === name);
       const row = [...ids, name, ec50Rows[p * 14 + c], conRows[p * 14 + c], from != null ? `plate ${from + 1}` : 'own plate', limitWarning(r.analysis.plateCharts[p], smp), ed50Warnings(r.analysis.plateCharts[p], smp).map(w => w.full).join('. ') + (warnIgnored(r.analysis.plateCharts[p], smp) && ed50Warnings(r.analysis.plateCharts[p], smp).some(w => w.kind === 'nosignal' || w.kind === 'range') ? ' (ignored)' : '')];

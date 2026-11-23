@@ -21,8 +21,8 @@ function grab(name) {
 }
 const names = ['DEFAULT_FIT', 'STD_CON_FLOOR', 'EDGE', 'OUTLIER', 'roundCon', 'clampED50', 'model4PL', 'solveGaussian', 'levenbergMarquardt', 'inverse4PL',
   'estimateIC50', 'fitBest4PL', 'stdFitConfig', 'stdFitPoints', 'sampleChoicePoint', 'calculateConcentrations', 'exKey', 'LAYOUT_SHEET', 'parseLayout',
-  'layoutFor', 'uniqDoses', 'plateLayout', 'exclCells', 'getSeries', 'ec50Gen', 'plateEntryGen', 'drain', 'suggestEdgeEffect', 'rowKeysFor'];
-const XLSX = {utils: {sheet_to_json: ws => ws.rows}};
+  'layoutFor', 'uniqDoses', 'plateLayout', 'exclCells', 'getSeries', 'ec50Gen', 'plateEntryGen', 'drain', 'suggestEdgeEffect', 'rowKeysFor', 'isRefName', 'buildCondfmtRanges'];
+const XLSX = {utils: {sheet_to_json: ws => ws.rows, encode_col: c => { let s = ''; for (c++; c > 0; c = Math.floor((c - 1) / 26)) s = String.fromCharCode(65 + (c - 1) % 26) + s; return s; }}};
 const api = new Function('XLSX', names.filter(n => n !== 'rowKeysFor').map(grab).join('\n') + `\nreturn {${names.filter(n => n !== 'rowKeysFor').join(',')}};`)(XLSX);
 let failed = 0;
 const check = (ok, msg) => { console.log((ok ? 'ok   ' : 'FAIL ') + msg); if (!ok) failed++; };
@@ -97,6 +97,28 @@ const base = {seriesSA: SA, seriesST: ST, conDiv: 1000, universalStd: null};
   const c4 = api.sampleChoicePoint([2.0, 2.2, 1.9, 2.0, 1.8, 1.8], 1.5, d);
   check(c4.over && c4.y === 1.5, 'every dose above the ceiling: stand-in at the ceiling');
   check(api.sampleChoicePoint([2.0, 1.0, 0.5], 1.5).i === 1, 'no doses given: first reading at or below the ceiling, as before');
+}
+
+// 5. Two standard curves on one plate are fitted together; blanks and standards can sit anywhere; colour scales skip them.
+{
+  const grid = mkGrid(); const map = blankMap();
+  for (let j = 0; j < 8; j++) for (const [row, k] of [[6, 0], [7, 1]]) {
+    map[row][j + 1] = `standard@${ST[j]}`;
+    grid[9 + row][1 + j] = Math.round((curve(0.03, 2.8, 120, -1, ST[j]) + (k ? 0.01 : -0.01)) * 1000) / 1000;
+  }
+  for (let i = 0; i < 6; i++) { map[i][9] = `a@${SA[i]}`; grid[9 + i][9] = Math.round(curve(0.03, 2.6, 500, 1, SA[i]) * 1000) / 1000; }
+  for (let i = 0; i < 6; i++) { map[i][11] = `b@${SA[i]}`; grid[9 + i][11] = Math.round(curve(0.03, 2.6, 900, 1, SA[i]) * 1000) / 1000; }
+  map[0][1] = 'blank'; map[0][12] = 'Blank 2'; grid[9][1] = 0.04; grid[9][12] = 0.05;
+  const meta = {...base, layout: layoutOf([['All plates'], ...map])};
+  const r = run(grid, meta);
+  check(r.plateChart.std.points.length === 16 && near(r.plateChart.std.params[2], 120, 0.05), `two standard curves fitted together: ${r.plateChart.std.points.length} points, IC50 ${r.plateChart.std.params[2].toFixed(1)}`);
+  check(['a', 'b'].every(n => r.plateChart.samples.some(s => s.name === n)) && !r.plateChart.samples.some(s => api.isRefName(s.name)), 'blanks and standards are not reported as samples');
+  const rules = api.buildCondfmtRanges(1, grid, meta);
+  const ed = rules.find(x => /31/.test(x.ref)).ref;
+  check(ed === 'C31:D31', 'colour-scale ranges follow the sample curves: ' + ed);
+  check(api.isRefName('Blank 2') && api.isRefName(' STANDARD ') && !api.isRefName('sample 1'), 'isRefName matches blanks and standards case-insensitively');
+  const def = api.buildCondfmtRanges(1, grid, {...base});
+  check(def.some(x => x.ref === 'C31:L31') && def.some(x => x.ref === 'C35:L35'), 'plates without a layout keep the fixed ranges');
 }
 
 console.log(failed ? `\n${failed} check(s) failed` : '\nall layout checks passed');

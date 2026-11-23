@@ -497,7 +497,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers and sample names to Anthropic, with your own key and after you tick the consent box. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.62.1 &nbsp;·&nbsp; 23/11/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.63.0 &nbsp;·&nbsp; 23/11/2026</div>
 
 <script>
 'use strict';
@@ -4829,6 +4829,8 @@ const TOUR_STEPS = [
    next: 'Run processing'},
   {view: 'review', enter: tourRun, busy: 'Fitting curves…', target: '#reviewHeader', pos: 'left', title: '3 · Review overview',
    body: '<p>Plates are fitted in parallel and appear here as they finish. Each tile is a plate; its colour shows its state and accepted plates get a ✓. Click a tile to jump to it.</p><p><b>Needs review</b> narrows the list to plates with something to check.</p>'},
+  {view: 'review', enter: () => tourGoPlate(false), target: tourPlate('.plate-charts-header'), title: '3 · Plate IDs',
+   body: '<p>The plate title is built from the three optional <b>ID fields</b> of the plate reader export (<i>ID1 · ID2 · ID3</i>). Use them to put any extra information about a plate into its title, such as the assay, the date or a remark.</p><p>On the sample plates, ID1 names the issue, ID2 says what is wrong in the data and ID3 suggests what to do, so you can see what each plate is meant to show.</p>'},
   {view: 'review', enter: () => tourGoPlate(false), target: tourPlate('.plate-charts-row'), title: '3 · Curves and ED50',
    body: '<p><b>Left:</b> each sample\'s dose–response with its fitted curve and ED50.</p><p><b>Right:</b> the standard curve, with the sample readings interpolated onto it.</p><p>Click a legend entry to hide a curve, shift-click to show only that one.</p>'},
   {view: 'review', enter: () => { if (stepperDismissed()) renderReview(); }, target: tourPlate('.curve-stepper'), title: '3 · One curve at a time',

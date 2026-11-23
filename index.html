@@ -128,6 +128,7 @@ h1{font-size:20px;font-weight:600;letter-spacing:-.3px}
 .plate-charts-block{margin-bottom:18px;padding:10px 12px;border-radius:10px;border:2px solid transparent;max-height:85vh;overflow-y:auto;overscroll-behavior:contain}
 .next-bar{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;height:24px;margin:6px 0;padding:0;border:1px solid #c7c7cc;border-radius:6px;background:#f2f2f7;color:#1c1c1e;font:600 12px inherit;font-family:inherit;cursor:pointer}
 .next-bar:hover{background:#e5e5ea}
+.next-bar:disabled{color:#6c6c70;background:#f2f2f7;cursor:default;opacity:.7}
 .plate-charts-block.is-acc{background:#dff6e5}
 .plate-charts-block.is-flag{background:#fff0d6}
 .plate-charts-header{font-size:15px;font-weight:600;color:#1c1c1e;margin:6px 0 4px}
@@ -496,7 +497,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers and sample names to Anthropic, with your own key and after you tick the consent box. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.61.1 &nbsp;·&nbsp; 23/11/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.62.0 &nbsp;·&nbsp; 23/11/2026</div>
 
 <script>
 'use strict';
@@ -3248,8 +3249,7 @@ function plateBlockHtml(pc) {
       ${pc.std.from != null ? `<button class="btn btn-secondary btn-sm" data-stdown="${p}">Use this plate's own standard</button>` : ''}
     </div>`;
   }
-  const prevBar = pc.samples.length > 1 ? '<button class="next-bar" data-act="curvePrev">Previous sample <kbd class="keycap">↑</kbd></button>' : '';
-  const nextBar = pc.samples.length > 1 ? '<button class="next-bar" data-act="curveNext">Next sample <kbd class="keycap">↓</kbd></button>' : '';
+  const prevBar = pc.samples.length > 1 ? stepBarHtml(pc, p, -1) : '', nextBar = pc.samples.length > 1 ? stepBarHtml(pc, p, 1) : '';
   return `<div class="plate-charts-block${r.cur === p ? ' current' : ''}${acc || (!fl.count && plateResolved(p)) ? ' is-acc' : fl.count ? ' is-flag' : ''}" id="plateBlock${p}" data-plate="${p}">
     <div class="plate-charts-header">${escapeXml(plateLabel(p))}
     </div>
@@ -3889,15 +3889,27 @@ document.addEventListener('change', e => {
 
 // ↓/↑: walk the current plate's sample curves one at a time. Positions: 0 = all shown (start),
 // 1..n = only sample k, n+1 = all shown (end). Positions re-sync with the hidden set if it was changed by hand.
+function curvePosOf(pc, p) {
+  const n = pc.samples.length, shown = pc.samples.map((s, i) => isHidden(pc, s) ? -1 : i).filter(i => i >= 0);
+  if (shown.length === 1 && n > 1) return shown[0] + 1;
+  if (shown.length === n && review.curvePos && review.curvePos.p === p && review.curvePos.pos === n + 1) return n + 1;
+  return 0;
+}
+// Label and state of the Previous/Next sample buttons: they name the sample they go to, say "Show all samples"
+// when the step lands on the all-shown view, and are disabled where the key would do nothing.
+function stepBarHtml(pc, p, dir) {
+  const n = pc.samples.length, pos = curvePosOf(pc, p), to = pos + dir;
+  const act = dir < 0 ? 'curvePrev' : 'curveNext', key = dir < 0 ? '↑' : '↓', word = dir < 0 ? 'Previous' : 'Next';
+  if (to < 0 || to > n + 1) return `<button class="next-bar" disabled data-act="${act}">${dir < 0 ? 'No previous sample (all samples shown)' : 'No next sample (all samples shown)'}</button>`;
+  const label = to === 0 || to === n + 1 ? 'Show all samples' : `${word} sample: ${escapeXml(pc.samples[to - 1].name)}`;
+  return `<button class="next-bar" data-act="${act}">${label} <kbd class="keycap">${key}</kbd></button>`;
+}
 function stepCurve(dir) {
   const p = review.cur != null ? review.cur : visiblePlates()[0];
   const pc = p != null && review.analysis.plateCharts[p];
   if (!pc || !pc.samples.length) return;
-  const n = pc.samples.length, shown = pc.samples.map((s, i) => isHidden(pc, s) ? -1 : i).filter(i => i >= 0);
-  let pos;
-  if (shown.length === 1 && n > 1) pos = shown[0] + 1;
-  else if (shown.length === n && review.curvePos && review.curvePos.p === p && review.curvePos.pos === n + 1) pos = n + 1;
-  else pos = 0;
+  const n = pc.samples.length;
+  let pos = curvePosOf(pc, p);
   pos = Math.max(0, Math.min(n + 1, pos + dir));
   review.curvePos = {p, pos};
   review.hidden = new Set([...review.hidden].filter(k => !k.startsWith(p + '|')));

@@ -41,15 +41,15 @@ h1{font-size:20px;font-weight:600;letter-spacing:-.3px}
 .sec-num{width:24px;height:24px;border-radius:50%;background:#007aff;color:#fff;font-size:13px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
 .sec-title{font-size:16px;font-weight:600;flex:1}
 .sec-badge{font-size:12px;font-weight:500;padding:3px 10px;border-radius:999px}
-.sec-badge.idle{background:#f2f2f7;color:#8e8e93}
+.sec-badge.idle{background:#f2f2f7;color:#6c6c70}
 .sec-badge.busy{background:#e5f0ff;color:#0062cc}
 .sec-badge.done{background:#e3f8e9;color:#1e8e3e}
 .sec-badge.err{background:#ffe5e3;color:#c4261d}
-.sec-chev{color:#8e8e93;transition:transform .2s;font-size:32px;line-height:1}
+.sec-chev{color:#6c6c70;transition:transform .2s;font-size:32px;line-height:1}
 .sec:not(.open) .sec-chev{transform:rotate(-90deg)}
 .sec-body{display:none;margin-top:14px}
 .sec.open .sec-body{display:block}
-.sec-empty{background:#fff;border-radius:14px;padding:20px;color:#8e8e93;font-size:14px;margin-bottom:14px;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+.sec-empty{background:#fff;border-radius:14px;padding:20px;color:#6c6c70;font-size:14px;margin-bottom:14px;box-shadow:0 1px 3px rgba(0,0,0,.08)}
 .card{background:#fff;border-radius:14px;padding:20px;margin-bottom:14px;box-shadow:0 1px 3px rgba(0,0,0,.08)}
 .card-label{font-size:13px;font-weight:600;color:#6e6e73;text-transform:uppercase;letter-spacing:.5px;margin-bottom:10px}
 .drop-zone{border:2px dashed #c7c7cc;border-radius:10px;padding:24px;text-align:center;cursor:pointer;transition:all .2s;user-select:none;min-height:90px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px}
@@ -57,10 +57,10 @@ h1{font-size:20px;font-weight:600;letter-spacing:-.3px}
 .drop-zone.has-files{border-color:#34c759;background:#f0fff4}
 .drop-zone-icon{font-size:28px;opacity:.5}
 .drop-zone-text{font-size:14px;color:#6e6e73}
-.drop-zone-sub{font-size:12px;color:#aeaeb2}
+.drop-zone-sub{font-size:12px;color:#6c6c70}
 .file-list{margin-top:8px;text-align:left;width:100%;column-width:280px;column-gap:20px}
 .file-item{font-size:12px;color:#3a3a3c;padding:2px 0;display:flex;align-items:center;gap:4px;min-width:0;overflow-wrap:anywhere;break-inside:avoid}
-.file-item::before{content:"📄";font-size:11px}
+.file-item::before{content:"📄";font-size:12px}
 .meta-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .meta-drop-zone{flex:1;min-width:200px}
 .btn{padding:8px 16px;border-radius:8px;border:none;font-size:14px;font-weight:500;cursor:pointer;transition:all .15s}
@@ -97,7 +97,7 @@ h1{font-size:20px;font-weight:600;letter-spacing:-.3px}
 .option-row{display:flex;align-items:center;justify-content:space-between;gap:14px}
 .option-text{display:flex;flex-direction:column;gap:2px}
 .option-title{font-size:14px;font-weight:500;color:#1c1c1e}
-.option-sub{font-size:12px;color:#aeaeb2}
+.option-sub{font-size:12px;color:#6c6c70}
 .switch{position:relative;display:inline-block;width:46px;height:28px;flex-shrink:0}
 .switch input{opacity:0;width:0;height:0}
 .switch .slider{position:absolute;inset:0;background:#e5e5ea;border-radius:28px;transition:.2s;cursor:pointer}
@@ -113,9 +113,17 @@ h1{font-size:20px;font-weight:600;letter-spacing:-.3px}
 .res-table th,.res-table td{border:1px solid #e5e5ea;padding:4px 10px;text-align:center;white-space:nowrap}
 .res-table thead th{background:#dce6f1;font-weight:600}
 .res-table tbody th{background:#eef2ff;text-align:left;font-weight:600}
+:focus-visible{outline:2px solid #007aff;outline-offset:2px}
+.pt:focus{outline:none}
+.pt:focus-visible circle:last-child{stroke:#007aff;stroke-width:2.5;fill:rgba(0,122,255,.12)}
+.text-input:focus-visible{outline:none}
+.ui-dlg{position:fixed;inset:0;z-index:9500;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:16px}
+.ui-dlg-box{background:#fff;border-radius:14px;max-width:460px;width:100%;padding:20px 22px 16px;box-shadow:0 12px 40px rgba(0,0,0,.35);font-size:14px;line-height:1.45;color:#1c1c1e}
+.ui-dlg-msg{white-space:pre-line;max-height:60vh;overflow:auto}
+.ui-dlg-btns{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
 .page-privacy{max-width:760px;margin:14px auto 0;text-align:center;font-size:12px;line-height:1.5;color:#636366}
 .link-btn{background:none;border:0;padding:0;font:inherit;color:#007aff;text-decoration:underline;cursor:pointer}
-.page-footer{text-align:center;font-size:11px;color:#aeaeb2;padding:12px 0 4px;letter-spacing:.2px}
+.page-footer{text-align:center;font-size:12px;color:#6c6c70;padding:12px 0 4px;letter-spacing:.2px}
 /* Per-plate charts */
 .plate-charts-block{margin-bottom:18px;padding:10px 12px;border-radius:10px;border:2px solid transparent;max-height:85vh;overflow-y:auto;overscroll-behavior:contain}
 .plate-charts-block.is-acc{background:#dff6e5}
@@ -124,11 +132,11 @@ h1{font-size:20px;font-weight:600;letter-spacing:-.3px}
 .plate-charts-row{display:flex;gap:14px;flex-wrap:wrap}
 .chart-card{background:#fff;border-radius:14px;padding:16px;box-shadow:0 1px 3px rgba(0,0,0,.08);flex:1;min-width:360px}
 .chart-title{font-size:13px;font-weight:600;color:#3a3a3c;margin-bottom:8px}
-.info-i{position:relative;display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;margin-left:6px;border-radius:50%;border:1.5px solid #8e8e93;color:#8e8e93;font-size:10px;font-weight:700;font-style:normal;cursor:help;vertical-align:1px;outline:none}
+.info-i{position:relative;display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;margin-left:6px;border-radius:50%;border:1.5px solid #8e8e93;color:#6c6c70;font-size:10px;font-weight:700;font-style:normal;cursor:help;vertical-align:1px;outline:none}
 .info-i:hover,.info-i:focus{border-color:#007aff;color:#007aff}
 .info-pop{display:none;position:absolute;left:-8px;top:21px;z-index:30;width:300px;padding:10px 12px;background:#fff;border:1px solid #d1d1d6;border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.14);font-size:12px;font-weight:400;line-height:1.5;color:#3a3a3c;text-align:left;cursor:default}
 .info-i:hover .info-pop,.info-i:focus .info-pop{display:block}
-.chart-key{font-size:11px;color:#6e6e73;margin-top:6px;line-height:1.6}
+.chart-key{font-size:12px;color:#6e6e73;margin-top:6px;line-height:1.6}
 .chart-key svg{vertical-align:middle;margin-right:4px}
 .curve-stepper{position:relative;display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:18px 0 12px;padding-right:38px !important;padding:10px 14px;background:#eef5ff;border:1px solid #bcd7ff;border-radius:12px;font-size:13px;color:#1d1d1f}
 .curve-stepper .cs-x{position:absolute;top:6px;right:10px;background:none;border:none;font-size:20px;line-height:1;color:#0a58ca;cursor:pointer}
@@ -154,7 +162,7 @@ h1{font-size:20px;font-weight:600;letter-spacing:-.3px}
 .rv-tab.on{background:#007aff;border-color:#007aff;color:#fff}
 .keycap{font:inherit;font-size:10px;font-weight:600;margin-left:6px;padding:0 5px;border-radius:4px;border:1px solid currentColor;border-bottom-width:2px;opacity:.85}
 .pt-strip{display:flex;flex-wrap:wrap;gap:3px;margin-top:4px;padding:4px;max-height:182px;overflow-y:auto}
-.ptile{min-width:30px;height:24px;padding:0 4px;border-radius:5px;border:1px solid #d1d1d6;background:#f2f2f7;font-size:11px;cursor:pointer;color:#636366}
+.ptile{min-width:30px;height:24px;padding:0 4px;border-radius:5px;border:1px solid #d1d1d6;background:#f2f2f7;font-size:12px;cursor:pointer;color:#636366}
 .ptile.flag{background:#fff0d6;border-color:#ff9500;color:#a35c00}
 .ptile.edit{background:#e4f0ff;border-color:#007aff;color:#0050b3}
 .ptile.res{background:#eefaf1;border:1px dashed #34c759;color:#1d7a35}
@@ -178,7 +186,7 @@ h1{font-size:20px;font-weight:600;letter-spacing:-.3px}
 .rv-fitting{transition:opacity .3s}
 @media (prefers-reduced-motion:reduce){.ptile.pop,.plate-charts-block.enter,.sec.open .sec-body{animation:none}}
 .ptile.cur{outline:2px solid #1c1c1e;outline-offset:1px}
-.ptile.pend{background:repeating-linear-gradient(135deg,#f2f2f7 0 6px,#e5e5ea 6px 12px);color:#aeaeb2;cursor:default}
+.ptile.pend{background:repeating-linear-gradient(135deg,#f2f2f7 0 6px,#e5e5ea 6px 12px);color:#6c6c70;cursor:default}
 .rv-fitting{display:flex;align-items:center;gap:8px;margin-bottom:10px;padding:7px 10px;border-radius:7px;background:#e4f0ff;color:#0050b3;font-size:12px}
 .rv-fitting .spin{flex:none;width:12px;height:12px;border-radius:50%;border:2px solid #007aff;border-top-color:transparent;animation:rvspin .8s linear infinite}
 @keyframes rvspin{to{transform:rotate(360deg)}}
@@ -239,7 +247,7 @@ body.rv-lock #reviewList>.rv-empty:only-child{display:block}
 .imp-card .imp-row{display:flex;align-items:center;gap:10px;margin-top:8px}
 .imp-card input[type=range]{flex:1;min-width:0}
 .imp-card input[type=number]{width:56px;font-size:12px;padding:3px 5px;border:1px solid #c7c7cc;border-radius:6px}
-.imp-card .imp-note{font-size:11px;color:#636366;margin-top:6px}
+.imp-card .imp-note{font-size:12px;color:#636366;margin-top:6px}
 .adv-fit{padding:10px 16px;flex:none}
 .adv-fit summary{cursor:pointer;font-size:13px;font-weight:600;color:#3a3a3c}
 .adv-fit table{border-collapse:collapse;width:100%;margin:10px 0 6px;font-size:12px}
@@ -247,7 +255,7 @@ body.rv-lock #reviewList>.rv-empty:only-child{display:block}
 .adv-fit td{padding:2px 4px}
 .adv-fit input{width:100%;box-sizing:border-box;font-size:12px;padding:3px 5px;border:1px solid #c7c7cc;border-radius:6px}
 .adv-fit .adv-btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
-.adv-fit .adv-note{font-size:11px;color:#636366;margin-top:6px}
+.adv-fit .adv-note{font-size:12px;color:#636366;margin-top:6px}
 .adv-fit .adv-err{font-size:12px;color:#c0392b;margin-top:6px}
 body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 .adv-fit .ai-body label{display:block;font-size:12px;color:#3a3a3c;margin-top:8px}
@@ -273,8 +281,8 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 .flag-item{font-size:12px;background:#fff;border:1px solid #ffd199;border-radius:6px;padding:2px 8px;color:#6b4300}
 .flag-item.ok{border-color:#a8e0b5;color:#1d7a35}
 .flag-banner .focus-note{margin:8px 0 0}
-.chart-note{float:right;font-size:11px;font-weight:400;color:#8e8e93}
-.focus-note{font-size:12px;color:#8e8e93;margin:2px 0 6px}
+.chart-note{float:right;font-size:12px;font-weight:400;color:#6c6c70}
+.focus-note{font-size:12px;color:#6c6c70;margin:2px 0 6px}
 .rv-empty{padding:18px;text-align:center;color:#636366;font-size:13px}
 #reviewBusy{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#1c1c1e;color:#fff;border-radius:999px;padding:8px 18px;font-size:13px;z-index:50;display:none;box-shadow:0 4px 16px rgba(0,0,0,.25)}
 .review-bar{display:flex;gap:12px;flex-wrap:wrap;align-items:center;justify-content:space-between}
@@ -282,14 +290,14 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 .btn:disabled{opacity:.5;cursor:not-allowed}
 .legend-btn{background:none;border:none;padding:2px 4px;border-radius:6px;cursor:pointer;font-family:inherit}
 .legend-btn:hover{background:#f2f2f7}
-.legend-btn .cb{width:14px;height:14px;border:1.5px solid #8e8e93;border-radius:4px;display:inline-flex;align-items:center;justify-content:center;font-size:11px;line-height:1;color:#fff;background:#fff;flex-shrink:0}
+.legend-btn .cb{width:14px;height:14px;border:1.5px solid #8e8e93;border-radius:4px;display:inline-flex;align-items:center;justify-content:center;font-size:12px;line-height:1;color:#fff;background:#fff;flex-shrink:0}
 .legend-btn:not(.off) .cb{background:#007aff;border-color:#007aff}
 .legend-btn.off .legend-swatch,.legend-btn.off .cb{opacity:.6}
-.legend-btn.off{color:#8e8e93}
+.legend-btn.off{color:#6c6c70}
 .legend-all{display:inline-flex;gap:6px;margin-left:auto}
 .row-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:8px;font-size:12px;color:#636366}
 .rowbtn{border:1px solid #c7c7cc;border-radius:6px;min-width:28px;padding:2px 8px;font-size:12px;font-weight:600;cursor:pointer;background:#fff}
-.rowbtn.on{border-color:#8e8e93;background:#f2f2f7;color:#636366;text-decoration:line-through}
+.rowbtn.on{border-color:#6c6c70;background:#f2f2f7;color:#636366;text-decoration:line-through}
 .chip-row{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
 .chip{border:1px solid;border-radius:999px;padding:3px 10px;font-size:12px;cursor:pointer;background:#fff}
 .chip-dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:baseline}
@@ -298,10 +306,10 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 .chip.suggested{border-color:#ff9500;color:#a35c00;background:#fff6e8}
 .chip-wrap{display:inline-flex;align-items:center;gap:2px}
 .chip-wrap .chip.suggested{border-top-right-radius:0;border-bottom-right-radius:0;border-right:none}
-.chip-ign{border:1px solid #ff9500;border-left:1px dashed #ffcc80;border-radius:0 999px 999px 0;padding:3px 9px 3px 7px;font-size:11px;cursor:pointer;background:#fff6e8;color:#a35c00}
+.chip-ign{border:1px solid #ff9500;border-left:1px dashed #ffcc80;border-radius:0 999px 999px 0;padding:3px 9px 3px 7px;font-size:12px;cursor:pointer;background:#fff6e8;color:#a35c00}
 .chip-ign:hover{background:#ffe3bd}
 .chip.ignored{border-color:#34c759;color:#1b7a3a;background:#eefaf1}
-.chip.excluded{border-color:#8e8e93;color:#636366;background:#f2f2f7;text-decoration:line-through}
+.chip.excluded{border-color:#6c6c70;color:#636366;background:#f2f2f7;text-decoration:line-through}
 .pt:hover circle:last-child{fill:rgba(0,0,0,.08)}
 .legend-swatch{width:11px;height:11px;border-radius:3px;display:inline-block;flex-shrink:0}
 
@@ -315,14 +323,14 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 .tour-pop{position:fixed;z-index:9002;width:340px;max-width:calc(100vw - 24px);background:#fff;border-radius:14px;padding:16px 18px 14px;box-shadow:0 12px 40px rgba(0,0,0,.35);font-size:13px;line-height:1.5;color:#1c1c1e}
 .tour-anim .tour-hole,.tour-anim.tour-pop{transition:left .25s ease,top .25s ease,width .25s ease,height .25s ease}
 .tour-pop h3{font-size:16px;font-weight:600;margin:6px 0 6px;letter-spacing:-.2px}
-.tour-pop kbd{font:inherit;font-size:11px;border:1px solid #c7c7cc;border-bottom-width:2px;border-radius:4px;padding:0 4px;background:#f2f2f7}
+.tour-pop kbd{font:inherit;font-size:12px;border:1px solid #c7c7cc;border-bottom-width:2px;border-radius:4px;padding:0 4px;background:#f2f2f7}
 .tour-body{color:#3a3a3c}
 .tour-body p+p{margin-top:6px}
-.tour-step{font-size:11px;font-weight:600;color:#007aff;text-transform:uppercase;letter-spacing:.5px}
+.tour-step{font-size:12px;font-weight:600;color:#007aff;text-transform:uppercase;letter-spacing:.5px}
 .tour-bar{height:3px;background:#e5e5ea;border-radius:2px;margin-top:6px;overflow:hidden}
 .tour-bar i{display:block;height:100%;background:#007aff;transition:width .25s}
 .tour-foot{display:flex;justify-content:space-between;align-items:center;margin-top:14px}
-.tour-x{position:absolute;top:8px;right:10px;background:none;border:none;font-size:22px;line-height:1;color:#8e8e93;cursor:pointer}
+.tour-x{position:absolute;top:8px;right:10px;background:none;border:none;font-size:22px;line-height:1;color:#6c6c70;cursor:pointer}
 .tour-x:hover{color:#1c1c1e}
 .tour-busy{display:flex;align-items:center;gap:10px;margin-top:8px}
 .tour-spin{flex:none;width:14px;height:14px;border-radius:50%;border:2px solid #007aff;border-top-color:transparent;animation:rvspin .8s linear infinite}
@@ -349,7 +357,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
   </div>
   <div class="toolbar-actions">
     <button class="btn btn-secondary btn-sm" onclick="startTour()" title="Walk through a full analysis with sample data">▶ Guided tour</button>
-    <button class="btn btn-black btn-sm new-analysis-btn" id="newAnalysisBtn" onclick="newAnalysis()" title="Clear both files and the current analysis" disabled>Clear all and<br>start new analysis</button>
+    <button class="btn btn-black btn-sm new-analysis-btn" id="newAnalysisBtn" onclick="newAnalysis()" title="Clear both files and the current analysis, then start over" disabled>New analysis</button>
   </div>
 </div>
 
@@ -485,7 +493,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers and sample names to Anthropic, with your own key and after you tick the consent box. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.57.0 &nbsp;·&nbsp; 23/11/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.58.0 &nbsp;·&nbsp; 23/11/2026</div>
 
 <script>
 'use strict';
@@ -786,7 +794,7 @@ async function loadCSVFiles(files, force) {  // force: true/false from the 384 t
       problems.push(`${f.name}: ${err.message}`);
     }
   }
-  if (problems.length) alert('Could not read:\n' + problems.join('\n'));
+  if (problems.length) uiAlert('Could not read:\n' + problems.join('\n'));
   if (metaFile) loadMetaFile(metaFile);
   if (!results.length) return;
   document.getElementById('plate384Chk').checked = any384;
@@ -912,10 +920,37 @@ function clearMeta() {
 }
 
 // Log
+// In-page replacements for alert()/confirm(): they stay visible in review mode (class tour-ui), work with the
+// keyboard (Esc cancels, the OK button has focus) and do not freeze the page. Both return a Promise.
+function uiDialog(msg, okLabel, withCancel) {
+  return new Promise(resolve => {
+    const prev = document.activeElement;
+    const dlg = document.createElement('div');
+    dlg.className = 'ui-dlg tour-ui';
+    dlg.innerHTML = `<div class="ui-dlg-box" role="dialog" aria-modal="true" aria-label="${withCancel ? 'Please confirm' : 'Notice'}"><div class="ui-dlg-msg"></div><div class="ui-dlg-btns">${withCancel ? '<button type="button" class="btn btn-secondary btn-sm" data-r="0">Cancel</button>' : ''}<button type="button" class="btn btn-primary btn-sm" data-r="1"></button></div></div>`;
+    dlg.querySelector('.ui-dlg-msg').textContent = msg;
+    dlg.querySelector('[data-r="1"]').textContent = okLabel || 'OK';
+    const done = v => { document.removeEventListener('keydown', onKey, true); dlg.remove(); if (prev && prev.focus) try { prev.focus(); } catch (e) {} resolve(v); };
+    const onKey = e => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(false); }
+      else if (e.key === 'Tab') {   // keep focus inside the dialog
+        const b = [...dlg.querySelectorAll('button')], i = b.indexOf(document.activeElement);
+        e.preventDefault(); b[(i + (e.shiftKey ? b.length - 1 : 1)) % b.length].focus();
+      } else if (!(e.metaKey || e.ctrlKey)) e.stopPropagation();   // review shortcuts stay quiet behind it
+    };
+    dlg.addEventListener('click', e => { const b = e.target.closest('[data-r]'); if (b) done(b.dataset.r === '1'); else if (e.target === dlg && withCancel) done(false); });
+    document.addEventListener('keydown', onKey, true);
+    document.body.appendChild(dlg);
+    dlg.querySelector('[data-r="1"]').focus();
+  });
+}
+const uiAlert = msg => uiDialog(msg, 'OK', false);
+const uiConfirm = (msg, okLabel) => uiDialog(msg, okLabel || 'OK', true);
+
 // Reset everything: both input files, the review on screen, the log and the saved session.
-function newAnalysis(skipConfirm) {
+async function newAnalysis(skipConfirm) {
   if (!skipConfirm && (csvFiles.length || metaBytes || review) &&
-      !confirm('Start a new analysis? This clears both files and the current analysis, including any exclusions.')) return;
+      !(await uiConfirm('Start a new analysis? This clears both files and the current analysis, including any exclusions.', 'Start new analysis'))) return;
   runGen++;
   aiReset();
   document.getElementById('outputName').value = defaultOutputName();
@@ -1105,8 +1140,8 @@ function sampleCsvText(v) {
   return ['', '', '', 'ID1: assay_platenumber,ID2: date,ID3: experiment,', 'Absorbance', '',
     '1. Raw Data (450 1)', '', cols, block(0), '', '2. Raw Data (570 2)', '', cols, block(96)].join('\r\n') + '\r\n';
 }
-function loadSampleData(skipConfirm) {
-  if (!skipConfirm && (csvFiles.length || metaBytes) && !confirm('Replace the loaded plate and metadata files with the sample data?')) return;
+async function loadSampleData(skipConfirm) {
+  if (!skipConfirm && (csvFiles.length || metaBytes) && !(await uiConfirm('Replace the loaded plate and metadata files with the sample data?', 'Replace'))) return;
   csvFiles = SAMPLE_PLATES.map((v, i) => ({ name: `Sample_plate_${String(i + 1).padStart(2, '0')}.csv`, text: sampleCsvText(v), reader: 'BMG LABTECH', warnings: [] }));
   lastPlateFiles = [];
   document.getElementById('plate384Chk').checked = false;
@@ -1490,10 +1525,10 @@ function render384Pattern() {
     let svg = `<svg viewBox="0 0 ${W} ${y0 + 8 * cs + 4}" style="width:100%;max-width:${labels ? 560 : 220}px;display:block" role="img" aria-label="96-well plate: blank, samples and standard columns with dilution series down the rows">`;
     if (labels) {
       const names = ['blank', ...Array.from({length: 10}, (_, i) => `sample ${i + 1}`), 'standard'];
-      names.forEach((n, i) => svg += `<text x="${x0 + i * cs + cs / 2}" y="${y0 - 8}" text-anchor="middle" font-size="9" fill="#6e6e73" transform="rotate(-40 ${x0 + i * cs + cs / 2} ${y0 - 8})">${n}</text>`);
+      names.forEach((n, i) => svg += `<text x="${x0 + i * cs + cs / 2}" y="${y0 - 8}" text-anchor="middle" font-size="9" fill="#6c6c70" transform="rotate(-40 ${x0 + i * cs + cs / 2} ${y0 - 8})">${n}</text>`);
     }
     for (let i = 0; i < 8; i++) {
-      if (labels) svg += `<text x="${x0 - 7}" y="${y0 + i * cs + cs / 2 + 3}" text-anchor="end" font-size="9" fill="#8e8e93">${'ABCDEFGH'[i]}</text>`;
+      if (labels) svg += `<text x="${x0 - 7}" y="${y0 + i * cs + cs / 2 + 3}" text-anchor="end" font-size="9" fill="#6c6c70">${'ABCDEFGH'[i]}</text>`;
       for (let j = 0; j < 12; j++) {
         // With a subplate colour (`ring`): that colour with the gradient, blank pale, standard outlined dark (as on the 384 plate).
         const [col, op] = ring ? [ring, j === 0 ? .25 : 1 - i * 0.095] : role(j, i);
@@ -1503,7 +1538,7 @@ function render384Pattern() {
     if (labels) {
       const ax = x0 + 12 * cs + 14;
       svg += `<line x1="${ax}" y1="${y0 + 6}" x2="${ax}" y2="${y0 + 8 * cs - 6}" stroke="#6e6e73" stroke-width="1.5"/><polygon points="${ax - 4},${y0 + 8 * cs - 10} ${ax + 4},${y0 + 8 * cs - 10} ${ax},${y0 + 8 * cs - 2}" fill="#6e6e73"/>`;
-      svg += `<text x="${ax + 8}" y="${y0 + 4 * cs}" font-size="9" fill="#6e6e73" transform="rotate(90 ${ax + 8} ${y0 + 4 * cs})" text-anchor="middle">more diluted</text>`;
+      svg += `<text x="${ax + 8}" y="${y0 + 4 * cs}" font-size="9" fill="#6c6c70" transform="rotate(90 ${ax + 8} ${y0 + 4 * cs})" text-anchor="middle">more diluted</text>`;
     }
     return svg + '</svg>';
   };
@@ -1514,9 +1549,9 @@ function render384Pattern() {
   } else {
     const cs = 22, x0 = 22, y0 = 20;
     let svg = `<svg viewBox="0 0 ${x0 + 24 * cs + 4} ${y0 + 16 * cs + 4}" style="width:100%;max-width:560px;display:block" role="img" aria-label="384-well plate: each well coloured by its subplate, with the dilution gradient; blank columns pale, standard columns outlined">`;
-    for (let c = 0; c < 24; c++) svg += `<text x="${x0 + c * cs + cs / 2}" y="13" text-anchor="middle" font-size="9" fill="#8e8e93">${c + 1}</text>`;
+    for (let c = 0; c < 24; c++) svg += `<text x="${x0 + c * cs + cs / 2}" y="13" text-anchor="middle" font-size="9" fill="#6c6c70">${c + 1}</text>`;
     for (let rI = 0; rI < 16; rI++) {
-      svg += `<text x="${x0 - 6}" y="${y0 + rI * cs + cs / 2 + 3}" text-anchor="end" font-size="9" fill="#8e8e93">${'ABCDEFGHIJKLMNOP'[rI]}</text>`;
+      svg += `<text x="${x0 - 6}" y="${y0 + rI * cs + cs / 2 + 3}" text-anchor="end" font-size="9" fill="#6c6c70">${'ABCDEFGHIJKLMNOP'[rI]}</text>`;
       for (let c = 0; c < 24; c++) {
         const sp = subplateOf384(rI, c), j = c >> 1, i = rI % 8;
         // Subplate colour with the dilution gradient; blank columns pale, standard columns outlined dark.
@@ -2728,12 +2763,12 @@ function axisSvg(xd, yd, S, xLabel, yLabel) {
     const val = yd.min + (yd.max - yd.min) * i / 5;
     const py = S.Y(val);
     s += `<line x1="${x0}" y1="${py.toFixed(1)}" x2="${x1}" y2="${py.toFixed(1)}" stroke="#ececec"/>`;
-    s += `<text x="${x0-6}" y="${(py+3).toFixed(1)}" font-size="9" fill="#8a8a8e" text-anchor="end">${fmtTick(val)}</text>`;
+    s += `<text x="${x0-6}" y="${(py+3).toFixed(1)}" font-size="9" fill="#6c6c70" text-anchor="end">${fmtTick(val)}</text>`;
   }
   for (const t of logTicks(xd)) {
     const px = S.X(t);
     s += `<line x1="${px.toFixed(1)}" y1="${y0}" x2="${px.toFixed(1)}" y2="${y1}" stroke="#ececec"/>`;
-    s += `<text x="${px.toFixed(1)}" y="${y1+15}" font-size="9" fill="#8a8a8e" text-anchor="middle">${fmtTick(t)}</text>`;
+    s += `<text x="${px.toFixed(1)}" y="${y1+15}" font-size="9" fill="#6c6c70" text-anchor="middle">${fmtTick(t)}</text>`;
   }
   s += `<line x1="${x0}" y1="${y1}" x2="${x1}" y2="${y1}" stroke="#c7c7cc"/>`;
   s += `<line x1="${x0}" y1="${y0}" x2="${x0}" y2="${y1}" stroke="#c7c7cc"/>`;
@@ -2753,7 +2788,8 @@ function pointSvg(p, S, col, r, label) {
   const state = p.excluded ? 'excluded — click to restore'
               : p.suggested ? 'suggested outlier — click to exclude' : 'click to exclude';
   if (p.excluded && !(review && review.showExcl)) return '';
-  let g = `<g class="pt" data-k="${p.key}" data-tip="${escapeXml(`${label} · OD ${p.y.toFixed(3)} (${state})`)}">`;
+  const tip = escapeXml(`${label} · OD ${p.y.toFixed(3)} (${state})`);
+  let g = `<g class="pt" data-k="${p.key}" data-tip="${tip}" tabindex="0" role="button" aria-label="${tip}">`;
   if (p.excluded) {
     g += `<circle cx="${cx}" cy="${cy}" r="${r}" fill="#fff" stroke="#8e8e93" stroke-width="1.3"/>`;
     const d = r * 0.65;
@@ -3074,7 +3110,7 @@ function plateBlockHtml(pc) {
       ? `<button class="btn btn-secondary btn-sm" data-showall="${p}" title="Show every dilution curve again">Show all</button>`
       : `<button class="btn btn-secondary btn-sm" data-poorfit="${p}" ${poorSet.size ? '' : 'disabled'} title="Show only curves with a failed fit, low R² or a parameter at its fit bound">Show only poor fits</button>`}
     <button class="btn btn-secondary btn-sm" data-act="toggleShowExcl" title="Applies to all graphs">${review.showExcl ? 'Hide' : 'Show'} excluded points</button></span>`;
-  if (!legend) legend = '<span class="legend-item" style="color:#aeaeb2">No sample curves for this plate</span>';
+  if (!legend) legend = '<span class="legend-item" style="color:#6c6c70">No sample curves for this plate</span>';
 
   // Three sections under the legend: poorly fitted curves, suggested outliers, already excluded points.
   // Clicking an entry shows only that sample's curve (excluded entries also reveal the excluded points).
@@ -3748,9 +3784,15 @@ document.addEventListener('click', e => {
       setSection('secReview', false); setSection('secDownload', true);
       requestAnimationFrame(() => document.getElementById('secDownload').scrollIntoView({block: 'start', behavior: 'smooth'}));
       break;
-    case 'acceptAll':
-      for (let p = 0; p < review.numPlates; p++) review.accepted.add(p);   // plates Claude accepted keep their single tick
-      renderReview(); break;
+    case 'acceptAll': {
+      const left = review.numPlates - review.accepted.size, r0 = review;
+      uiConfirm(`Accept all ${left} remaining plate${left === 1 ? '' : 's'} without looking at them one by one? Any change to a plate un-accepts it again.`, 'Accept all').then(ok => {
+        if (!ok || review !== r0) return;
+        for (let p = 0; p < review.numPlates; p++) review.accepted.add(p);   // plates Claude accepted keep their single tick
+        renderReview();
+      });
+      break;
+    }
     case 'confirmAll':
       review.aiAcc.clear();
       renderReview(); break;
@@ -3799,7 +3841,7 @@ function stepCurve(dir) {
 
 // Keyboard review: ←/→ (or K/J) step through the listed plates, A accepts and moves on.
 document.addEventListener('keydown', e => {
-  if (!review || !review.analysis || review.busy || e.metaKey || e.ctrlKey || e.altKey || aiState.open) return;
+  if (!review || !review.analysis || review.busy || e.metaKey || e.ctrlKey || e.altKey || aiState.open || document.querySelector('.ui-dlg')) return;
   const t = e.target, tag = t && t.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (t && t.isContentEditable)) return;
   const sec = document.getElementById('secReview');
@@ -3941,7 +3983,7 @@ async function restoreFromWorkbook(bytes) {
     storeSet('session', d.sess);
     await runProcessing({...d.sess, fit: d.fit});
   } catch (err) {
-    alert('Could not restore this workbook: ' + err.message);
+    uiAlert('Could not restore this workbook: ' + err.message);
   }
 }
 
@@ -4430,7 +4472,7 @@ async function aiAll() {
   const plates = [...Array(r.numPlates).keys()].filter(p => r.analysis.plateCharts[p] && !(aiState.skipAccepted && r.accepted.has(p)));
   if (!plates.length) return aiSet('Nothing to review: every plate is accepted already (or untick "Skip plates I already accepted").', 'info');
   const chars = plates.reduce((a, p) => a + JSON.stringify(aiPlatePayload(p)).length, 0), est = aiEstimate(plates.length, chars / plates.length);
-  if (!confirm(`Review ${plates.length} plate${plates.length === 1 ? '' : 's'} with ${aiModel().label}?\n\nEstimated cost: about $${est.usd.toFixed(2)} (based on prices as of November 2026, not updated automatically).\n\nOD values, fit results and sample names of these plates are sent to the Anthropic API. Claude's decisions are applied right away${', and plates it marks clean are marked as accepted by Claude (you still confirm them)'}; Undo reverts the whole run.`)) return;
+  if (!(await uiConfirm(`Review ${plates.length} plate${plates.length === 1 ? '' : 's'} with ${aiModel().label}?\n\nEstimated cost: about $${est.usd.toFixed(2)} (based on prices as of November 2026, not updated automatically).\n\nOD values, fit results and sample names of these plates are sent to the Anthropic API. Claude's decisions are applied right away${', and plates it marks clean are marked as accepted by Claude (you still confirm them)'}; Undo reverts the whole run.`, 'Start review'))) return;
   const ctrl = new AbortController(), children = [], failed = [];
   const stats = {excl: 0, ign: 0, accepted: 0, needs: 0};
   aiState.busy = true; aiState.proposal = null;
@@ -4714,11 +4756,12 @@ function tourShowView(v) {
   else { setSection('secReview', false); setSection('secUpload', false); setSection('secProcessing', false); setSection('secDownload', true); }
 }
 
-function startTour() {
+async function startTour() {
   if (tour) return;
   const hasWork = csvFiles.length || metaBytes || review;
-  if (hasWork && !confirm('The tour runs on the sample data and replaces the files and analysis currently loaded. Continue?')) return;
-  if (hasWork) newAnalysis(true);
+  if (hasWork && !(await uiConfirm('The tour runs on the sample data and replaces the files and analysis currently loaded. Continue?', 'Start tour'))) return;
+  if (tour) return;
+  if (hasWork) await newAnalysis(true);
   const el = (cls, tag) => { const e = document.createElement(tag || 'div'); e.className = cls + ' tour-ui'; document.body.appendChild(e); return e; };
   const t = tour = {i: 0, busy: false, scrolled: false, shield: el('tour-shield dim'), hole: el('tour-hole'), pop: el('tour-pop')};
   t.hole.style.display = 'none';
@@ -4821,13 +4864,30 @@ addEventListener('keydown', e => {
 // Removes everything the app keeps in this browser: the saved files and session (IndexedDB), the remembered
 // API key and the small UI flags (localStorage).
 async function clearStoredData() {
-  if (!confirm('Delete everything this app keeps in this browser?\n\nThis clears the loaded files, the review state, a remembered API key and the interface settings. Downloaded workbooks are not affected.')) return;
-  newAnalysis(true);
+  if (!(await uiConfirm('Delete everything this app keeps in this browser?\n\nThis clears the loaded files, the review state, a remembered API key and the interface settings. Downloaded workbooks are not affected.', 'Delete'))) return;
+  await newAnalysis(true);
   aiState.key = ''; aiState.remember = false; aiState.consent = false;
   try { Object.keys(localStorage).filter(k => k.startsWith('elisa')).forEach(k => localStorage.removeItem(k)); } catch (e) {}
   await new Promise(res => { try { const r = indexedDB.deleteDatabase('elisa-app'); r.onsuccess = r.onerror = r.onblocked = () => res(); } catch (e) { res(); } });
-  alert('Stored data cleared.');
+  uiAlert('Stored data cleared.');
 }
+
+// Keyboard use: Enter / Space on a focused chart point toggles its exclusion (focus is put back after the redraw);
+// the upload zones act as buttons.
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  const pt = e.target.closest && e.target.closest('.pt[data-k]');
+  if (pt && review) {
+    e.preventDefault();
+    const k = pt.dataset.k;
+    toggleExclusion(k);
+    setTimeout(() => { const n = document.querySelector(`.pt[data-k="${k}"]`); if (n) n.focus(); }, 0);
+    return;
+  }
+  const dz = e.target.classList && e.target.classList.contains('drop-zone') ? e.target : null;
+  if (dz) { e.preventDefault(); dz.click(); }
+});
+document.querySelectorAll('.drop-zone').forEach(z => { z.tabIndex = 0; z.setAttribute('role', 'button'); });
 
 restoreFiles();
 </script>

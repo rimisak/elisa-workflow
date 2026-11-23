@@ -494,7 +494,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers and sample names to Anthropic, with your own key and after you tick the consent box. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.65.0 &nbsp;·&nbsp; 23/11/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.66.0 &nbsp;·&nbsp; 23/11/2026</div>
 
 <script>
 'use strict';
@@ -3023,7 +3023,10 @@ function plateFlags(pc) {
     if (open) add(s.name, 'outlier', `${open} suggested outlier${open > 1 ? 's' : ''}`, open);
     if (!s.params) { if (live.length) add(s.name, 'failed', 'fit failed'); continue; }
     const ys = live.map(q => q.y);
-    if (s.limit === '<' && ys.length >= 3 && Math.max(...ys) - Math.min(...ys) < FLAG.MIN_RANGE) { add(s.name, 'nosignal', 'no signal (below the standard curve\'s range)'); continue; }
+    // Results that should not be trusted even though the fit itself may be fine (category 4): no signal,
+    // ED50 outside the dilutions tested, concentration outside the standard curve's reliable range.
+    for (const w of ed50Warnings(pc, s)) if (w.kind === 'nosignal' || w.kind === 'range') add(s.name, w.kind, w.short);
+    if (s.limit) add(s.name, 'conc', s.limit === '<' ? 'concentration below the standard curve\'s range' : 'concentration above the standard curve\'s range');
     if (ys.length < 3 || Math.max(...ys) - Math.min(...ys) < FLAG.MIN_RANGE) continue;
     if (atBound(s.params[2], fc.lower[2]) || atBound(s.params[2], fc.upper[2])) add(s.name, 'bound', 'ED50 at fit bound');
     else if (atBound(s.params[3], fc.lower[3]) || atBound(s.params[3], fc.upper[3])) add(s.name, 'bound', 'slope at fit bound');
@@ -3165,19 +3168,19 @@ function limitWarning(s) {
 function ed50Warnings(pc, s) {
   if (!s) return [];
   const live = s.points.filter(q => !q.excluded), ys = live.map(q => q.y), out = [];
-  if (!s.params) return live.length ? [{short: 'fit failed', full: 'The curve fit failed, so there is no ED50'}] : [];
+  if (!s.params) return live.length ? [{kind: 'failed', short: 'fit failed', full: 'The curve fit failed, so there is no ED50'}] : [];
   if (ys.length < 3 || Math.max(...ys) - Math.min(...ys) < FLAG.MIN_RANGE)
-    return [{short: 'no signal', full: `The readings are flat (OD range under ${FLAG.MIN_RANGE}), so the ED50 is meaningless`}];
+    return [{kind: 'nosignal', short: 'no signal', full: `The readings are flat (OD range under ${FLAG.MIN_RANGE}), so the ED50 is meaningless`}];
   const fc = fitConfig, sa = (pc.axes.seriesSA || []).filter(isFinite), ed = s.params[2];
-  if (atBound(ed, fc.lower[2]) || atBound(ed, fc.upper[2])) out.push({short: 'ED50 at bound', full: 'The ED50 sits at its fit bound, so it was not determined by the data'});
-  else if (atBound(s.params[3], fc.lower[3]) || atBound(s.params[3], fc.upper[3])) out.push({short: 'slope at bound', full: 'The slope sits at its fit bound; the ED50 is uncertain'});
+  if (atBound(ed, fc.lower[2]) || atBound(ed, fc.upper[2])) out.push({kind: 'bound', short: 'ED50 at bound', full: 'The ED50 sits at its fit bound, so it was not determined by the data'});
+  else if (atBound(s.params[3], fc.lower[3]) || atBound(s.params[3], fc.upper[3])) out.push({kind: 'bound', short: 'slope at bound', full: 'The slope sits at its fit bound; the ED50 is uncertain'});
   if (sa.length) {
     const lo = Math.min(...sa), hi = Math.max(...sa);
-    if (ed < lo) out.push({short: 'below dilutions', full: `The ED50 (${Math.round(ed)}) is below the lowest dilution tested (${lo}): extrapolated`});
-    else if (ed > hi) out.push({short: 'above dilutions', full: `The ED50 (${Math.round(ed)}) is above the highest dilution tested (${hi}): extrapolated`});
+    if (ed < lo) out.push({kind: 'range', short: 'below dilutions', full: `The ED50 (${Math.round(ed)}) is below the lowest dilution tested (${lo}): extrapolated`});
+    else if (ed > hi) out.push({kind: 'range', short: 'above dilutions', full: `The ED50 (${Math.round(ed)}) is above the highest dilution tested (${hi}): extrapolated`});
   }
   const r2 = r2Of(live, s.params);
-  if (r2 !== null && r2 < FLAG.MIN_R2) out.push({short: `poor fit R² ${r2.toFixed(2)}`, full: `Poor curve fit (R² ${r2.toFixed(2)} < ${FLAG.MIN_R2})`});
+  if (r2 !== null && r2 < FLAG.MIN_R2) out.push({kind: 'r2', short: `poor fit R² ${r2.toFixed(2)}`, full: `Poor curve fit (R² ${r2.toFixed(2)} < ${FLAG.MIN_R2})`});
   return out;
 }
 function resultsTableHtml(p) {
@@ -3264,13 +3267,15 @@ function plateBlockHtml(pc) {
   const nEx = plateExclCount(p);
   let banner = '';
   if (fl.count) {
-    // Three compact columns (standard curve, outliers, poor fits): a status line plus a button that acts directly.
+    // Four compact columns (standard curve, outliers, poor fits, ED50/range warnings): a status line plus a button that acts directly.
     const ofKind = kinds => [...fl.samples.entries()].map(([n, w]) => [n, w.filter(x => kinds.includes(x.kind))]).filter(([, w]) => w.length);
     const stdBad = fl.notes.filter(t => !/standard outlier/.test(t));
     const stdTxt = stdBad.length ? stdBad.map(escapeXml).join('; ')
       : escapeXml(r.meta.universalStd ? 'OK — universal standard curve' : pc.std.borrowed ? `OK — borrowed from plate ${pc.std.from + 1}` : `OK${fl.stdR2 != null ? ` (R² ${fl.stdR2.toFixed(3)})` : ''}`);
     const nOut = ofKind(['outlier']).reduce((a, [, w]) => a + w[0].n, 0) + fl.stdOpen;
     const nFit = ofKind(['failed', 'r2', 'bound']).length;
+    const rangeOf = ofKind(['nosignal', 'range', 'conc']), nRange = rangeOf.length;
+    const rangeTip = escapeXml(rangeOf.map(([n, w]) => `${n}: ${w.map(x => x.text).join(', ')}`).join('\n'));
     const nVis = visibleSuggestedKeys(p).length;
     const group = (i, title, ok, txt, btn = '') => `<div class="flag-group"><span class="flag-gtitle">${i}. ${title}</span>${btn || `<span class="flag-item${ok ? ' ok' : ''}">${txt}</span>`}</div>`;
     banner = `<div class="flag-banner"><div class="flag-head">⚠ Plate flagged.</div>
@@ -3279,6 +3284,7 @@ function plateBlockHtml(pc) {
       ${group(1, 'Standard curve fit', !stdBad.length, stdTxt)}
       ${group(2, 'Outliers', !nOut, nOut ? `${nOut} suggested` : 'None detected', nOut ? (nVis ? `<button class="btn btn-secondary btn-sm" data-exclplate="${p}" title="Exclude the suggested outliers on the curves currently shown">Exclude ${nVis > 1 ? 'all ' : ''}${nVis} visible outlier${nVis > 1 ? 's' : ''} <kbd class="keycap">X</kbd></button> <button class="btn btn-secondary btn-sm" data-ignplate="${p}" title="Keep these points and stop suggesting them">Ignore ${nVis > 1 ? 'all ' : ''}${nVis} <kbd class="keycap">I</kbd></button>` : `<button class="btn btn-secondary btn-sm" disabled title="No suggested outliers on the curves currently shown">No visible outliers</button>`) : '')}
       ${group(3, 'Poorly fitted curves', !nFit, nFit ? `${nFit} curve${nFit > 1 ? 's' : ''}` : 'None', nFit ? (onlyPoor ? `<button class="btn btn-secondary btn-sm" data-showall="${p}" title="Show every dilution curve again">Show all</button>` : `<button class="btn btn-secondary btn-sm" data-poorfit="${p}" title="Show only curves with a failed fit, low R² or a parameter at its fit bound">Show only poor fits</button>`) : '')}
+      ${group(4, 'ED50 &amp; range warnings', !nRange, nRange ? `<span title="${rangeTip}">${nRange} sample${nRange > 1 ? 's' : ''}: ${escapeXml(rangeOf.map(([n]) => n).join(', '))}</span>` : 'None')}
       </div></div>`;
   } else if (plateResolved(p)) {
     banner = `<div class="flag-banner ok"><div class="flag-head">✓ Resolved — ${nEx} point${nEx > 1 ? 's' : ''} excluded, no issues remain.</div></div>`;

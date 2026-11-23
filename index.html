@@ -502,7 +502,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers and sample names to Anthropic, with your own key and after you tick the consent box. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.78.2 &nbsp;·&nbsp; 23/11/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.78.3 &nbsp;·&nbsp; 23/11/2026</div>
 
 <script>
 'use strict';
@@ -1148,6 +1148,14 @@ function buildTemplateWorkbook(numPlates, plateLabel = p => `plate ${p+1} - dXX 
   layData.push(['A cell is "name" or "name@dose" (dilution factor for a sample, concentration for the standard), e.g. S1@50, standard@1000, blank.']);
   layData.push(['Several standard curves on one plate: name every standard well "standard" (give each curve its own @dose values); they are fitted together as one standard. Blanks can sit anywhere.']);
   layData.push(['Without @dose the wells of a curve take the Dilutions-sheet series in reading order (left to right, top to bottom). Replicates need an explicit @dose.']);
+  // Worked example of the standard layout (blank, samples 1-10, standard; row A the first dilution, row H the last).
+  // Its title does not read "Plate N" / "All plates", so parseLayout ignores it: copy it into the block above to use it.
+  const exRow = layData.length + 1;   // 0-based row of the example title
+  layData.push([]);
+  layData.push(['Example (not read): the standard layout. Copy the grid into the empty block above to use it.']);
+  layData.push(['', ...Array.from({length:12}, (_, i) => `column ${i + 1}`)]);
+  for (const l of 'ABCDEFGH') layData.push([l, ...sampleLabels]);
+  layData.push(['Every well of a column is one dilution series, row A to row H. The doses come from the Dilutions sheet; to override them write e.g. sample 1@50 in a well.']);
   const wsLay = XLSX.utils.aoa_to_sheet(layData);
   wsLay['!cols'] = [{wch:14}, ...Array(12).fill({wch:12})];
   XLSX.utils.book_append_sheet(wb, wsLay, LAYOUT_SHEET);
@@ -1161,7 +1169,8 @@ function buildTemplateWorkbook(numPlates, plateLabel = p => `plate ${p+1} - dXX 
   XLSX.utils.sheet_add_aoa(wsNames, [['Yellow = must be filled in. Fill every column of every plate row: call the standard "standard" and empty wells "blank". One row per plate file, in file-name order.']], {origin:'O1'});
   ['B2','B3','B6','B7'].forEach(a => mark(wsDil, a, req));
   XLSX.utils.sheet_add_aoa(wsDil, [['Yellow = must be filled in.'], [], [], [], ['Standard: start concentration (B2) and the dilution factor per step (B3).'], ['Samples: start dilution (B6) and the dilution factor per step (B7).']], {origin:'D1'});
-  mark(wsLay, 'A1', opt);
+  mark(wsLay, 'A1', opt); mark(wsLay, XLSX.utils.encode_cell({r:exRow, c:0}), opt);
+  for (let c = 1; c <= 12; c++) mark(wsLay, XLSX.utils.encode_cell({r:exRow + 1, c}), opt);
   mark(wsSet, 'A1', opt); mark(wsSet, 'B1', opt); mark(wsSet, 'C1', opt); mark(wsSet, 'D1', opt);
   mark(wsSet, 'A8', opt); mark(wsSet, 'B8', opt); mark(wsSet, 'A15', opt); mark(wsSet, 'B15', opt);
 

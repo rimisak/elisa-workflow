@@ -502,7 +502,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers and sample names to Anthropic, with your own key and after you tick the consent box. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.71.0 &nbsp;·&nbsp; 23/11/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.72.0 &nbsp;·&nbsp; 23/11/2026</div>
 
 <script>
 'use strict';
@@ -2038,17 +2038,19 @@ function stdFitPoints(vals, seriesST) {
              .filter(p=>p.y!==null&&isFinite(p.y));
 }
 
-// Reading used to interpolate a sample: the least-diluted reading at or below OD 1.5 (the
-// curve's reliable range). If everything is saturated, assume 1.49 at the last populated dilution.
-function sampleChoicePoint(vals) {
+// Reading used to interpolate a sample: the least-diluted reading at or below `ceil`, the top of the standard's
+// quantifiable range (default 1.5 OD only when a plate's standard has no usable range). If everything is above it,
+// the ceiling itself is used as a stand-in at the last populated dilution.
+function sampleChoicePoint(vals, ceil) {
+  if (!(ceil > 0)) ceil = 1.5;
   let last = 0;
   for (let i = 0; i < vals.length; i++) {
     const v = vals[i];
     if (v === null || !isFinite(v)) continue;
     last = i;
-    if (v <= 1.5) return {y:v, i};
+    if (v <= ceil) return {y:v, i};
   }
-  return {y:1.49, i:last, over:true};   // every reading above 1.5 OD: the value is a stand-in
+  return {y:ceil, i:last, over:true};   // every reading above the ceiling: the value is a stand-in
 }
 
 // Standard-curve config: same Bottom/Top/IC50, Hill mirrored to negative so the curve rises.
@@ -2064,6 +2066,7 @@ const STD_CON_FLOOR = 0.01;
 function calculateConcentrations(series, seriesST, seriesSA, fc, universalStd, conDiv) {
   if (!(conDiv > 0)) conDiv = 1000;   // reported concentrations: ng/mL standards -> µg/mL
   const userMinCon = Number.isFinite(fc.minCon) ? fc.minCon : null;   // null = automatic (lowest quantifiable value per sample)
+  const userFloor = Number.isFinite(fc.odFloor) ? fc.odFloor : null, userCeil = Number.isFinite(fc.odCeiling) ? fc.odCeiling : null;   // review / sheet override of the quantifiable range
   fc = stdFitConfig(fc);
   const stdPts = stdFitPoints(series.get('standard') || [], seriesST);
   const xST = stdPts.map(p=>p.x), stdVals = stdPts.map(p=>p.y);
@@ -2088,7 +2091,10 @@ function calculateConcentrations(series, seriesST, seriesSA, fc, universalStd, c
   // Reliable range of the standard curve: between 5 % and 95 % of its fitted span (the asymptotes are flat, so
   // an OD there says little about concentration). A flat/unusable standard has no range, so nothing is limited.
   const span = top - bottom, rangeOk = span > 0 && (!!universalStd || (stdVals.length >= 3 && Math.max(...stdVals) - Math.min(...stdVals) >= 0.3));   // a borrowed / universal curve is always usable
-  const lowOD = bottom + 0.05 * span, highOD = bottom + 0.95 * span;
+  // Quantifiable window [lowOD, highOD]: 5-95 % of the span unless a floor / ceiling OD is set. A sample is read off at its
+  // least-diluted reading inside it; without a usable standard range the old fixed 1.5 OD ceiling applies.
+  const lowOD = userFloor != null ? userFloor : bottom + 0.05 * span, highOD = userCeil != null ? userCeil : bottom + 0.95 * span;
+  const choiceCeil = rangeOk ? highOD : 1.5;
 
   for (const [name, vals] of series) {
     if (name.startsWith('blank')) {
@@ -2106,7 +2112,7 @@ function calculateConcentrations(series, seriesST, seriesSA, fc, universalStd, c
       }
       sampleChoices.push({name, isSample:false, chosenVal:null, intersectionX:null});
     } else {
-      const ch = sampleChoicePoint(vals);
+      const ch = sampleChoicePoint(vals, choiceCeil);
       const dilFactor = seriesSA[Math.min(ch.i, seriesSA.length-1)];
       const con = inverse4PL(ch.y, top, bottom, hill, ic50) * dilFactor / conDiv;
       // Automatic floor: the concentration at the lower end of the standard's reliable range (5 % of its span), i.e. the lowest
@@ -2175,7 +2181,8 @@ function suggestEdgeEffect(pts) {
 function fitImpact(a, b, isStd) {
   let d = Math.abs(Math.log(b[2] / a[2]));
   if (!isFinite(d)) return Infinity;
-  if (isStd) for (const od of [0.3, 0.8, 1.5]) {
+  if (isStd) for (const f of [0.1, 0.5, 0.9]) {   // read-off ODs at fixed fractions of the standard's span
+    const od = Math.min(a[0], a[1]) + f * Math.abs(a[1] - a[0]);
     const ca = inverse4PL(od, a[1], a[0], a[3], a[2]), cb = inverse4PL(od, b[1], b[0], b[3], b[2]);
     const r = Math.abs(Math.log(cb / ca));
     if (isFinite(r) && r > d) d = r;
@@ -2185,7 +2192,8 @@ function fitImpact(a, b, isStd) {
 
 // Leave-one-out check on the two largest residuals of an existing fit; returns the points
 // to suggest. Clean series cost nothing — refits only happen for series with a large residual.
-function suggestOutliers(pts, fit, fc, isStd) {
+function suggestOutliers(pts, fit, fc, isStd, ceil) {
+  if (!(ceil > 0)) ceil = 1.5;
   const edge = isStd ? [] : suggestEdgeEffect(pts);   // the edge-effect rule describes falling sample curves, not the rising standard
   const out = [];   // {key, impact}: every candidate, with how much removing it moves the result; the review level filters them
   // Edge points sit on the plateaus where they barely move the curve. Their impact is that of removing the
@@ -2194,7 +2202,7 @@ function suggestOutliers(pts, fit, fc, isStd) {
     let impact = Infinity;
     const rest = pts.filter(p => !edge.includes(p));
     const live = pts.filter(p => !p.excluded).sort((a, b) => a.i - b.i);
-    const choice = isStd ? null : live.find(p => p.y <= 1.5);
+    const choice = isStd ? null : live.find(p => p.y <= ceil);
     if (fit && rest.length >= OUTLIER.MIN_POINTS - 1 && !(choice && edge.includes(choice))) {
       try { impact = fitImpact(fit, fitBest4PL(rest.map(p => p.x), rest.map(p => p.y), fc, fit), isStd); } catch(_) {}
     }
@@ -2311,7 +2319,7 @@ async function computeSuggestions(plateCharts, fc, universal, tick) {
     for (let si = 0; si < series.length; si++) {
       const [pts, params] = series[si];
       const isStd = !universal && si === series.length - 1;
-      for (const q of suggestOutliers(pts, params, isStd ? std : fc, isStd)) found.set(q.key, q.impact);
+      for (const q of suggestOutliers(pts, params, isStd ? std : fc, isStd, pc.std.range && pc.std.range.ok ? pc.std.range.highOD : 1.5)) found.set(q.key, q.impact);
       if (tick) await tick(1);
     }
   }
@@ -2354,7 +2362,7 @@ self.onmessage = e => {
       if (!ctx.meta.universalStd) series.push([pc.std.points, pc.std.params, true]);
       const sug = [];
       for (const [pts, params, isStd] of series) {
-        for (const q of suggestOutliers(pts, params, isStd ? ctx.stdFc : ctx.fc, isStd)) sug.push([q.key, q.impact]);
+        for (const q of suggestOutliers(pts, params, isStd ? ctx.stdFc : ctx.fc, isStd, pc.std.range && pc.std.range.ok ? pc.std.range.highOD : 1.5)) sug.push([q.key, q.impact]);
         tk('screen');
       }
       for (let k = series.length; k < ${FIT_STEPS_PER_PLATE}; k++) tk('pad');
@@ -3205,13 +3213,12 @@ function scaleColor(vals, v) {
 }
 
 // Reliable range of the standard curve for a sample: '<' / '>' with the bound, or null. Floor/ceiling (OD) come from
-// the Advanced card (review.odLimits, all plates); empty means 5 % / 95 % of the plate's fitted standard span.
-// Computed here, not in the fit, so editing the limits needs no refit.
+// the Advanced card (review.odLimits, all plates, passed to the fit as fitConfig.odFloor / odCeiling); empty means
+// 5 % / 95 % of the plate's fitted standard span. The same window decides which dilution a sample is read off at.
 function limitInfo(pc, s) {
   const R = pc.std && pc.std.range;
   if (!R || !R.ok || s.chosenVal == null || s.dil == null || !pc.std.params) return null;
-  const ol = (review && review.odLimits) || {};
-  const lo = Number.isFinite(ol.floor) ? ol.floor : R.lowOD, hi = Number.isFinite(ol.ceiling) ? ol.ceiling : R.highOD;
+  const lo = R.lowOD, hi = R.highOD;   // the quantifiable window the fit used (5-95 % of the span, or the floor / ceiling OD)
   const y = s.chosenVal, [bottom, top, ic50, hill] = pc.std.params;
   const limit = y <= lo ? '<' : (s.over || y >= hi) ? '>' : '';
   if (!limit) return null;
@@ -3268,7 +3275,7 @@ function resultsTableHtml(p) {
   return `<table class="res-table"><thead><tr><th></th>${cols.map(x => `<th>${escapeXml(x.name)}</th>`).join('')}</tr></thead><tbody>
     <tr><th>ED50</th>${cols.map(x => td(x.ed, eds, x.hiEd)).join('')}</tr>
     ${anyEdw ? `<tr class="warn-row"><th>ED50 warning</th>${cols.map(x => `<td title="${escapeXml(x.edw.map(w => w.full).join('. '))}">${x.edw.length ? '⚠ ' + escapeXml(x.edw.map(w => w.short).join(', ')) : ''}</td>`).join('')}</tr>` : ''}
-    <tr><th>Conc. (${escapeXml((review && review.meta && review.meta.outUnit) || 'µg/mL')})</th>${cols.map(x => td(x.con, cons, x.hiCon)).join('')}</tr>${anyWarn ? `<tr class="warn-row"><th>Conc. warning</th>${cols.map(x => `<td title="${escapeXml(x.warn)}">${x.warn ? '⚠ ' + escapeXml(x.warn.startsWith('Below') ? 'below range' : 'above range') : ''}</td>`).join('')}</tr>` : ''}</tbody></table>${anyWarn ? '<div class="res-note">⚠ = outside the standard curve\'s reliable range (5–95 % of its span, or every reading above 1.5 OD); hover for the bound. The concentration shown is not reliable.</div>' : ''}${anyEdw ? '<div class="res-note">ED50 ⚠ = the ED50 should not be trusted; hover for the reason.</div>' : ''}`;
+    <tr><th>Conc. (${escapeXml((review && review.meta && review.meta.outUnit) || 'µg/mL')})</th>${cols.map(x => td(x.con, cons, x.hiCon)).join('')}</tr>${anyWarn ? `<tr class="warn-row"><th>Conc. warning</th>${cols.map(x => `<td title="${escapeXml(x.warn)}">${x.warn ? '⚠ ' + escapeXml(x.warn.startsWith('Below') ? 'below range' : 'above range') : ''}</td>`).join('')}</tr>` : ''}</tbody></table>${anyWarn ? '<div class="res-note">⚠ = outside the standard curve\'s reliable range (5–95 % of its span, or every reading above its ceiling); hover for the bound. The concentration shown is not reliable.</div>' : ''}${anyEdw ? '<div class="res-note">ED50 ⚠ = the ED50 should not be trusted; hover for the reason.</div>' : ''}`;
 }
 
 // Samples whose curve fit is poor right now: failed fit, R² below FLAG.MIN_R2, or ED50/slope at a fit bound.
@@ -3386,7 +3393,7 @@ function plateBlockHtml(pc) {
     ${prevBar}
     <div class="plate-charts-row">
       <div class="chart-card"><div class="chart-title">Sample dose–response &amp; ED50<span class="info-i" tabindex="0">i<span class="info-pop"><b>ED50</b> is the dilution factor at which a sample's fitted curve reaches half-way between its top and bottom OD. A lower ED50 means a stronger sample. The dashed vertical line marks it for each sample.</span></span>${nHid && nHid < pc.samples.length ? `<span class="chart-note">Showing ${pc.samples.length - nHid} of ${pc.samples.length} curves</span>` : ''}</div>${renderSampleChart(pc)}<div class="chart-key"><svg width="22" height="8"><line x1="11" y1="0" x2="11" y2="8" stroke="#8e8e93" stroke-width="1.5" stroke-dasharray="2 2"/></svg>Dashed vertical line = ED50 of that sample's fitted curve</div></div>
-      <div class="chart-card"><div class="chart-title">Standard curve &amp; interpolation${pc.std.from != null ? ` (plate ${pc.std.from + 1}'s standard)` : ''}<span class="info-i" tabindex="0">i<span class="info-pop"><b>How the concentration is chosen.</b> For each sample the least-diluted reading with OD ≤ 1.5 is used (higher ODs are too close to saturation). That OD is read off the standard curve and multiplied by the sample's dilution factor at that reading. If every reading is above 1.5, OD 1.49 at the last dilution is assumed. Reported values never fall below 0.01.</span></span></div>${renderStandardChart(pc)}<div class="chart-key"><svg width="22" height="12"><polyline points="1,2 11,2 11,12" fill="none" stroke="#8e8e93" stroke-width="1.5" stroke-dasharray="2 2"/></svg>Dashed line = the reading chosen for that sample (horizontal), read down to its concentration on the standard curve (vertical)</div></div>
+      <div class="chart-card"><div class="chart-title">Standard curve &amp; interpolation${pc.std.from != null ? ` (plate ${pc.std.from + 1}'s standard)` : ''}<span class="info-i" tabindex="0">i<span class="info-pop"><b>How the concentration is chosen.</b> For each sample the least-diluted reading inside the standard curve's quantifiable range (OD at or below its 95 % level, or the ceiling OD set in Advanced) is used (higher ODs are too close to saturation). That OD is read off the standard curve and multiplied by the sample's dilution factor at that reading. If every reading is above 1.5, OD 1.49 at the last dilution is assumed. Reported values never fall below 0.01.</span></span></div>${renderStandardChart(pc)}<div class="chart-key"><svg width="22" height="12"><polyline points="1,2 11,2 11,12" fill="none" stroke="#8e8e93" stroke-width="1.5" stroke-dasharray="2 2"/></svg>Dashed line = the reading chosen for that sample (horizontal), read down to its concentration on the standard curve (vertical)</div></div>
     </div>
     ${nextBar}
     <div class="chart-legend legend-below">${legend}</div>
@@ -3561,10 +3568,34 @@ function advFitHtml(err) {
       <label>Floor OD <input type="number" step="any" data-lim="floor" placeholder="auto" value="${review && review.odLimits && Number.isFinite(review.odLimits.floor) ? review.odLimits.floor : ''}"></label>
       <label>Ceiling OD <input type="number" step="any" data-lim="ceiling" placeholder="auto" value="${review && review.odLimits && Number.isFinite(review.odLimits.ceiling) ? review.odLimits.ceiling : ''}"></label>
       <button class="btn btn-secondary btn-sm" data-act="applyLimits">Apply</button> <button class="btn btn-secondary btn-sm" data-act="resetLimits">Auto</button>
-      <div class="adv-note">A sample whose chosen OD is at or below the floor (above the ceiling) gets a &lt; (&gt;) warning. Empty = automatic: 5 % / 95 % of each plate's fitted standard span. No refit needed.</div></div>
+      <div class="adv-note">Each sample is read off at its least-diluted reading inside this window; at or below the floor (above the ceiling) it gets a &lt; (&gt;) warning. Empty = automatic: 5 % / 95 % of each plate's fitted standard span. Applying refits all plates.</div></div>
     ${err ? `<div class="adv-err">${escapeXml(err)}</div>` : ''}
     <div class="adv-note">Hill is entered positive (the standard curve mirrors it). Applying refits all plates, recomputes outlier suggestions and un-accepts every plate. Your excluded points are kept. Settings last until the next Process run.</div>`;
 }
+// The floor / ceiling OD (review.odLimits) are part of the fit config: they set the quantifiable window the sample
+// readings are chosen in, so changing them refits.
+function syncOdLimits() {
+  const ol = (review && review.odLimits) || {};
+  fitConfig.odFloor = Number.isFinite(ol.floor) ? ol.floor : null;
+  fitConfig.odCeiling = Number.isFinite(ol.ceiling) ? ol.ceiling : null;
+}
+
+// Refit every plate with the current fitConfig and recompute the outlier suggestions.
+async function refitAll(msg) {
+  const r = review;
+  r.cache.clear(); r.accepted.clear(); r.flagCache = null; r.busy = true;
+  try {
+    setBusy(msg);
+    await reanalyzeAsync();
+    if (r.meta.detectOutliers !== false) {
+      setBusy('Screening for outliers…');
+      r.sugImpact = await computeSuggestions(r.analysis.plateCharts, fitConfig, !!r.meta.universalStd, () => new Promise(res => setTimeout(res, 0)));
+      refilterSuggested();
+    }
+  } finally { r.busy = false; setBusy(''); }
+  renderReview();
+}
+
 async function applyFitSettings(fc) {
   const r = review;
   if (!r || waitForFitting()) return;
@@ -3576,19 +3607,9 @@ async function applyFitSettings(fc) {
   }
   if (fc.lower[3] <= 0) return adv.innerHTML = advFitHtml('Hill must be positive.');
   for (const k of ['minED50', 'minCon']) if (fc[k] != null && !(Number.isFinite(fc[k]) && fc[k] >= 0)) return adv.innerHTML = advFitHtml('The lowest reported values must be empty or a number ≥ 0.');
-  fitConfig = fc; r.meta.fit = fc; r.meta.fitSource = 'manual override (Review)';
+  fitConfig = fc; r.meta.fit = fc; r.meta.fitSource = 'manual override (Review)'; syncOdLimits();
   runInfoHtml = runInfoHtml.replace(/(<h4>Curve-fit settings<\/h4><div>)[^<]*/, '$1manual override (Review)');
-  r.cache.clear(); r.accepted.clear(); r.flagCache = null; r.busy = true;
-  try {
-    setBusy('Refitting all plates with the new settings…');
-    await reanalyzeAsync();
-    if (r.meta.detectOutliers !== false) {
-      setBusy('Screening for outliers…');
-      r.sugImpact = await computeSuggestions(r.analysis.plateCharts, fitConfig, !!r.meta.universalStd, () => new Promise(res => setTimeout(res, 0)));
-      refilterSuggested();
-    }
-  } finally { r.busy = false; setBusy(''); }
-  renderReview();
+  await refitAll('Refitting all plates with the new settings…');
 }
 
 function renderReview(animate) {
@@ -4010,7 +4031,8 @@ document.addEventListener('click', e => {
       const num = k => { const el = document.querySelector(`#reviewAdv input[data-lim="${k}"]`); return el && el.value !== '' && Number.isFinite(Number(el.value)) ? Number(el.value) : null; };
       const lim = act.dataset.act === 'resetLimits' ? {floor: null, ceiling: null} : {floor: num('floor'), ceiling: num('ceiling')};
       if (lim.floor != null && lim.ceiling != null && lim.floor >= lim.ceiling) { document.getElementById('reviewAdv').innerHTML = advFitHtml('The floor must be below the ceiling.'); break; }
-      review.odLimits = lim; review.flagCache = null; saveSession(); renderReview(); break;
+      if (waitForFitting()) break;
+      review.odLimits = lim; syncOdLimits(); saveSession(); refitAll('Refitting all plates with the new range…'); break;
     }
     case 'curvePrev': stepCurve(-1); break;
     case 'curveNext': stepCurve(1); break;
@@ -4356,6 +4378,7 @@ async function runProcessing(saved) {
               ready: new Set(), done: new Set(), nextRel: 0, seen: new Set(), fresh: null, fitting: false, shown: false, restoring: !!saved};
     // Open the review right away: every plate is a grey tile until its fit is done.
     review.fitting = true;
+    syncOdLimits();
     review.analysis = {plateCharts: Array(numPlates).fill(null), ec50Rows: [], conRows: [], plateFits: []};
     review.shown = true;
     renderReview();
@@ -4507,7 +4530,7 @@ How the data behaves:
 - Samples fall with increasing dilution (OD decreases from dose_index 0 to 7). The standard rises (it is diluted the other way round).
 - A reading is an outlier when it breaks the monotone dose-response shape or sits far from the fitted curve for no biological reason (pipetting error, bubble, spill).
 - Edge effects: readings in rows G/H (dose_index 6, 7) that are higher than the lower dilutions suggest, and rows A/B (dose_index 0, 1) that are lower than later readings, are typical plate-edge artefacts. Exclude such points when they distort the fit.
-- Readings near saturation (OD above about 1.5) are not outliers by themselves.
+- Readings near saturation (OD above the standard curve's quantifiable range) are not outliers by themselves.
 - Isolated spike: one reading far above the rest of its series, typically dose_index 0 high while ALL later dilutions sit flat at baseline with no intermediate values, is a clear outlier (contamination, carry-over, pipetting error). A real dose-response passes through intermediate ODs. Exclude it even if the software did not suggest it; the sample then simply shows no signal.
 - Other than such an isolated spike, never exclude a point just because it is the highest or lowest; a clean sigmoid with scatter at the plateaus needs no exclusion.
 - Check EVERY series, including the standard (is_standard true). The standard should rise smoothly with concentration; exclude readings that break that shape, as long as enough points remain for a curve.

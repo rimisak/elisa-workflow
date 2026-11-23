@@ -65,5 +65,22 @@ for (const dil of [2, 3, 5]) {
   check(near(r.conRow[1], 1, 0.05), `standard dilution 1:${dil}: standard reads ${r.conRow[1]} ug/mL (expected 1)`);
 }
 
+// 4. Samples are read off inside the standard's quantifiable window, not at a fixed 1.5 OD.
+{
+  const seriesST = Array.from({length: 8}, (_, i) => 1000 / Math.pow(3, i));
+  const rising = (top) => seriesST.map(c => 0.03 + (top - 0.03) / (1 + Math.pow(c / 120, -1)));
+  const SA = [50, 150, 450, 1350, 4050, 12150, 36450, 109350];
+  const run = (top, sample, fc) => api.calculateConcentrations(new Map([['standard', rising(top)], ['s1', sample]]), seriesST, SA, fc || api.DEFAULT_FIT, null, 1000);
+  const hi = run(3.0, [2.6, 2.0, 1.2, 0.6, 0.3, 0.15, 0.08, 0.05]);
+  check(hi.sampleChoices[1].chosenVal === 2.6, `standard up to 3 OD: reads the 2.6 OD point (chose ${hi.sampleChoices[1].chosenVal})`);
+  const fl = clone(api.DEFAULT_FIT); fl.lower[1] = 1.0; fl.p0[1] = 1.2; fl.upper[1] = 1.4;   // bounds adapted to a low-signal assay
+  const lo = run(1.2, [1.4, 1.1, 0.6, 0.3, 0.15, 0.08, 0.05, 0.04], fl);
+  check(lo.sampleChoices[1].chosenVal < 1.2 && lo.sampleChoices[1].chosenVal > 0.5, `standard up to 1.2 OD: skips the 1.4 OD point (chose ${lo.sampleChoices[1].chosenVal})`);
+  const over = run(3.0, [2.95, 2.95, 2.95, 2.95, 2.95, 2.95, 2.95, 2.95]);
+  check(over.sampleChoices[1].over && over.sampleChoices[1].chosenVal === over.stdRange.highOD, 'all readings above the ceiling: the ceiling is the stand-in');
+  const fc = clone(api.DEFAULT_FIT); fc.odCeiling = 1.5;
+  check(run(3.0, [2.6, 2.0, 1.2, 0.6, 0.3, 0.15, 0.08, 0.05], fc).sampleChoices[1].chosenVal === 1.2, 'an explicit ceiling OD overrides the automatic one');
+}
+
 console.log(failed ? `\n${failed} check(s) failed` : '\nall checks passed');
 process.exit(failed ? 1 : 0);

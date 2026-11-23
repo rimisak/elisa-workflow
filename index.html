@@ -126,6 +126,8 @@ h1{font-size:20px;font-weight:600;letter-spacing:-.3px}
 .page-footer{text-align:center;font-size:12px;color:#6c6c70;padding:12px 0 4px;letter-spacing:.2px}
 /* Per-plate charts */
 .plate-charts-block{margin-bottom:18px;padding:10px 12px;border-radius:10px;border:2px solid transparent;max-height:85vh;overflow-y:auto;overscroll-behavior:contain}
+.next-bar{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;height:24px;margin:6px 0;padding:0;border:1px solid #c7c7cc;border-radius:6px;background:#f2f2f7;color:#1c1c1e;font:600 12px inherit;font-family:inherit;cursor:pointer}
+.next-bar:hover{background:#e5e5ea}
 .plate-charts-block.is-acc{background:#dff6e5}
 .plate-charts-block.is-flag{background:#fff0d6}
 .plate-charts-header{font-size:15px;font-weight:600;color:#1c1c1e;margin:6px 0 4px}
@@ -494,7 +496,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers and sample names to Anthropic, with your own key and after you tick the consent box. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.60.1 &nbsp;·&nbsp; 23/11/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.61.0 &nbsp;·&nbsp; 23/11/2026</div>
 
 <script>
 'use strict';
@@ -1185,16 +1187,16 @@ const SAMPLE_PLATES = SAMPLE_PLATE_IDS.map((_, p) => buildSamplePlate(p));
 const samplePlateNo = p => String(p + 1).padStart(2, '0');
 const samplePlateLabel = p => `${samplePlateNo(p)} ${SAMPLE_PLATE_IDS[p]}`;
 const samplePlateFile = p => `Sample_${samplePlateNo(p)}_${SAMPLE_PLATE_IDS[p].replace(/ /g, '-')}.csv`;
-function sampleCsvText(v) {
+function sampleCsvText(v, id = 'assay_platenumber') {
   const block = off => 'ABCDEFGH'.split('').map((row, r) =>
     row + ',' + v.slice(off + r * 12, off + r * 12 + 12).map(x => x / 1000).join(',')).join('\r\n');
   const cols = ',1,2,3,4,5,6,7,8,9,10,11,12,';
-  return ['', '', '', 'ID1: assay_platenumber,ID2: date,ID3: experiment,', 'Absorbance', '',
+  return ['', '', '', `ID1: ${id},ID2: ,ID3: ,`, 'Absorbance', '',
     '1. Raw Data (450 1)', '', cols, block(0), '', '2. Raw Data (570 2)', '', cols, block(96)].join('\r\n') + '\r\n';
 }
 async function loadSampleData(skipConfirm) {
   if (!skipConfirm && (csvFiles.length || metaBytes) && !(await uiConfirm('Replace the loaded plate and metadata files with the sample data?', 'Replace'))) return;
-  csvFiles = SAMPLE_PLATES.map((v, i) => ({ name: samplePlateFile(i), text: sampleCsvText(v), reader: 'BMG LABTECH', warnings: [] }));
+  csvFiles = SAMPLE_PLATES.map((v, i) => ({ name: samplePlateFile(i), text: sampleCsvText(v, SAMPLE_PLATE_IDS[i]), reader: 'BMG LABTECH', warnings: [] }));
   lastPlateFiles = [];
   document.getElementById('plate384Chk').checked = false;
   render384Pattern();
@@ -3246,16 +3248,19 @@ function plateBlockHtml(pc) {
       ${pc.std.from != null ? `<button class="btn btn-secondary btn-sm" data-stdown="${p}">Use this plate's own standard</button>` : ''}
     </div>`;
   }
+  const nextBar = pc.samples.length > 1 ? '<button class="next-bar" data-act="curveNext">Next sample <kbd class="keycap">↓</kbd></button>' : '';
   return `<div class="plate-charts-block${r.cur === p ? ' current' : ''}${acc || (!fl.count && plateResolved(p)) ? ' is-acc' : fl.count ? ' is-flag' : ''}" id="plateBlock${p}" data-plate="${p}">
     <div class="plate-charts-header">${escapeXml(plateLabel(p))}
     </div>
     ${banner}
     ${stdBar}
     ${rowBarHtml(p)}
+    ${nextBar}
     <div class="plate-charts-row">
       <div class="chart-card"><div class="chart-title">Sample dose–response &amp; ED50<span class="info-i" tabindex="0">i<span class="info-pop"><b>ED50</b> is the dilution factor at which a sample's fitted curve reaches half-way between its top and bottom OD. A lower ED50 means a stronger sample. The dashed vertical line marks it for each sample.</span></span>${nHid && nHid < pc.samples.length ? `<span class="chart-note">Showing ${pc.samples.length - nHid} of ${pc.samples.length} curves</span>` : ''}</div>${renderSampleChart(pc)}<div class="chart-key"><svg width="22" height="8"><line x1="11" y1="0" x2="11" y2="8" stroke="#8e8e93" stroke-width="1.5" stroke-dasharray="2 2"/></svg>Dashed vertical line = ED50 of that sample's fitted curve</div></div>
       <div class="chart-card"><div class="chart-title">Standard curve &amp; interpolation${pc.std.from != null ? ` (plate ${pc.std.from + 1}'s standard)` : ''}<span class="info-i" tabindex="0">i<span class="info-pop"><b>How the concentration is chosen.</b> For each sample the least-diluted reading with OD ≤ 1.5 is used (higher ODs are too close to saturation). That OD is read off the standard curve and multiplied by the sample's dilution factor at that reading. If every reading is above 1.5, OD 1.49 at the last dilution is assumed. Reported values never fall below 0.01.</span></span></div>${renderStandardChart(pc)}<div class="chart-key"><svg width="22" height="12"><polyline points="1,2 11,2 11,12" fill="none" stroke="#8e8e93" stroke-width="1.5" stroke-dasharray="2 2"/></svg>Dashed line = the reading chosen for that sample (horizontal), read down to its concentration on the standard curve (vertical)</div></div>
     </div>
+    ${nextBar}
     ${pc.samples.length > 1 && (!stepperDismissed() || tour) ? (() => {
       const k = pc.samples.findIndex(s => !isHidden(pc, s)), one = nHid === pc.samples.length - 1 && k >= 0;
       return `<div class="curve-stepper"><button class="cs-x" data-act="dismissStepper" aria-label="Hide this box" title="Hide this box (the ↑ ↓ keys keep working)">×</button><span class="cs-title">Look at one curve at a time</span>

@@ -502,7 +502,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers and sample names to Anthropic, with your own key and after you tick the consent box. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.68.0 &nbsp;·&nbsp; 23/11/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.69.0 &nbsp;·&nbsp; 23/11/2026</div>
 
 <script>
 'use strict';
@@ -1969,6 +1969,19 @@ function fitBest4PL(xdata, ydata, fc, warm) {
   return bestParams;
 }
 
+// Lowest reported ED50. fc.minED50 (number) is a fixed value; null/undefined = automatic: the least-diluted sample dilution,
+// because an ED50 below the first dilution cannot be quantified (the curve is already past its midpoint there).
+function clampED50(v, sa, fc) {
+  const pos = (sa || []).filter(x => isFinite(x) && x > 0);
+  const lo = fc && Number.isFinite(fc.minED50) ? fc.minED50 : (pos.length ? Math.min(...pos) : 0);
+  return Math.max(lo, v < 100 ? Math.round(v * 100) / 100 : Math.round(v));
+}
+// Concentrations: 2 decimals from 1 up, 3 significant digits below (so small values are not rounded to 0).
+function roundCon(v) {
+  if (!isFinite(v) || v <= 0) return v;
+  return v >= 1 ? Math.round(v * 100) / 100 : +v.toPrecision(3);
+}
+
 // Generator: yields after every series so callers can report progress / stay responsive.
 function* ec50Gen(series, seriesSA, fc) {
   const row = ['Est. ED50'];
@@ -1989,8 +2002,7 @@ function* ec50Gen(series, seriesSA, fc) {
       if (points.length < 3) throw new Error('insufficient');
       const xdata = points.map(p=>p.x), ydata = points.map(p=>p.y);
       params = fitBest4PL(xdata, ydata, fc);
-      let ic50 = Math.round(params[2]);
-      row.push(ic50 < 10 ? 10 : ic50);
+      row.push(clampED50(params[2], seriesSA, fc));
     } catch(_) { row.push('/'); params = null; }
     fits.push({name, isSample:true, params, points, col: series.colOf.get(name)});
     yield 1;
@@ -2034,6 +2046,7 @@ const STD_CON_FLOOR = 0.01;
 
 function calculateConcentrations(series, seriesST, seriesSA, fc, universalStd, conDiv) {
   if (!(conDiv > 0)) conDiv = 1000;   // reported concentrations: ng/mL standards -> µg/mL
+  const userMinCon = Number.isFinite(fc.minCon) ? fc.minCon : null;   // null = automatic (lowest quantifiable value per sample)
   fc = stdFitConfig(fc);
   const stdPts = stdFitPoints(series.get('standard') || [], seriesST);
   const xST = stdPts.map(p=>p.x), stdVals = stdPts.map(p=>p.y);
@@ -2070,7 +2083,7 @@ function calculateConcentrations(series, seriesST, seriesSA, fc, universalStd, c
         conRow.push('/'); choValRow.push('/'); choDilRow.push('/');
       } else {
         const con = inverse4PL(first.y, top, bottom, hill, ic50) * (seriesST[0] / seriesST[first.i]) / conDiv;
-        conRow.push(Math.max(STD_CON_FLOOR, Math.round(con * 100)/100));   // never report 0 for the standard
+        conRow.push(Math.max(userMinCon != null ? userMinCon : STD_CON_FLOOR, roundCon(con)));   // never report 0 for the standard
         choValRow.push(first.y);
         choDilRow.push(String(seriesST[first.i]) + ' (Con)');
       }
@@ -2079,7 +2092,10 @@ function calculateConcentrations(series, seriesST, seriesSA, fc, universalStd, c
       const ch = sampleChoicePoint(vals);
       const dilFactor = seriesSA[Math.min(ch.i, seriesSA.length-1)];
       const con = inverse4PL(ch.y, top, bottom, hill, ic50) * dilFactor / conDiv;
-      conRow.push(Math.max(STD_CON_FLOOR, Math.round(con * 100)/100));   // interpolated values never fall to 0
+      // Automatic floor: the concentration at the lower end of the standard's reliable range (5 % of its span), i.e. the lowest
+      // value that can be quantified for this sample; without a usable standard range, STD_CON_FLOOR.
+      const autoMin = rangeOk ? Math.max(1e-6, inverse4PL(lowOD, top, bottom, hill, ic50) * dilFactor / conDiv) : STD_CON_FLOOR;
+      conRow.push(Math.max(userMinCon != null ? userMinCon : (isFinite(autoMin) ? roundCon(autoMin) : STD_CON_FLOOR), roundCon(con)));
       choValRow.push(ch.y);
       choDilRow.push(dilFactor);
       sampleChoices.push({
@@ -2297,7 +2313,7 @@ function plateSig(p, excl, std) {
 
 function fitWorkerSource() {
   const fns = [model4PL, solveGaussian, levenbergMarquardt, inverse4PL, exKey, getSeries, estimateIC50,
-               fitBest4PL, fitImpact, ec50Gen, stdFitPoints, sampleChoicePoint, stdFitConfig, calculateConcentrations,
+               fitBest4PL, fitImpact, clampED50, roundCon, ec50Gen, stdFitPoints, sampleChoicePoint, stdFitConfig, calculateConcentrations,
                plateEntryGen, suggestOutliers, suggestEdgeEffect];
   return `const OUTLIER = ${JSON.stringify(OUTLIER)};
 const EDGE = ${JSON.stringify(EDGE)};
@@ -2725,6 +2741,8 @@ function buildProtocolSheet(meta, plateFits, plateCharts, fit) {
   for (let i = 0; i < 4; i++) data.push(bnd(nameOf[i], fit.lower[i], fit.p0[i], fit.upper[i]));
   data.push(bnd('Hill (standard)', std.lower[3], std.p0[3], std.upper[3]));
   data.push([{v:'Standard curve uses the mirrored (negative) Hill range so it rises with concentration.', t:'s', s:{font:{sz:9}}}]);
+  data.push([{v:'Lowest reported ED50', t:'s', s:lblS}, {v: Number.isFinite(fit.minED50) ? fit.minED50 : 'auto (least-diluted sample dilution)', t: Number.isFinite(fit.minED50) ? 'n' : 's'}]);
+  data.push([{v:`Lowest reported concentration (${meta.outUnit || meta.unit})`, t:'s', s:lblS}, {v: Number.isFinite(fit.minCon) ? fit.minCon : 'auto (lower end of the standard\'s reliable range)', t: Number.isFinite(fit.minCon) ? 'n' : 's'}]);
   data.push([]);
 
   if (meta.universalStd) {
@@ -2919,7 +2937,7 @@ function renderSampleChart(pc) {
       const px = S.X(clampTo(s.ed50, xd.min, xd.max));
       if (warnNames.has(s.name)) body += `<line x1="${px.toFixed(1)}" y1="${CPAD.t}" x2="${px.toFixed(1)}" y2="${CHART_H-CPAD.b}" stroke="#ff9500" stroke-width="7" opacity=".3" pointer-events="none"/>`;
       body += `<line x1="${px.toFixed(1)}" y1="${CPAD.t}" x2="${px.toFixed(1)}" y2="${CHART_H-CPAD.b}" stroke="${warnNames.has(s.name) ? '#ff9500' : col}" stroke-width="${warnNames.has(s.name) ? 2.4 : 1}" stroke-dasharray="4 3" opacity="${warnNames.has(s.name) ? 1 : 0.65}"/>`;
-      body += `<line class="dash-hit" x1="${px.toFixed(1)}" y1="${CPAD.t}" x2="${px.toFixed(1)}" y2="${CHART_H-CPAD.b}" stroke="${col}" stroke-width="12" data-tip="${escapeXml(`${s.name} · ED50 ≈ ${Math.max(10, Math.round(s.ed50))}`)}"/>`;
+      body += `<line class="dash-hit" x1="${px.toFixed(1)}" y1="${CPAD.t}" x2="${px.toFixed(1)}" y2="${CHART_H-CPAD.b}" stroke="${col}" stroke-width="12" data-tip="${escapeXml(`${s.name} · ED50 ≈ ${clampED50(s.ed50, pc.axes.seriesSA, fitConfig)}`)}"/>`;
     }
     if (s.params) {
       const d = curvePath(s.params, xd, S);
@@ -3181,7 +3199,7 @@ function limitInfo(pc, s) {
   const limit = y <= lo ? '<' : (s.over || y >= hi) ? '>' : '';
   if (!limit) return null;
   const at = limit === '<' ? lo : y;
-  return {limit, limitCon: Math.max(STD_CON_FLOOR, Math.round(inverse4PL(at, top, bottom, hill, ic50) * s.dil / ((review.meta && review.meta.conDiv) || 1000) * 100) / 100)};
+  return {limit, limitCon: Math.max(Number.isFinite(fitConfig.minCon) ? fitConfig.minCon : 0, roundCon(inverse4PL(at, top, bottom, hill, ic50) * s.dil / ((review.meta && review.meta.conDiv) || 1000)))};
 }
 const warnKey = (pc, s) => pc.plateIndex + '|' + s.name;
 const warnIgnored = (pc, s) => !!(review && review.warnIgnored && review.warnIgnored.has(warnKey(pc, s)));
@@ -3247,7 +3265,7 @@ function plateBlockHtml(pc) {
   for (const q of [...pc.samples.flatMap(s => s.points), ...pc.std.points]) q.suggested = r.suggested.has(q.key);
   let legend = '';
   pc.samples.forEach((s, i) => {
-    const ed = s.params && s.ed50 > 0 ? ` · ED50 ≈ ${Math.max(10, Math.round(s.ed50))}` : '';
+    const ed = s.params && s.ed50 > 0 ? ` · ED50 ≈ ${clampED50(s.ed50, pc.axes.seriesSA, fitConfig)}` : '';
     const off = isHidden(pc, s);
     legend += `<button class="legend-item legend-btn${off ? ' off' : ''}" role="checkbox" aria-checked="${!off}" data-hide="${p}|${escapeXml(s.name)}" title="Click to ${off ? 'show' : 'hide'}; shift-click to show only this sample"><span class="cb">${off ? '' : '✓'}</span><span class="legend-swatch" style="background:${sampleColor(i)}"></span>${escapeXml(s.name)}${ed}</button>`;
   });
@@ -3516,6 +3534,10 @@ function advFitHtml(err) {
     `<td><input type="number" step="any" data-fit="${k}|${i}" value="${fitConfig[k][i]}"></td>`).join('') + '</tr>';
   return `<summary>Advanced: curve-fit settings</summary>
     <table><tr><th></th><th>Lower</th><th>Initial</th><th>Upper</th></tr>${[0, 1, 2, 3].map(row).join('')}</table>
+    <div class="adv-lim"><b>Lowest reported values (all plates)</b><br>
+      <label>Min. ED50 <input type="number" step="any" min="0" data-clamp="minED50" placeholder="auto" value="${Number.isFinite(fitConfig.minED50) ? fitConfig.minED50 : ''}"></label>
+      <label>Min. concentration <input type="number" step="any" min="0" data-clamp="minCon" placeholder="auto" value="${Number.isFinite(fitConfig.minCon) ? fitConfig.minCon : ''}"></label>
+      <div class="adv-note">Anything lower is reported as this value. Empty = automatic: the ED50 minimum is the least-diluted sample dilution (a lower ED50 cannot be quantified); the concentration minimum is the value at the lower end of each plate's reliable standard range (5 % of its span). A number overrides it for every plate; 0 switches the limit off for the ED50. Applied together with the fit bounds below (refits all plates).</div></div>
     <div class="adv-btns"><button class="btn btn-secondary btn-sm" data-act="applyFit">Apply &amp; refit all plates</button>
     <button class="btn btn-secondary btn-sm" data-act="resetFit">Reset</button></div>
     <div class="adv-lim"><b>Reliable range of the standard curve (all plates)</b><br>
@@ -3536,6 +3558,7 @@ async function applyFitSettings(fc) {
     if (!(lo <= p0 && p0 <= hi)) return adv.innerHTML = advFitHtml('Each row needs lower ≤ initial ≤ upper.');
   }
   if (fc.lower[3] <= 0) return adv.innerHTML = advFitHtml('Hill must be positive.');
+  for (const k of ['minED50', 'minCon']) if (fc[k] != null && !(Number.isFinite(fc[k]) && fc[k] >= 0)) return adv.innerHTML = advFitHtml('The lowest reported values must be empty or a number ≥ 0.');
   fitConfig = fc; r.meta.fit = fc; r.meta.fitSource = 'manual override (Review)';
   runInfoHtml = runInfoHtml.replace(/(<h4>Curve-fit settings<\/h4><div>)[^<]*/, '$1manual override (Review)');
   r.cache.clear(); r.accepted.clear(); r.flagCache = null; r.busy = true;
@@ -3960,6 +3983,9 @@ document.addEventListener('click', e => {
       const fc = act.dataset.act === 'resetFit' ? JSON.parse(JSON.stringify(review.meta.fitDefault || DEFAULT_FIT)) : JSON.parse(JSON.stringify(fitConfig));
       if (act.dataset.act === 'applyFit')
         document.querySelectorAll('#reviewAdv input[data-fit]').forEach(inp => { const [k, i] = inp.dataset.fit.split('|'); fc[k][+i] = inp.value === '' ? NaN : Number(inp.value); });
+      if (act.dataset.act === 'applyFit')
+        document.querySelectorAll('#reviewAdv input[data-clamp]').forEach(inp => { fc[inp.dataset.clamp] = inp.value === '' ? null : Number(inp.value); });
+      else { delete fc.minED50; delete fc.minCon; }
       applyFitSettings(fc); break;
     }
     case 'applyLimits': case 'resetLimits': {

@@ -23,7 +23,7 @@ function grab(name) {
   }
   return appJs.slice(i, k + 1);
 }
-const names = ['DEFAULT_FIT', 'ADAPT_MAX_OD', 'STD_CON_FLOOR', 'model4PL', 'solveGaussian', 'levenbergMarquardt', 'inverse4PL',
+const names = ['DEFAULT_FIT', 'ADAPT_MAX_OD', 'STD_CON_FLOOR', 'roundCon', 'clampED50', 'model4PL', 'solveGaussian', 'levenbergMarquardt', 'inverse4PL',
   'estimateIC50', 'fitBest4PL', 'stdFitConfig', 'stdFitPoints', 'sampleChoicePoint', 'calculateConcentrations', 'adaptFitDefaults'];
 const api = new Function(names.map(grab).join('\n') + `\nreturn {${names.join(',')}};`)();
 

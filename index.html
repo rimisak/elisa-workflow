@@ -502,7 +502,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers and sample names to Anthropic, with your own key and after you tick the consent box. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.72.0 &nbsp;·&nbsp; 23/11/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.73.1 &nbsp;·&nbsp; 23/11/2026</div>
 
 <script>
 'use strict';
@@ -914,7 +914,13 @@ function updateMetaInfo() {
     }
     h += `<details ${pairOpen ? 'open' : ''} ontoggle="pairOpen=this.open"><summary style="cursor:pointer;font-weight:600">Which plate belongs to which Names row</summary><div>Plates are matched in file-name order (numbers sorted naturally: 2 before 10), top Names row first.</div>${rows.join('')}</details>`;
   }
-  h += metaCheck(meta.names).map(m => `<div style="color:#b26a00">⚠ ${escapeXml(m)}</div>`).join('');
+  const nPlates = Math.max(csvFiles.length, meta.names.length);
+  if (meta.layout) {
+    const first = meta.layout.all || meta.layout.byPlate[Object.keys(meta.layout.byPlate)[0]];
+    const nB = Object.keys(meta.layout.byPlate).length + (meta.layout.all ? 1 : 0);
+    h += `<details><summary style="cursor:pointer;font-weight:600">Custom plate layout (${nB} block${nB === 1 ? '' : 's'})</summary>${first ? renderLayoutMap(first) : ''}</details>`;
+  }
+  h += [...metaCheck(meta.names), ...layoutCheck(meta.layout, nPlates)].map(m => `<div style="color:#b26a00">⚠ ${escapeXml(m)}</div>`).join('');
   box.innerHTML = h;
 }
 function clearMeta() {
@@ -1118,13 +1124,24 @@ function buildTemplateWorkbook(numPlates, plateLabel = p => `plate ${p+1} - dXX 
   setData.push([]);
   setData.push(['Reliable range and lowest reported values (optional)', 'Value']);
   ['Floor OD', 'Ceiling OD', 'Min. ED50', 'Min. concentration'].forEach(n => setData.push([n, '']));
-  setData.push(['Empty = automatic. Floor/ceiling OD: a sample at or below the floor (above the ceiling) is reported as < (>); automatic is 5 % / 95 % of each plate\'s standard span. Min. ED50 / concentration: lower values are reported as this number; automatic is the least-diluted sample dilution / the lower end of the reliable range.']);
+  setData.push(['Empty = automatic. Floor/ceiling OD: a sample at or below the floor (above the ceiling) is marked < (>); automatic is 5 % / 95 % of each plate\'s standard span. Min. ED50 / concentration: lower values are reported as this number; empty = no minimum.']);
   setData.push([]);
   setData.push(['Curve-fit settings for the 4PL. Delete this sheet to use the built-in defaults.']);
   setData.push(['Hill: enter positive values (sample curves fall with dilution); the standard curve uses the mirrored negative range automatically.']);
   const wsSet = XLSX.utils.aoa_to_sheet(setData);
   wsSet['!cols'] = [{wch:34},{wch:14},{wch:14},{wch:14}];
   XLSX.utils.book_append_sheet(wb, wsSet, ADV_SHEET);
+
+  // Layout sheet (optional): empty well map for all plates; fill it to override the Names columns (see parseLayout).
+  const layData = [['All plates'], ...'ABCDEFGH'.split('').map(l => [l, ...Array(12).fill('')])];
+  layData.push([]);
+  layData.push(['Optional. Describe where every sample, the standard and the blanks sit on the plate; leave the map empty to use the Names sheet.']);
+  layData.push(['One block per plate: a row reading "Plate 3" (or "All plates" for every plate) followed by rows A-H. Wells with the same name form one curve.']);
+  layData.push(['A cell is "name" or "name@dose" (dilution factor for a sample, concentration for the standard), e.g. S1@50, standard@1000, blank.']);
+  layData.push(['Without @dose the wells of a curve take the Dilutions-sheet series in reading order (left to right, top to bottom). Replicates need an explicit @dose.']);
+  const wsLay = XLSX.utils.aoa_to_sheet(layData);
+  wsLay['!cols'] = [{wch:14}, ...Array(12).fill({wch:12})];
+  XLSX.utils.book_append_sheet(wb, wsLay, LAYOUT_SHEET);
 
   // Required cells in yellow, optional blocks in grey. (Name cells B–M are left unfilled on purpose:
   // a fill there is read as the sample colour.)
@@ -1744,6 +1761,106 @@ function subtractBackground(grid, numPlates) {
 // "Settings" sheet: rows Bottom / Top / IC50 / Hill, columns Lower Bound / Initial Guess / Upper Bound.
 // Missing sheet, row or unusable numbers fall back to DEFAULT_FIT (per parameter).
 const FIT_PARAMS = ['bottom', 'top', 'ic50', 'hill'];
+// ─── CUSTOM LAYOUT (optional "Layout" sheet in the metadata workbook) ────────────────────────────────────
+// A well map per plate: a row whose column A reads "Plate 3" (or "All plates") followed by 8 rows (A-H) of 12 cells
+// (columns B-M). A cell is "name" or "name@dose" (dose = dilution factor for samples, concentration for the
+// standard; a decimal comma is fine); empty = unused. Wells sharing a name form one series, read in row-major order.
+// Without "@dose" the k-th well of a series takes the k-th value of the Dilutions-sheet series (sample / standard);
+// replicates therefore need an explicit dose. "standard" and "blank…" are matched ignoring case.
+// Returns null when there is no (non-empty) Layout sheet, else {byPlate: {n: series[]}, all: series[]|null, warnings}.
+// series: {name, role: 'sample'|'standard'|'blank', cells: [{row, col, dose}]}   (row 0-7 = A-H, col 0-11)
+const LAYOUT_SHEET = 'Layout';
+function parseLayout(wb, seriesST, seriesSA) {
+  const ws = wb.Sheets[LAYOUT_SHEET];
+  if (!ws) return null;
+  const rows = XLSX.utils.sheet_to_json(ws, {header: 1, defval: ''});
+  const out = {byPlate: {}, all: null, warnings: []};
+  let any = false;
+  for (let r = 0; r < rows.length; r++) {
+    const m = String(rows[r][0] == null ? '' : rows[r][0]).trim().match(/^(?:plate\s*(\d+)|all(?:\s+plates)?)$/i);
+    if (!m) continue;
+    const label = m[1] ? `Plate ${m[1]}` : 'All plates';
+    const groups = new Map();   // key -> series
+    for (let i = 0; i < 8; i++) {
+      const row = rows[r + 1 + i] || [];
+      for (let j = 0; j < 12; j++) {
+        const raw = row[j + 1];
+        const txt = raw == null ? '' : String(raw).trim();
+        if (!txt) continue;
+        const [nm, ...rest] = txt.split('@');
+        let name = nm.trim(), dose = null;
+        if (rest.length) {
+          dose = Number(rest.join('@').trim().replace(',', '.'));
+          if (!isFinite(dose) || dose <= 0) { out.warnings.push(`${label}, well ${'ABCDEFGH'[i]}${j + 1}: "${txt}" has no valid dose after "@"`); dose = null; }
+        }
+        const low = name.toLowerCase();
+        const role = low === 'standard' ? 'standard' : (low.startsWith('blank') ? 'blank' : 'sample');
+        if (role === 'standard') name = 'standard'; else if (role === 'blank') name = 'blank' + name.slice(5);
+        if (!name) continue;
+        if (!groups.has(name)) groups.set(name, {name, role, cells: []});
+        groups.get(name).cells.push({row: i, col: j, dose});
+      }
+    }
+    const series = [...groups.values()];
+    for (const sr of series) {
+      const base = sr.role === 'standard' ? seriesST : seriesSA;
+      sr.cells.forEach((cell, k) => {
+        if (sr.role === 'blank') return;
+        if (cell.dose == null) {
+          if (k < base.length) cell.dose = base[k];
+          else out.warnings.push(`${label}, "${sr.name}": well ${k + 1} needs an explicit dose ("${sr.name}@value"), the Dilutions sheet only defines ${base.length} steps`);
+        }
+      });
+      if (sr.role !== 'blank' && sr.cells.length < 3) out.warnings.push(`${label}, "${sr.name}": only ${sr.cells.length} well(s), a curve needs at least 3`);
+    }
+    if (!series.length) continue;   // empty block (the template): ignored
+    any = true;
+    if (!series.some(sr => sr.role === 'standard')) out.warnings.push(`${label}: no well named "standard"`);
+    if (m[1]) {
+      const n = Number(m[1]);
+      if (out.byPlate[n]) out.warnings.push(`${label} is defined twice, the first block is used`); else out.byPlate[n] = series;
+    } else if (out.all) out.warnings.push('"All plates" is defined twice, the first block is used');
+    else out.all = series;
+  }
+  return any ? out : null;
+}
+// Plates without their own block use "All plates"; with neither, the Names columns apply (default layout).
+function layoutFor(layout, p) {
+  return layout ? (layout.byPlate[p + 1] || layout.all || null) : null;
+}
+// The 12 names written to the plate's name row: the Layout sheet's curve names when it covers the plate, else the Names row.
+function plateNameRow(meta, p) {
+  const L = layoutFor(meta.layout, p);
+  if (!L) return meta.names[p] || [];
+  const a = L.slice(0, 12).map(sr => sr.name);
+  while (a.length < 12) a.push('');
+  return a;
+}
+function layoutCheck(layout, numPlates, nNames) {
+  if (!layout) return [];
+  const w = [...layout.warnings];
+  for (const [lab, sr] of [...Object.entries(layout.byPlate).map(([n, v]) => [`Plate ${n}`, v]), ['All plates', layout.all]]) if (sr && sr.length > 12) w.push(`Layout, ${lab}: ${sr.length} curves, only the first 12 are analysed per plate`);
+  for (const n of Object.keys(layout.byPlate)) if (Number(n) > numPlates) w.push(`Layout: Plate ${n} has no plate file / Names row`);
+  if (!layout.all) for (let p = 0; p < numPlates; p++) if (!layout.byPlate[p + 1]) w.push(`Layout: plate ${p + 1} has no block and no "All plates" block, so it uses the Names columns`);
+  return w;
+}
+// Mini plate map of a layout: sample series in rotating colours, standard orange, blank grey.
+function renderLayoutMap(series, cs = 22) {
+  const pal = ['#007aff', '#34c759', '#af52de', '#ff2d55', '#5ac8fa', '#a2845e', '#5856d6', '#30b0c7'];
+  let svg = `<svg viewBox="0 0 ${28 + 12 * cs} ${8 * cs + 22}" style="width:100%;max-width:420px;display:block" role="img" aria-label="Plate layout map">`;
+  for (let j = 0; j < 12; j++) svg += `<text x="${28 + j * cs + cs / 2}" y="12" text-anchor="middle" font-size="9" fill="#6c6c70">${j + 1}</text>`;
+  for (let i = 0; i < 8; i++) {
+    svg += `<text x="20" y="${22 + i * cs + cs / 2 + 3}" text-anchor="end" font-size="9" fill="#6c6c70">${'ABCDEFGH'[i]}</text>`;
+    for (let j = 0; j < 12; j++) svg += `<circle cx="${28 + j * cs + cs / 2}" cy="${22 + i * cs + cs / 2}" r="${cs / 2 - 2}" fill="#fff" stroke="#d1d1d6"/>`;
+  }
+  let k = 0;
+  for (const sr of series) {
+    const col = sr.role === 'standard' ? '#ff9500' : sr.role === 'blank' ? '#aeaeb2' : pal[k++ % pal.length];
+    sr.cells.forEach(c => { svg += `<circle cx="${28 + c.col * cs + cs / 2}" cy="${22 + c.row * cs + cs / 2}" r="${cs / 2 - 2}" fill="${col}"><title>${escapeXml(sr.name)}${c.dose != null ? ' @ ' + c.dose : ''}</title></circle>`; });
+  }
+  return svg + '</svg>';
+}
+
 const ADV_SHEET = 'Advanced (optional)';
 function parseFitSettings(wb) {
   const fit = JSON.parse(JSON.stringify(DEFAULT_FIT));
@@ -1848,6 +1965,9 @@ function parseMetadata(bytes) {
   // Don't test B1: it may be 'blank' (old template) or 'column 1' (current template).
   const hasHeader = allRows.length > 0 && allRows[0][0] === 'Plate';
   const dataRows  = hasHeader ? allRows.slice(1) : allRows;
+  // Trailing rows with nothing in the 12 well columns (a stray cell far below or to the right stretches the sheet's
+  // range) are not plates; counting them produced bogus "no standard / blank" warnings.
+  while (dataRows.length && !dataRows[dataRows.length - 1].slice(1, 13).some(v => v !== undefined && v !== null && String(v).trim() !== '')) dataRows.pop();
   const colorStartRow = hasHeader ? 1 : 0;  // 0-indexed sheet row where data begins
 
   // "standard" and "blank…" are matched ignoring case and surrounding spaces (the fit code compares exact lower-case names).
@@ -1884,7 +2004,8 @@ function parseMetadata(bytes) {
   );
 
   const {fit, fromSheet, fitSource, fitWarnings, universalStd, odLimits} = parseFitSettings(wb);
-  return {names, colors, seriesST, seriesSA, stdStart, stdDil, sampleStart, sampleDil, unit, conDiv, outUnit, fit, fromSheet, fitSource, fitWarnings, universalStd, odLimits};
+  const layout = parseLayout(wb, seriesST, seriesSA);
+  return {layout, names, colors, seriesST, seriesSA, stdStart, stdDil, sampleStart, sampleDil, unit, conDiv, outUnit, fit, fromSheet, fitSource, fitWarnings, universalStd, odLimits};
 }
 
 // ─── PROCESSING PIPELINE ──────────────────────────────────────────────────────
@@ -1893,26 +2014,63 @@ function exKey(p, c, i) { return `${p}|${c}|${i}`; }
 
 // `excl` (optional Set of exKeys) blanks excluded wells so they drop out of every fit.
 // The returned Map also carries `colOf` (series key → well column 1-12).
-function getSeries(grid, plateIdx, excl) {
-  const offset = plateIdx * 14;
-  const result = new Map();  // preserves insertion order
-  result.colOf = new Map();
+// Layout descriptor: one entry per series (curve) on a plate. `wells[k]` is the grid cell (`gr` = grid row,
+// `gc` = grid column) read at dilution/dose index k; `c` is the series' position on the plate (1-based), the
+// middle part of an exclusion key. The default layout is the classic one: one series per well-column, the
+// 8 dilutions running down rows A-H. Custom layouts will return the same shape from a Layout sheet.
+function plateLayout(grid, plateIdx, meta) {
+  const offset = plateIdx * 14, out = [];
+  const custom = meta && meta.layout ? layoutFor(meta.layout, plateIdx) : null;
+  if (custom) {   // Layout sheet: one series per named group of wells (at most 12 per plate), doses per well
+    custom.slice(0, 12).forEach((sr, idx) => {
+      const c = idx + 1;
+      out.push({c, colIdx: offset + c, name: sr.name, role: sr.role, custom: true,
+        wells: sr.cells.map(w => ({gr: 9 + w.row, gc: offset + 1 + w.col, row: w.row, label: 'ABCDEFGH'[w.row] + (w.col + 1)})),
+        doses: sr.cells.map(w => w.dose)});
+    });
+    return out;
+  }
   for (let c = 1; c <= 12; c++) {
     const colIdx = offset + c;
     const rawName = grid[7][colIdx];
-    const name    = (rawName !== null && rawName !== undefined) ? String(rawName) : '';
+    const name = (rawName !== null && rawName !== undefined) ? String(rawName) : '';
+    const role = name === 'standard' ? 'standard' : (name.startsWith('blank') ? 'blank' : 'sample');
+    const wells = [];
+    for (let r = 9; r <= 16; r++) wells.push({gr: r, gc: colIdx, row: r - 9, label: 'ABCDEFGH'[r - 9] + c});
+    out.push({c, colIdx, name, role, wells, doses: meta ? (role === 'standard' ? meta.seriesST : meta.seriesSA) : null});
+  }
+  return out;
+}
+
+// Grid cells ("gr|gc") of every excluded point, for striking them through in the output sheet.
+function exclCells(grid, excl, meta) {
+  const cells = new Set();
+  for (const k of excl) {
+    const [p, c, i] = k.split('|').map(Number);
+    const w = plateLayout(grid, p, meta)[c - 1]?.wells[i];
+    if (w) cells.add(w.gr + '|' + w.gc);
+  }
+  return cells;
+}
+
+function getSeries(grid, plateIdx, excl, meta) {
+  const result = new Map();  // preserves insertion order
+  result.colOf = new Map();
+  result.doses = new Map();   // series key -> dose (dilution factor / concentration) of each well
+  for (const s of plateLayout(grid, plateIdx, meta)) {
+    const {c, colIdx, name} = s;
     let key       = name === 'blank' ? `blank${colIdx}` : (name || `col${colIdx}`);
     // Repeated sample names must stay separate series (the Map is keyed by name): "X", "X (2)", "X (3)"…
     if (result.has(key)) { let n = 2; while (result.has(`${key} (${n})`)) n++; key = `${key} (${n})`; }
-    const vals    = [];
-    for (let r = 9; r <= 16; r++) {
-      const v = grid[r][colIdx];
+    const vals    = s.wells.map((w, k) => {
+      const v = grid[w.gr][w.gc];
       const ok = v !== null && v !== undefined && typeof v === 'number' && isFinite(v)
-                 && !(excl && excl.has(exKey(plateIdx, c, r - 9)));
-      vals.push(ok ? v : null);
-    }
+                 && !(excl && excl.has(exKey(plateIdx, c, k)));
+      return ok ? v : null;
+    });
     result.set(key, vals);
     result.colOf.set(key, c);
+    if (s.doses) result.doses.set(key, s.doses);
   }
   return result;
 }
@@ -1986,11 +2144,10 @@ function fitBest4PL(xdata, ydata, fc, warm) {
   return bestParams;
 }
 
-// Lowest reported ED50. fc.minED50 (number) is a fixed value; null/undefined = automatic: the least-diluted sample dilution,
-// because an ED50 below the first dilution cannot be quantified (the curve is already past its midpoint there).
+// Lowest reported ED50: only when fc.minED50 is set (a number); otherwise the fitted value is reported as it is and an
+// ED50 outside the tested dilutions is flagged by ed50Warnings ("below dilutions") instead of being changed.
 function clampED50(v, sa, fc) {
-  const pos = (sa || []).filter(x => isFinite(x) && x > 0);
-  const lo = fc && Number.isFinite(fc.minED50) ? fc.minED50 : (pos.length ? Math.min(...pos) : 0);
+  const lo = fc && Number.isFinite(fc.minED50) ? fc.minED50 : 0;
   return Math.max(lo, v < 100 ? Math.round(v * 100) / 100 : Math.round(v));
 }
 // Concentrations: 2 decimals from 1 up, 3 significant digits below (so small values are not rounded to 0).
@@ -2005,9 +2162,10 @@ function* ec50Gen(series, seriesSA, fc) {
   const fits = [];  // per-series geometry for on-page charts (series order)
   for (const [name, vals] of series) {
     const isSample = !(name === 'standard' || name.startsWith('blank'));
+    const xs = (series.doses && series.doses.get(name)) || seriesSA;
     const points = vals
-      .map((v,i)=>({x:seriesSA[i], y:v, i}))
-      .filter(p=>p.y!==null&&isFinite(p.y));
+      .map((v,i)=>({x:xs[i], y:v, i}))
+      .filter(p=>p.y!==null&&isFinite(p.y)&&isFinite(p.x));
     if (!isSample) {
       row.push('/');
       fits.push({name, isSample:false, params:null, points});
@@ -2041,10 +2199,13 @@ function stdFitPoints(vals, seriesST) {
 // Reading used to interpolate a sample: the least-diluted reading at or below `ceil`, the top of the standard's
 // quantifiable range (default 1.5 OD only when a plate's standard has no usable range). If everything is above it,
 // the ceiling itself is used as a stand-in at the last populated dilution.
-function sampleChoicePoint(vals, ceil) {
+function sampleChoicePoint(vals, ceil, doses) {
   if (!(ceil > 0)) ceil = 1.5;
-  let last = 0;
-  for (let i = 0; i < vals.length; i++) {
+  // "Least diluted" = lowest dilution factor; without doses (or for the default layout) that is the first well.
+  const order = vals.map((_, i) => i);
+  if (doses) order.sort((a, b) => (doses[a] - doses[b]) || (a - b));
+  let last = order[0] || 0;
+  for (const i of order) {
     const v = vals[i];
     if (v === null || !isFinite(v)) continue;
     last = i;
@@ -2068,7 +2229,8 @@ function calculateConcentrations(series, seriesST, seriesSA, fc, universalStd, c
   const userMinCon = Number.isFinite(fc.minCon) ? fc.minCon : null;   // null = automatic (lowest quantifiable value per sample)
   const userFloor = Number.isFinite(fc.odFloor) ? fc.odFloor : null, userCeil = Number.isFinite(fc.odCeiling) ? fc.odCeiling : null;   // review / sheet override of the quantifiable range
   fc = stdFitConfig(fc);
-  const stdPts = stdFitPoints(series.get('standard') || [], seriesST);
+  const stdDoses = (series.doses && series.doses.get('standard')) || seriesST;
+  const stdPts = stdFitPoints(series.get('standard') || [], stdDoses);
   const xST = stdPts.map(p=>p.x), stdVals = stdPts.map(p=>p.y);
   let params;
   if (universalStd) {
@@ -2105,20 +2267,19 @@ function calculateConcentrations(series, seriesST, seriesSA, fc, universalStd, c
       if (!first) {
         conRow.push('/'); choValRow.push('/'); choDilRow.push('/');
       } else {
-        const con = inverse4PL(first.y, top, bottom, hill, ic50) * (seriesST[0] / seriesST[first.i]) / conDiv;
-        conRow.push(Math.max(userMinCon != null ? userMinCon : STD_CON_FLOOR, roundCon(con)));   // never report 0 for the standard
+        const con = inverse4PL(first.y, top, bottom, hill, ic50) * (Math.max(...stdDoses.filter(isFinite)) / stdDoses[first.i]) / conDiv;
+        conRow.push(Math.max(userMinCon != null ? userMinCon : 0, roundCon(con)));
         choValRow.push(first.y);
-        choDilRow.push(String(seriesST[first.i]) + ' (Con)');
+        choDilRow.push(String(stdDoses[first.i]) + ' (Con)');
       }
       sampleChoices.push({name, isSample:false, chosenVal:null, intersectionX:null});
     } else {
-      const ch = sampleChoicePoint(vals, choiceCeil);
-      const dilFactor = seriesSA[Math.min(ch.i, seriesSA.length-1)];
+      const sd = (series.doses && series.doses.get(name)) || seriesSA;
+      const ch = sampleChoicePoint(vals, choiceCeil, sd);
+      const dilFactor = sd[Math.min(ch.i, sd.length-1)];
       const con = inverse4PL(ch.y, top, bottom, hill, ic50) * dilFactor / conDiv;
-      // Automatic floor: the concentration at the lower end of the standard's reliable range (5 % of its span), i.e. the lowest
-      // value that can be quantified for this sample; without a usable standard range, STD_CON_FLOOR.
-      const autoMin = rangeOk ? Math.max(1e-6, inverse4PL(lowOD, top, bottom, hill, ic50) * dilFactor / conDiv) : STD_CON_FLOOR;
-      conRow.push(Math.max(userMinCon != null ? userMinCon : (isFinite(autoMin) ? roundCon(autoMin) : STD_CON_FLOOR), roundCon(con)));
+      // No automatic floor: values outside the standard's reliable range are reported as fitted and marked < / > in the warning row.
+      conRow.push(Math.max(userMinCon != null ? userMinCon : 0, roundCon(con)));
       choValRow.push(ch.y);
       choDilRow.push(dilFactor);
       sampleChoices.push({
@@ -2155,21 +2316,24 @@ const EDGE = {
   REL_RISE: 0.15    // ...and by this fraction of that reading (plate noise scales with OD)
 };
 function suggestEdgeEffect(pts) {
-  const live = pts.filter(q => !q.excluded).sort((a, b) => a.i - b.i);
-  const early = live.filter(q => q.i < EDGE.FIRST_ROW);
+  const rw = q => q.row != null ? q.row : q.i;   // physical plate row (A = 0); the dose index in the default layout
+  const live = pts.filter(q => !q.excluded).sort((a, b) => rw(a) - rw(b));
+  // The rules describe a dilution series that gets more dilute down the plate; any other arrangement is not screened.
+  for (let k = 1; k < live.length; k++) if (rw(live[k]) > rw(live[k - 1]) && live[k].x < live[k - 1].x) return [];
+  const early = live.filter(q => rw(q) < EDGE.FIRST_ROW);
   if (early.length < EDGE.MIN_PRE) return [];
   let ref = Math.min(...early.map(q => q.y));
   const out = [];
   for (const q of live) {
-    if (q.i < EDGE.FIRST_ROW) continue;
+    if (rw(q) < EDGE.FIRST_ROW) continue;
     if (q.y - ref >= Math.max(EDGE.MIN_RISE, EDGE.REL_RISE * ref)) out.push(q);
     else ref = Math.min(ref, q.y);   // a clean row G lowers the bar for row H
   }
   const rest = live.filter(q => !out.includes(q));
   if (rest.length >= EDGE.MIN_PRE)
     for (const q of rest) {
-      if (q.i >= EDGE.HEAD_ROWS) break;
-      const top = Math.max(...rest.filter(r => r.i > q.i).map(r => r.y));
+      if (rw(q) >= EDGE.HEAD_ROWS) break;
+      const top = Math.max(...rest.filter(r => rw(r) > rw(q)).map(r => r.y));
       if (q.y < top) out.push(q);
     }
   return out;
@@ -2201,7 +2365,7 @@ function suggestOutliers(pts, fit, fc, isStd, ceil) {
   if (edge.length) {
     let impact = Infinity;
     const rest = pts.filter(p => !edge.includes(p));
-    const live = pts.filter(p => !p.excluded).sort((a, b) => a.i - b.i);
+    const live = pts.filter(p => !p.excluded).sort((a, b) => (a.x - b.x) || (a.i - b.i));
     const choice = isStd ? null : live.find(p => p.y <= ceil);
     if (fit && rest.length >= OUTLIER.MIN_POINTS - 1 && !(choice && edge.includes(choice))) {
       try { impact = fitImpact(fit, fitBest4PL(rest.map(p => p.x), rest.map(p => p.y), fc, fit), isStd); } catch(_) {}
@@ -2337,7 +2501,7 @@ function plateSig(p, excl, std) {
 }
 
 function fitWorkerSource() {
-  const fns = [model4PL, solveGaussian, levenbergMarquardt, inverse4PL, exKey, getSeries, estimateIC50,
+  const fns = [model4PL, solveGaussian, levenbergMarquardt, inverse4PL, exKey, layoutFor, uniqDoses, plateLayout, exclCells, getSeries, estimateIC50,
                fitBest4PL, fitImpact, clampED50, roundCon, ec50Gen, stdFitPoints, sampleChoicePoint, stdFitConfig, calculateConcentrations,
                plateEntryGen, suggestOutliers, suggestEdgeEffect];
   return `const OUTLIER = ${JSON.stringify(OUTLIER)};
@@ -2378,7 +2542,7 @@ function createFitPool(grid, meta, fc, maxWorkers) {
   const size = Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 4) - 1, maxWorkers || 8));
   const workers = [], idle = [], queue = [], running = new Map();
   let url = null, closed = false, nextId = 1;
-  const slim = {seriesST: meta.seriesST, seriesSA: meta.seriesSA, universalStd: meta.universalStd || null, conDiv: meta.conDiv, detectOutliers: meta.detectOutliers !== false};
+  const slim = {seriesST: meta.seriesST, seriesSA: meta.seriesSA, universalStd: meta.universalStd || null, conDiv: meta.conDiv, layout: meta.layout || null, detectOutliers: meta.detectOutliers !== false};
   const pump = () => {
     while (idle.length && queue.length) {
       const w = idle.pop(), job = queue.shift();
@@ -2521,13 +2685,22 @@ function aoaToSheet(data) {
 // ─── BUILD PROCESSED DATA SHEET ───────────────────────────────────────────────
 // Everything fitted for one plate (cacheable): rows for the sheet plus chart geometry.
 // A generator so the first run can report progress; buildDataSheet drains it synchronously.
+// Distinct doses of a plate's curves of one role, ascending: the plate's tested range for the charts and warnings.
+function uniqDoses(lay, role) {
+  const set = new Set();
+  for (const s of lay) if (s.role === role && s.doses) for (const d of s.doses) if (isFinite(d)) set.add(d);
+  return [...set].sort((a, b) => a - b);
+}
 function* plateEntryGen(grid, p, meta, fc, excl, logFn, stdOverride) {
   const {seriesST, seriesSA} = meta;
-  const series = getSeries(grid, p, excl);
-  const rawSeries = getSeries(grid, p);   // includes excluded wells, for the charts
-  const mkPts = (vals, xs, pred) => vals
-    .map((v,i)=>({x:xs[i], y:v, i}))
-    .filter(q=>q.y!==null&&isFinite(q.y)&&(!pred||pred(q)));
+  const series = getSeries(grid, p, excl, meta);
+  const rawSeries = getSeries(grid, p, null, meta);   // includes excluded wells, for the charts
+  const lay = plateLayout(grid, p, meta);
+  const custom = !!layoutFor(meta.layout, p);
+  // `col` = the series' position on the plate: its wells give each point's plate row and well label.
+  const mkPts = (vals, xs, col) => vals
+    .map((v,i)=>({x:xs[i], y:v, i, row: lay[col - 1].wells[i].row, label: lay[col - 1].wells[i].label}))
+    .filter(q=>q.y!==null&&isFinite(q.y)&&isFinite(q.x));
   const flag = (q, col) => {
     const key = exKey(p, col, q.i);
     return {...q, key, excluded: excl.has(key), suggested: false};
@@ -2546,7 +2719,7 @@ function* plateEntryGen(grid, p, meta, fc, excl, logFn, stdOverride) {
   for (let i = 0; i < ec50Fits.length; i++) {
     const f = ec50Fits[i];
     if (!f.isSample) continue;
-    const allPts = mkPts(rawSeries.get(f.name), seriesSA).map(q => flag(q, f.col));
+    const allPts = mkPts(rawSeries.get(f.name), rawSeries.doses.get(f.name) || seriesSA, f.col).map(q => flag(q, f.col));
     if (allPts.length === 0) continue;
     const c = sampleChoices[i] || {};
     samples.push({
@@ -2562,13 +2735,14 @@ function* plateEntryGen(grid, p, meta, fc, excl, logFn, stdOverride) {
   }
   const stdCol = rawSeries.colOf.get('standard');
   const stdAll = (stdCol == null || stdOverride) ? [] :
-    mkPts(rawSeries.get('standard'), seriesST).map(q => flag(q, stdCol));
+    mkPts(rawSeries.get('standard'), rawSeries.doses.get('standard') || seriesST, stdCol).map(q => flag(q, stdCol));
   const plateChart = {
     plateIndex: p,
     samples,
     std: {points: stdAll, params: stdParams, borrowed: !!stdOverride, range: stdRange},
-    axes: {seriesSA, seriesST},
+    axes: custom ? {seriesSA: uniqDoses(lay, 'sample'), seriesST: uniqDoses(lay, 'standard')} : {seriesSA, seriesST},
   };
+  for (const r of [ec50Row, conRow, choValRow, choDilRow]) while (r.length < 14) r.push('');   // fewer than 12 curves on the plate: keep p*14+c columns aligned
   return {ec50Row, conRow, choValRow, choDilRow, plateFit: {params: fittedParams, STindex}, plateChart};
 }
 
@@ -2581,7 +2755,7 @@ function buildDataSheet(grid, numPlates, meta, fc, logFn, excl, cache, stdFrom, 
 
   // Apply names to row 7 of grid
   for (let p=0; p<numPlates; p++) {
-    const plateNames = names[p] || [];
+    const plateNames = plateNameRow(meta, p);
     for (let c=0; c<12; c++) {
       grid[7][p*14+1+c] = plateNames[c] || '';
     }
@@ -2644,6 +2818,7 @@ function buildDataSheet(grid, numPlates, meta, fc, logFn, excl, cache, stdFrom, 
   // Convert fullData to styled cells.
   // OD / EC50 / Con color scales are Excel conditional formatting (added below).
   // Only the sample-name row gets explicit cell styling here.
+  const struck = exclCells(grid, excl, meta);
   const styledData = fullData.map((row, R) => {
     if (!row) return [];
     return row.map((v, C) => {
@@ -2653,7 +2828,7 @@ function buildDataSheet(grid, numPlates, meta, fc, logFn, excl, cache, stdFrom, 
       const isDataCol  = colInPlate >= 1 && colInPlate <= 12;
 
       // Row 7: sample names — bold, with fill color copied from MetaData Names sheet
-      if (R >= 9 && R <= 16 && isDataCol && typeof v === 'number' && excl.has(exKey(plateIdx, colInPlate, R - 9)))
+      if (typeof v === 'number' && struck.has(R + '|' + C))
         return {v, t:'n', s:{font:{strike:true, color:{rgb:'FF9A9A9A'}}}};
       if (R === 7 && isDataCol) {
         const nameColor = colors && colors[plateIdx] && colors[plateIdx][colInPlate - 1];
@@ -2766,8 +2941,8 @@ function buildProtocolSheet(meta, plateFits, plateCharts, fit) {
   for (let i = 0; i < 4; i++) data.push(bnd(nameOf[i], fit.lower[i], fit.p0[i], fit.upper[i]));
   data.push(bnd('Hill (standard)', std.lower[3], std.p0[3], std.upper[3]));
   data.push([{v:'Standard curve uses the mirrored (negative) Hill range so it rises with concentration.', t:'s', s:{font:{sz:9}}}]);
-  data.push([{v:'Lowest reported ED50', t:'s', s:lblS}, {v: Number.isFinite(fit.minED50) ? fit.minED50 : 'auto (least-diluted sample dilution)', t: Number.isFinite(fit.minED50) ? 'n' : 's'}]);
-  data.push([{v:`Lowest reported concentration (${meta.outUnit || meta.unit})`, t:'s', s:lblS}, {v: Number.isFinite(fit.minCon) ? fit.minCon : 'auto (lower end of the standard\'s reliable range)', t: Number.isFinite(fit.minCon) ? 'n' : 's'}]);
+  data.push([{v:'Lowest reported ED50', t:'s', s:lblS}, {v: Number.isFinite(fit.minED50) ? fit.minED50 : 'none (fitted value reported)', t: Number.isFinite(fit.minED50) ? 'n' : 's'}]);
+  data.push([{v:`Lowest reported concentration (${meta.outUnit || meta.unit})`, t:'s', s:lblS}, {v: Number.isFinite(fit.minCon) ? fit.minCon : 'none (fitted value reported)', t: Number.isFinite(fit.minCon) ? 'n' : 's'}]);
   data.push([]);
 
   if (meta.universalStd) {
@@ -3319,23 +3494,23 @@ function plateBlockHtml(pc) {
     for (const q of s.points) {
       if (!q.excluded && !q.suggested) continue;
       const ex = q.excluded;
-      const chip = `<button class="chip ${ex ? 'excluded' : 'suggested'}" ${only(s.name, ` data-key="${q.key}"` + (ex ? ' data-showexcl="1"' : ''))} title="${escapeXml(`${s.name} · ${'ABCDEFGH'[q.i]} · OD ${q.y.toFixed(3)} — click to show only this curve; click again to ${ex ? 'restore' : 'exclude'} the point`)}"><span class="chip-dot" style="background:${col}"></span>${escapeXml(s.name)} · Dilution ${Math.round(q.x * 100) / 100}</button>`;
+      const chip = `<button class="chip ${ex ? 'excluded' : 'suggested'}" ${only(s.name, ` data-key="${q.key}"` + (ex ? ' data-showexcl="1"' : ''))} title="${escapeXml(`${s.name} · ${(q.label || 'ABCDEFGH'[q.i])} · OD ${q.y.toFixed(3)} — click to show only this curve; click again to ${ex ? 'restore' : 'exclude'} the point`)}"><span class="chip-dot" style="background:${col}"></span>${escapeXml(s.name)} · Dilution ${Math.round(q.x * 100) / 100}</button>`;
       sections[ex ? 2 : 1].push(ex ? chip : `<span class="chip-wrap">${chip}${ignoreBtn(q.key)}</span>`);
     }
     for (const q of s.points) {
       if (q.excluded || q.suggested || !r.ignored.has(q.key)) continue;
-      sections[3].push(`<span class="chip-wrap"><button class="chip ignored" data-unignore="${q.key}" title="${escapeXml(`${s.name} · ${'ABCDEFGH'[q.i]} · OD ${q.y.toFixed(3)} — ignored suggestion; click to suggest it again`)}"><span class="chip-dot" style="background:${col}"></span>${escapeXml(s.name)} · Dilution ${Math.round(q.x * 100) / 100}</button></span>`);
+      sections[3].push(`<span class="chip-wrap"><button class="chip ignored" data-unignore="${q.key}" title="${escapeXml(`${s.name} · ${(q.label || 'ABCDEFGH'[q.i])} · OD ${q.y.toFixed(3)} — ignored suggestion; click to suggest it again`)}"><span class="chip-dot" style="background:${col}"></span>${escapeXml(s.name)} · Dilution ${Math.round(q.x * 100) / 100}</button></span>`);
     }
   });
   for (const q of pc.std.points) {
     if (!q.excluded && !q.suggested) continue;
     const ex = q.excluded;
-    const chip = `<button class="chip ${ex ? 'excluded' : 'suggested'}" data-k="${q.key}" title="${escapeXml(`Standard · ${'ABCDEFGH'[q.i]} · OD ${q.y.toFixed(3)} — click to ${ex ? 'restore' : 'exclude'}`)}"><span class="chip-dot" style="background:#1c1c1e"></span>Standard · Conc. ${Math.round(q.x * 100) / 100}</button>`;
+    const chip = `<button class="chip ${ex ? 'excluded' : 'suggested'}" data-k="${q.key}" title="${escapeXml(`Standard · ${(q.label || 'ABCDEFGH'[q.i])} · OD ${q.y.toFixed(3)} — click to ${ex ? 'restore' : 'exclude'}`)}"><span class="chip-dot" style="background:#1c1c1e"></span>Standard · Conc. ${Math.round(q.x * 100) / 100}</button>`;
     sections[ex ? 2 : 1].push(ex ? chip : `<span class="chip-wrap">${chip}${ignoreBtn(q.key)}</span>`);
   }
   for (const q of pc.std.points) {
     if (q.excluded || q.suggested || !r.ignored.has(q.key)) continue;
-    sections[3].push(`<span class="chip-wrap"><button class="chip ignored" data-unignore="${q.key}" title="${escapeXml(`Standard · ${'ABCDEFGH'[q.i]} · OD ${q.y.toFixed(3)} — ignored suggestion; click to suggest it again`)}"><span class="chip-dot" style="background:#1c1c1e"></span>Standard · Conc. ${Math.round(q.x * 100) / 100}</button></span>`);
+    sections[3].push(`<span class="chip-wrap"><button class="chip ignored" data-unignore="${q.key}" title="${escapeXml(`Standard · ${(q.label || 'ABCDEFGH'[q.i])} · OD ${q.y.toFixed(3)} — ignored suggestion; click to suggest it again`)}"><span class="chip-dot" style="background:#1c1c1e"></span>Standard · Conc. ${Math.round(q.x * 100) / 100}</button></span>`);
   }
   for (const n of fl.ignoredWarn) sections[3].push(`<span class="chip-wrap"><button class="chip ignored" data-warnunign="${p}|${escapeXml(n)}" title="Warnings for ${escapeXml(n)} are ignored; click to show them again">↺ ${escapeXml(n)}: warnings</button></span>`);
   const chips = ['Poorly fit curves', 'Suggested outliers', 'Already excluded points', 'Ignored suggestions &amp; warnings'].map((t, i) => i === 3 && !sections[3].length ? '' :
@@ -3561,7 +3736,7 @@ function advFitHtml(err) {
     <div class="adv-lim"><b>Lowest reported values (all plates)</b><br>
       <label>Min. ED50 <input type="number" step="any" min="0" data-clamp="minED50" placeholder="auto" value="${Number.isFinite(fitConfig.minED50) ? fitConfig.minED50 : ''}"></label>
       <label>Min. concentration <input type="number" step="any" min="0" data-clamp="minCon" placeholder="auto" value="${Number.isFinite(fitConfig.minCon) ? fitConfig.minCon : ''}"></label>
-      <div class="adv-note">Anything lower is reported as this value. Empty = automatic: the ED50 minimum is the least-diluted sample dilution (a lower ED50 cannot be quantified); the concentration minimum is the value at the lower end of each plate's reliable standard range (5 % of its span). A number overrides it for every plate; 0 switches the limit off for the ED50. Applied together with the fit bounds below (refits all plates).</div></div>
+      <div class="adv-note">Anything lower is reported as this value. Empty = no minimum: the fitted value is reported as it is, and values outside the tested dilutions or the standard's reliable range are marked in the warning rows. Applied together with the fit bounds below (refits all plates).</div></div>
     <div class="adv-btns"><button class="btn btn-secondary btn-sm" data-act="applyFit">Apply &amp; refit all plates</button>
     <button class="btn btn-secondary btn-sm" data-act="resetFit">Reset</button></div>
     <div class="adv-lim"><b>Reliable range of the standard curve (all plates)</b><br>
@@ -3754,9 +3929,11 @@ function acceptPlate(p) {
 // Whole-row exclusion (e.g. an edge effect in row H): row letter i (0 = A … 7 = H) in every
 // well-column of the plate that holds a sample or standard with a reading.
 function rowKeys(p, i) {
-  const g = review.grid, off = p * 14, out = [];
-  for (let c = 1; c <= 12; c++) {
-    if (g[7][off + c] !== '' && g[7][off + c] != null && typeof g[9 + i][off + c] === 'number') out.push(exKey(p, c, i));
+  const g = review.grid, out = [];
+  for (const sr of plateLayout(g, p, review.meta)) {
+    sr.wells.forEach((w, k) => {
+      if (w.row === i && sr.name !== '' && typeof g[w.gr][w.gc] === 'number') out.push(exKey(p, sr.c, k));
+    });
   }
   return out;
 }
@@ -4158,11 +4335,12 @@ function buildExcludedSheet() {
   const keys = [...r.excl].map(k => k.split('|').map(Number))
     .sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
   for (const [p, c, i] of keys) {
+    const ser = plateLayout(r.grid, p, r.meta)[c - 1], well = ser.wells[i];
     const name = String(r.grid[7][off(p) + c] ?? '');
-    const x = name === 'standard' ? r.meta.seriesST[i] : r.meta.seriesSA[i];
-    const od = r.grid[9 + i][off(p) + c];
+    const x = ser.doses ? ser.doses[i] : (name === 'standard' ? r.meta.seriesST[i] : r.meta.seriesSA[i]);
+    const od = r.grid[well.gr][well.gc];
     const aiWhy = r.aiReasons && r.aiReasons.get(exKey(p, c, i));
-    const row = [p + 1, name, 'ABCDEFGH'[i] + c, Math.round(x * 100) / 100,
+    const row = [p + 1, name, well.label, Math.round(x * 100) / 100,
       typeof od === 'number' ? Math.round(od * 1e4) / 1e4 : '',
       aiWhy ? 'Claude suggested + applied' : r.suggested.has(exKey(p, c, i)) ? 'Suggested + accepted' : 'Manual'];
     data.push(row.map(v => ({ v, t: typeof v === 'number' ? 'n' : 's' })));
@@ -4352,7 +4530,7 @@ async function runProcessing(saved) {
 
     // Names must be on the grid before series are keyed by sample name.
     for (let p = 0; p < numPlates; p++) {
-      const plateNames = meta.names[p] || [];
+      const plateNames = plateNameRow(meta, p);
       for (let c = 0; c < 12; c++) grid[7][p*14+1+c] = plateNames[c] || '';
     }
 

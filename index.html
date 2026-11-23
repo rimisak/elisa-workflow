@@ -497,7 +497,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers and sample names to Anthropic, with your own key and after you tick the consent box. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.62.0 &nbsp;·&nbsp; 23/11/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.62.1 &nbsp;·&nbsp; 23/11/2026</div>
 
 <script>
 'use strict';
@@ -1142,6 +1142,24 @@ function buildTemplateWorkbook(numPlates, plateLabel = p => `plate ${p+1} - dXX 
 const SAMPLE_PLATE_IDS = ['single outlier', 'two outliers', 'edge effect', 'saturation dip', 'dispensing error row',
   'bubble at 570 nm', 'standard missing', 'standard outlier', 'standard hook', 'noisy curve',
   'below detection', 'ED50 beyond range', 'ED50 before range', 'high 570 background', 'reversed curve'];
+// ID2 / ID3 of each plate (shown in the plate header): what is wrong in the data, and what to do about it.
+const SAMPLE_PLATE_NOTES = [
+  ['sample 5 has one well far off its curve', 'exclude the suggested point'],
+  ['sample 6 has two wells off its curve', 'exclude both suggested points'],
+  ['rows G and H read high on every column', 'exclude the suggested edge wells'],
+  ['row A reads below row B on samples 2-6', 'exclude the suggested row A wells'],
+  ['row C reads far too low on every sample', 'exclude row C with the A-H row buttons'],
+  ['sample 8 row B: 570 nm reading spikes', 'exclude the suggested point'],
+  ['the standard column is flat, not pipetted', 'borrow the standard from another plate'],
+  ['one standard point is far off the curve', 'exclude it (poor standard curve flag)'],
+  ['top standard point dips (hook)', 'exclude it (poor standard curve flag)'],
+  ['sample 4 is very noisy', 'exclude the worst wells or accept the poor fit'],
+  ['samples 8-10 show no signal', 'nothing to fit; report as below detection'],
+  ['sample 7 falls only at the highest dilutions', 'ED50 lies beyond the dilution range'],
+  ['sample 7 is already low at the first dilution', 'ED50 lies before the dilution range'],
+  ['570 nm background is high on the whole plate', 'keep background subtraction on'],
+  ['sample 9 rises with dilution instead of falling', 'check the sample layout; exclude or fix']
+];
 function buildSamplePlate(p) {
   let seed = 7919 * (p + 1);
   const rnd = () => { seed = (seed + 0x6D2B79F5) >>> 0; let t = seed; t = Math.imul(t ^ t >>> 15, t | 1); t ^= t + Math.imul(t ^ t >>> 7, t | 61); return ((t ^ t >>> 14) >>> 0) / 4294967296; };
@@ -1188,16 +1206,16 @@ const SAMPLE_PLATES = SAMPLE_PLATE_IDS.map((_, p) => buildSamplePlate(p));
 const samplePlateNo = p => String(p + 1).padStart(2, '0');
 const samplePlateLabel = p => `${samplePlateNo(p)} ${SAMPLE_PLATE_IDS[p]}`;
 const samplePlateFile = p => `Sample_${samplePlateNo(p)}_${SAMPLE_PLATE_IDS[p].replace(/ /g, '-')}.csv`;
-function sampleCsvText(v, id = 'assay_platenumber') {
+function sampleCsvText(v, id = 'assay_platenumber', id2 = ' ', id3 = ' ') {
   const block = off => 'ABCDEFGH'.split('').map((row, r) =>
     row + ',' + v.slice(off + r * 12, off + r * 12 + 12).map(x => x / 1000).join(',')).join('\r\n');
   const cols = ',1,2,3,4,5,6,7,8,9,10,11,12,';
-  return ['', '', '', `ID1: ${id},ID2: ,ID3: ,`, 'Absorbance', '',
+  return ['', '', '', `ID1: ${id},ID2: ${id2},ID3: ${id3},`, 'Absorbance', '',
     '1. Raw Data (450 1)', '', cols, block(0), '', '2. Raw Data (570 2)', '', cols, block(96)].join('\r\n') + '\r\n';
 }
 async function loadSampleData(skipConfirm) {
   if (!skipConfirm && (csvFiles.length || metaBytes) && !(await uiConfirm('Replace the loaded plate and metadata files with the sample data?', 'Replace'))) return;
-  csvFiles = SAMPLE_PLATES.map((v, i) => ({ name: samplePlateFile(i), text: sampleCsvText(v, SAMPLE_PLATE_IDS[i]), reader: 'BMG LABTECH', warnings: [] }));
+  csvFiles = SAMPLE_PLATES.map((v, i) => ({ name: samplePlateFile(i), text: sampleCsvText(v, SAMPLE_PLATE_IDS[i], ...SAMPLE_PLATE_NOTES[i]), reader: 'BMG LABTECH', warnings: [] }));
   lastPlateFiles = [];
   document.getElementById('plate384Chk').checked = false;
   render384Pattern();

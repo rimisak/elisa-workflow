@@ -129,6 +129,13 @@ h1{font-size:20px;font-weight:600;letter-spacing:-.3px}
 .next-bar{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;height:24px;margin:6px 0;padding:0;border:1px solid #c7c7cc;border-radius:6px;background:#f2f2f7;color:#1c1c1e;font:600 12px inherit;font-family:inherit;cursor:pointer}
 .res-table .warn-row td{font-size:12px;color:#9a5b00;background:#fff4e0;text-align:center}
 .res-table .warn-row th{color:#9a5b00}
+.res-table td.warn-cell{outline:2px solid #ff9500;outline-offset:-2px;font-weight:700}
+.flag-s{font-weight:600}
+.chip-x{border:1px solid #c7c7cc;background:#fff;border-radius:6px;font-size:12px;padding:0 6px;margin-left:3px;cursor:pointer;color:#48484a}
+.chip-x:hover{background:#f2f2f7}
+.adv-lim{margin-top:10px;padding-top:8px;border-top:1px solid #e5e5ea;font-size:13px}
+.adv-lim label{display:inline-block;margin:4px 10px 4px 0}
+.adv-lim input{width:80px}
 .res-note{font-size:12px;color:#6c6c70;margin-top:4px}
 .next-bar:hover{background:#e5e5ea}
 .next-bar:disabled{color:#6c6c70;background:#f2f2f7;cursor:default;opacity:.7}
@@ -494,7 +501,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers and sample names to Anthropic, with your own key and after you tick the consent box. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.66.0 &nbsp;·&nbsp; 23/11/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.67.0 &nbsp;·&nbsp; 23/11/2026</div>
 
 <script>
 'use strict';
@@ -660,7 +667,7 @@ function saveSession() {
   const r = review;
   if (!r || r.stale) return;
   storeSet('session', {
-    excl: [...r.excl], ignored: [...(r.ignored || [])], accepted: [...r.accepted], hidden: [...r.hidden], stdFrom: r.stdFrom || {}, ...aiSessionPart(r),
+    excl: [...r.excl], ignored: [...(r.ignored || [])], warnIgnored: [...(r.warnIgnored || [])], odLimits: r.odLimits || {}, accepted: [...r.accepted], hidden: [...r.hidden], stdFrom: r.stdFrom || {}, ...aiSessionPart(r),
     files: r.files,
     opts: {
       subtractBg: document.getElementById('subtractBgChk').checked,
@@ -697,7 +704,7 @@ function remapSession(sess, files) {
   const byPlate = o => Object.fromEntries(Object.entries(o || {}).filter(([i]) => map[i] != null).map(([i, v]) => [map[i], v]));
   const byKey = o => Object.fromEntries(Object.entries(o || {}).map(([k, v]) => [key(k), v]).filter(([k]) => k != null));
   return {...sess, aiReasons: byKey(sess.aiReasons), aiNotes: byPlate(sess.aiNotes), aiFlags: byPlate(sess.aiFlags), aiAcc: byPlate(sess.aiAcc),
-    excl: keys(sess.excl), ignored: keys(sess.ignored), hidden: keys(sess.hidden), stdFrom,
+    excl: keys(sess.excl), ignored: keys(sess.ignored), warnIgnored: keys(sess.warnIgnored), hidden: keys(sess.hidden), stdFrom,
     accepted: (sess.accepted || []).map(i => map[i]).filter(n => n != null),
     kept: Object.keys(map).length, lost: sess.files.length - Object.keys(map).length};
 }
@@ -2049,7 +2056,7 @@ function calculateConcentrations(series, seriesST, seriesSA, fc, universalStd, c
   const sampleChoices = [];  // per-series interpolation geometry (series order)
   // Reliable range of the standard curve: between 5 % and 95 % of its fitted span (the asymptotes are flat, so
   // an OD there says little about concentration). A flat/unusable standard has no range, so nothing is limited.
-  const span = top - bottom, rangeOk = stdVals.length >= 3 && Math.max(...stdVals) - Math.min(...stdVals) >= 0.3 && span > 0;
+  const span = top - bottom, rangeOk = span > 0 && (!!universalStd || (stdVals.length >= 3 && Math.max(...stdVals) - Math.min(...stdVals) >= 0.3));   // a borrowed / universal curve is always usable
   const lowOD = bottom + 0.05 * span, highOD = bottom + 0.95 * span;
 
   for (const [name, vals] of series) {
@@ -2071,21 +2078,18 @@ function calculateConcentrations(series, seriesST, seriesSA, fc, universalStd, c
       const ch = sampleChoicePoint(vals);
       const dilFactor = seriesSA[Math.min(ch.i, seriesSA.length-1)];
       const con = inverse4PL(ch.y, top, bottom, hill, ic50) * dilFactor / conDiv;
-      // '<' below the reliable range (reported as the value at its lower edge), '>' above it (the value is a minimum)
-      const limit = !rangeOk ? '' : ch.y <= lowOD ? '<' : (ch.over || ch.y >= highOD) ? '>' : '';
-      const limitCon = limit === '<' ? Math.max(STD_CON_FLOOR, Math.round(inverse4PL(lowOD, top, bottom, hill, ic50) * dilFactor / conDiv * 100) / 100) : limit === '>' ? Math.max(STD_CON_FLOOR, Math.round(con * 100) / 100) : null;
       conRow.push(Math.max(STD_CON_FLOOR, Math.round(con * 100)/100));   // interpolated values never fall to 0
       choValRow.push(ch.y);
       choDilRow.push(dilFactor);
       sampleChoices.push({
-        name, isSample:true, chosenVal:ch.y, limit, limitCon,
+        name, isSample:true, chosenVal:ch.y, dil: dilFactor, over: !!ch.over,
         intersectionX: inverse4PL(ch.y, top, bottom, hill, ic50)
       });
     }
   }
   conRow.push(''); choValRow.push(''); choDilRow.push('');
   return {conRow, choValRow, choDilRow, fittedParams: [bottom, top, ic50, hill], STindex,
-          stdPoints, stdParams: [bottom, top, ic50, hill], sampleChoices};
+          stdPoints, stdParams: [bottom, top, ic50, hill], sampleChoices, stdRange: {ok: rangeOk, lowOD, highOD}};
 }
 
 // ─── OUTLIER SUGGESTION ───────────────────────────────────────────────────────
@@ -2490,7 +2494,7 @@ function* plateEntryGen(grid, p, meta, fc, excl, logFn, stdOverride) {
   const {row: ec50Row, fits: ec50Fits} = yield* ec50Gen(series, seriesSA, fc);
   logFn(`  Plate ${p+1}: calculating concentrations...`);
   const {conRow, choValRow, choDilRow, fittedParams, STindex,
-         stdPoints, stdParams, sampleChoices} = calculateConcentrations(series, seriesST, seriesSA, fc, stdOverride || meta.universalStd, meta.conDiv);
+         stdPoints, stdParams, sampleChoices, stdRange} = calculateConcentrations(series, seriesST, seriesSA, fc, stdOverride || meta.universalStd, meta.conDiv);
   yield 1;   // standard curve + interpolation done
 
   // Merge graph-1 (ec50Fits) and graph-2 (sampleChoices) geometry by series
@@ -2510,8 +2514,8 @@ function* plateEntryGen(grid, p, meta, fc, excl, logFn, stdOverride) {
       points: allPts,
       chosenVal: c.chosenVal != null ? c.chosenVal : null,
       intersectionX: c.intersectionX != null ? c.intersectionX : null,
-      limit: c.limit || '',
-      limitCon: c.limitCon != null ? c.limitCon : null,
+      dil: c.dil != null ? c.dil : null,
+      over: !!c.over,
     });
   }
   const stdCol = rawSeries.colOf.get('standard');
@@ -2520,7 +2524,7 @@ function* plateEntryGen(grid, p, meta, fc, excl, logFn, stdOverride) {
   const plateChart = {
     plateIndex: p,
     samples,
-    std: {points: stdAll, params: stdParams, borrowed: !!stdOverride},
+    std: {points: stdAll, params: stdParams, borrowed: !!stdOverride, range: stdRange},
     axes: {seriesSA, seriesST},
   };
   return {ec50Row, conRow, choValRow, choDilRow, plateFit: {params: fittedParams, STindex}, plateChart};
@@ -2906,13 +2910,14 @@ function renderSampleChart(pc) {
   const S = makeScales(xd, yd);
   let body = axisSvg(xd, yd, S, 'Sample dilution factor (log)', 'OD');
   let pts = ''; // points are drawn after every line so guide lines never cover them
-  const poor = poorNames(pc);
+  const poor = poorNames(pc), warnNames = catWarnNames(pc);
   pc.samples.forEach((s, i) => {
     if (isHidden(pc, s)) return;
     const col = sampleColor(i);
     if (s.params && s.ed50 > 0) {
       const px = S.X(clampTo(s.ed50, xd.min, xd.max));
-      body += `<line x1="${px.toFixed(1)}" y1="${CPAD.t}" x2="${px.toFixed(1)}" y2="${CHART_H-CPAD.b}" stroke="${col}" stroke-width="1" stroke-dasharray="4 3" opacity="0.65"/>`;
+      if (warnNames.has(s.name)) body += `<line x1="${px.toFixed(1)}" y1="${CPAD.t}" x2="${px.toFixed(1)}" y2="${CHART_H-CPAD.b}" stroke="#ff9500" stroke-width="7" opacity=".3" pointer-events="none"/>`;
+      body += `<line x1="${px.toFixed(1)}" y1="${CPAD.t}" x2="${px.toFixed(1)}" y2="${CHART_H-CPAD.b}" stroke="${warnNames.has(s.name) ? '#ff9500' : col}" stroke-width="${warnNames.has(s.name) ? 2.4 : 1}" stroke-dasharray="4 3" opacity="${warnNames.has(s.name) ? 1 : 0.65}"/>`;
       body += `<line class="dash-hit" x1="${px.toFixed(1)}" y1="${CPAD.t}" x2="${px.toFixed(1)}" y2="${CHART_H-CPAD.b}" stroke="${col}" stroke-width="12" data-tip="${escapeXml(`${s.name} · ED50 ≈ ${Math.max(10, Math.round(s.ed50))}`)}"/>`;
     }
     if (s.params) {
@@ -2950,15 +2955,17 @@ function renderStandardChart(pc) {
   let pts = '';
   for (const p of pc.std.points) pts += pointSvg(p, S, '#1c1c1e', 3, `Standard, ${fmtTick(p.x)}`);
   for (const p of donorPts) pts += `<circle cx="${S.X(p.x).toFixed(1)}" cy="${S.Y(p.y).toFixed(1)}" r="3" fill="#fff" stroke="#8e8e93" stroke-width="1.3"><title>Plate ${pc.std.from + 1} standard, ${fmtTick(p.x)} · OD ${p.y.toFixed(3)}</title></circle>`;
+  const warnNames = catWarnNames(pc);
   pc.samples.forEach((s, i) => {
     if (isHidden(pc, s)) return;
     if (s.chosenVal == null || s.intersectionX == null || !(s.intersectionX > 0)) return;
     const col = sampleColor(i);
+    const hot = warnNames.has(s.name), lc = hot ? '#ff9500' : col, lw = hot ? 2.6 : 1.2;
     const px = S.X(clampTo(s.intersectionX, xd.min, xd.max));
     const py = S.Y(clampTo(s.chosenVal, yd.min, yd.max));
     const xLeft = S.X(xd.min), yBot = S.Y(yd.min);
-    body += `<line x1="${xLeft.toFixed(1)}" y1="${py.toFixed(1)}" x2="${px.toFixed(1)}" y2="${py.toFixed(1)}" stroke="${col}" stroke-width="1.2" stroke-dasharray="4 3"/>`;
-    body += `<line x1="${px.toFixed(1)}" y1="${py.toFixed(1)}" x2="${px.toFixed(1)}" y2="${yBot.toFixed(1)}" stroke="${col}" stroke-width="1.2" stroke-dasharray="4 3"/>`;
+    body += `<line x1="${xLeft.toFixed(1)}" y1="${py.toFixed(1)}" x2="${px.toFixed(1)}" y2="${py.toFixed(1)}" stroke="${lc}" stroke-width="${lw}" stroke-dasharray="4 3"/>`;
+    body += `<line x1="${px.toFixed(1)}" y1="${py.toFixed(1)}" x2="${px.toFixed(1)}" y2="${yBot.toFixed(1)}" stroke="${lc}" stroke-width="${lw}" stroke-dasharray="4 3"/>`;
     body += `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="3" fill="none" stroke="${col}" stroke-width="1.6"/>`;
     const tip = escapeXml(`${s.name} · concentration ≈ ${Math.round(s.intersectionX * 100) / 100} (OD ${s.chosenVal.toFixed(3)})`);
     body += `<line class="dash-hit" x1="${xLeft.toFixed(1)}" y1="${py.toFixed(1)}" x2="${px.toFixed(1)}" y2="${py.toFixed(1)}" stroke="${col}" stroke-width="12" data-tip="${tip}"/>`;
@@ -3014,7 +3021,7 @@ function atBound(v, b) { return Math.abs(v - b) <= 1e-9 * Math.max(1, Math.abs(b
 function plateFlags(pc) {
   const r = review;
   if (r.flagCache && r.flagCache[pc.plateIndex]) return r.flagCache[pc.plateIndex];
-  const samples = new Map(), notes = [];
+  const samples = new Map(), notes = [], ignoredWarn = [];
   const add = (name, kind, text, n = 1) => { if (!samples.has(name)) samples.set(name, []); samples.get(name).push({kind, text, n}); };
   const fc = fitConfig;
   for (const s of pc.samples) {
@@ -3025,8 +3032,10 @@ function plateFlags(pc) {
     const ys = live.map(q => q.y);
     // Results that should not be trusted even though the fit itself may be fine (category 4): no signal,
     // ED50 outside the dilutions tested, concentration outside the standard curve's reliable range.
-    for (const w of ed50Warnings(pc, s)) if (w.kind === 'nosignal' || w.kind === 'range') add(s.name, w.kind, w.short);
-    if (s.limit) add(s.name, 'conc', s.limit === '<' ? 'concentration below the standard curve\'s range' : 'concentration above the standard curve\'s range');
+    const cat4 = ed50Warnings(pc, s).filter(w => w.kind === 'nosignal' || w.kind === 'range').map(w => [w.kind, w.short]);
+    const li = limitInfo(pc, s);
+    if (li) cat4.push(['conc', li.limit === '<' ? 'concentration below the standard curve\'s range' : 'concentration above the standard curve\'s range']);
+    if (cat4.length) { if (warnIgnored(pc, s)) ignoredWarn.push(s.name); else cat4.forEach(([k, x]) => add(s.name, k, x)); }
     if (ys.length < 3 || Math.max(...ys) - Math.min(...ys) < FLAG.MIN_RANGE) continue;
     if (atBound(s.params[2], fc.lower[2]) || atBound(s.params[2], fc.upper[2])) add(s.name, 'bound', 'ED50 at fit bound');
     else if (atBound(s.params[3], fc.lower[3]) || atBound(s.params[3], fc.upper[3])) add(s.name, 'bound', 'slope at fit bound');
@@ -3056,7 +3065,7 @@ function plateFlags(pc) {
   for (const [n, w] of samples) reasons.push(`${n}: ${w.map(x => x.text).join(', ')}`);
   const aiNote = (r.aiFlags && r.aiFlags.get(pc.plateIndex)) || '';
   if (aiNote) reasons.push('Claude: ' + aiNote);
-  const out = {samples, notes, reasons, noStd, stdR2, stdOpen, aiNote, count: samples.size + notes.length + (aiNote ? 1 : 0)};
+  const out = {samples, notes, ignoredWarn, reasons, noStd, stdR2, stdOpen, aiNote, count: samples.size + notes.length + (aiNote ? 1 : 0)};
   if (out.count) (r.everFlagged || (r.everFlagged = new Set())).add(pc.plateIndex);
   (r.flagCache || (r.flagCache = {}))[pc.plateIndex] = out;
   return out;
@@ -3159,10 +3168,32 @@ function scaleColor(vals, v) {
   return `background:rgb(${c.join(',')})`;
 }
 
-// Warning text for a sample outside the standard curve's reliable range (the concentration itself stays numeric).
-function limitWarning(s) {
-  if (!s || !s.limit) return '';
-  return s.limit === '<' ? `Below the standard curve's range: at most ${s.limitCon}` : `Above the standard curve's range: at least ${s.limitCon}`;
+// Reliable range of the standard curve for a sample: '<' / '>' with the bound, or null. Floor/ceiling (OD) come from
+// the Advanced card (review.odLimits, all plates); empty means 5 % / 95 % of the plate's fitted standard span.
+// Computed here, not in the fit, so editing the limits needs no refit.
+function limitInfo(pc, s) {
+  const R = pc.std && pc.std.range;
+  if (!R || !R.ok || s.chosenVal == null || s.dil == null || !pc.std.params) return null;
+  const ol = (review && review.odLimits) || {};
+  const lo = Number.isFinite(ol.floor) ? ol.floor : R.lowOD, hi = Number.isFinite(ol.ceiling) ? ol.ceiling : R.highOD;
+  const y = s.chosenVal, [bottom, top, ic50, hill] = pc.std.params;
+  const limit = y <= lo ? '<' : (s.over || y >= hi) ? '>' : '';
+  if (!limit) return null;
+  const at = limit === '<' ? lo : y;
+  return {limit, limitCon: Math.max(STD_CON_FLOOR, Math.round(inverse4PL(at, top, bottom, hill, ic50) * s.dil / ((review.meta && review.meta.conDiv) || 1000) * 100) / 100)};
+}
+const warnKey = (pc, s) => pc.plateIndex + '|' + s.name;
+const warnIgnored = (pc, s) => !!(review && review.warnIgnored && review.warnIgnored.has(warnKey(pc, s)));
+function limitWarning(pc, s) {
+  const li = limitInfo(pc, s);
+  if (!li) return '';
+  return (li.limit === '<' ? `Below the standard curve's range: at most ${li.limitCon}` : `Above the standard curve's range: at least ${li.limitCon}`) + (warnIgnored(pc, s) ? ' (ignored)' : '');
+}
+// Samples with a category-4 warning (no signal, ED50 outside the dilutions, concentration outside the range) that the user has not ignored.
+function catWarnNames(pc) {
+  const out = new Set();
+  for (const [n, w] of plateFlags(pc).samples) if (w.some(x => x.kind === 'nosignal' || x.kind === 'range' || x.kind === 'conc')) out.add(n);
+  return out;
 }
 // ED50 QC: reasons (short label for the table, full text for the tooltip / Excel) why a sample's ED50 should not be trusted.
 function ed50Warnings(pc, s) {
@@ -3190,16 +3221,18 @@ function resultsTableHtml(p) {
     const name = String(grid[7][p * 14 + c] ?? '').trim();
     if (!name || /^(blank|standard)$/i.test(name)) continue;
     const s = (review.analysis.plateCharts[p] || {samples: []}).samples.find(q => q.name === name);
-    cols.push({name, ed: ec50Rows[p * 14 + c], con: conRows[p * 14 + c], warn: limitWarning(s), edw: ed50Warnings(review.analysis.plateCharts[p], s)});
+    cols.push({name, ed: ec50Rows[p * 14 + c], con: conRows[p * 14 + c], warn: limitWarning(review.analysis.plateCharts[p], s), edw: ed50Warnings(review.analysis.plateCharts[p], s),
+      hiEd: !!s && !warnIgnored(review.analysis.plateCharts[p], s) && ed50Warnings(review.analysis.plateCharts[p], s).some(w => w.kind === 'nosignal' || w.kind === 'range'),
+      hiCon: !!s && !warnIgnored(review.analysis.plateCharts[p], s) && (!!limitInfo(review.analysis.plateCharts[p], s) || ed50Warnings(review.analysis.plateCharts[p], s).some(w => w.kind === 'nosignal'))});
   }
   if (!cols.length) return '';
   const eds = cols.map(x => x.ed), cons = cols.map(x => x.con);
-  const td = (v, all) => `<td style="${scaleColor(all, v)}">${v == null || v === '' ? '' : escapeXml(String(v))}</td>`;
+  const td = (v, all, hi) => `<td class="${hi ? 'warn-cell' : ''}" style="${scaleColor(all, v)}">${v == null || v === '' ? '' : escapeXml(String(v))}</td>`;
   const anyWarn = cols.some(x => x.warn), anyEdw = cols.some(x => x.edw.length);
   return `<table class="res-table"><thead><tr><th></th>${cols.map(x => `<th>${escapeXml(x.name)}</th>`).join('')}</tr></thead><tbody>
-    <tr><th>ED50</th>${cols.map(x => td(x.ed, eds)).join('')}</tr>
+    <tr><th>ED50</th>${cols.map(x => td(x.ed, eds, x.hiEd)).join('')}</tr>
     ${anyEdw ? `<tr class="warn-row"><th>ED50 warning</th>${cols.map(x => `<td title="${escapeXml(x.edw.map(w => w.full).join('. '))}">${x.edw.length ? '⚠ ' + escapeXml(x.edw.map(w => w.short).join(', ')) : ''}</td>`).join('')}</tr>` : ''}
-    <tr><th>Conc. (${escapeXml((review && review.meta && review.meta.outUnit) || 'µg/mL')})</th>${cols.map(x => td(x.con, cons)).join('')}</tr>${anyWarn ? `<tr class="warn-row"><th>Conc. warning</th>${cols.map(x => `<td title="${escapeXml(x.warn)}">${x.warn ? '⚠ ' + escapeXml(x.warn.startsWith('Below') ? 'below range' : 'above range') : ''}</td>`).join('')}</tr>` : ''}</tbody></table>${anyWarn ? '<div class="res-note">⚠ = outside the standard curve\'s reliable range (5–95 % of its span, or every reading above 1.5 OD); hover for the bound. The concentration shown is not reliable.</div>' : ''}${anyEdw ? '<div class="res-note">ED50 ⚠ = the ED50 should not be trusted; hover for the reason.</div>' : ''}`;
+    <tr><th>Conc. (${escapeXml((review && review.meta && review.meta.outUnit) || 'µg/mL')})</th>${cols.map(x => td(x.con, cons, x.hiCon)).join('')}</tr>${anyWarn ? `<tr class="warn-row"><th>Conc. warning</th>${cols.map(x => `<td title="${escapeXml(x.warn)}">${x.warn ? '⚠ ' + escapeXml(x.warn.startsWith('Below') ? 'below range' : 'above range') : ''}</td>`).join('')}</tr>` : ''}</tbody></table>${anyWarn ? '<div class="res-note">⚠ = outside the standard curve\'s reliable range (5–95 % of its span, or every reading above 1.5 OD); hover for the bound. The concentration shown is not reliable.</div>' : ''}${anyEdw ? '<div class="res-note">ED50 ⚠ = the ED50 should not be trusted; hover for the reason.</div>' : ''}`;
 }
 
 // Samples whose curve fit is poor right now: failed fit, R² below FLAG.MIN_R2, or ED50/slope at a fit bound.
@@ -3261,7 +3294,8 @@ function plateBlockHtml(pc) {
     if (q.excluded || q.suggested || !r.ignored.has(q.key)) continue;
     sections[3].push(`<span class="chip-wrap"><button class="chip ignored" data-unignore="${q.key}" title="${escapeXml(`Standard · ${'ABCDEFGH'[q.i]} · OD ${q.y.toFixed(3)} — ignored suggestion; click to suggest it again`)}"><span class="chip-dot" style="background:#1c1c1e"></span>Standard · Conc. ${Math.round(q.x * 100) / 100}</button></span>`);
   }
-  const chips = ['Poorly fit curves', 'Suggested outliers', 'Already excluded points', 'Ignored suggestions'].map((t, i) => i === 3 && !sections[3].length ? '' :
+  for (const n of fl.ignoredWarn) sections[3].push(`<span class="chip-wrap"><button class="chip ignored" data-warnunign="${p}|${escapeXml(n)}" title="Warnings for ${escapeXml(n)} are ignored; click to show them again">↺ ${escapeXml(n)}: warnings</button></span>`);
+  const chips = ['Poorly fit curves', 'Suggested outliers', 'Already excluded points', 'Ignored suggestions &amp; warnings'].map((t, i) => i === 3 && !sections[3].length ? '' :
     `<div class="chip-sec"><span class="chip-sec-title">${i + 1}. ${t}</span><div class="chip-row">${sections[i].join('') || '<span class="focus-note">None</span>'}</div></div>`).join('');
   const acc = r.accepted.has(p);
   const nEx = plateExclCount(p);
@@ -3275,7 +3309,6 @@ function plateBlockHtml(pc) {
     const nOut = ofKind(['outlier']).reduce((a, [, w]) => a + w[0].n, 0) + fl.stdOpen;
     const nFit = ofKind(['failed', 'r2', 'bound']).length;
     const rangeOf = ofKind(['nosignal', 'range', 'conc']), nRange = rangeOf.length;
-    const rangeTip = escapeXml(rangeOf.map(([n, w]) => `${n}: ${w.map(x => x.text).join(', ')}`).join('\n'));
     const nVis = visibleSuggestedKeys(p).length;
     const group = (i, title, ok, txt, btn = '') => `<div class="flag-group"><span class="flag-gtitle">${i}. ${title}</span>${btn || `<span class="flag-item${ok ? ' ok' : ''}">${txt}</span>`}</div>`;
     banner = `<div class="flag-banner"><div class="flag-head">⚠ Plate flagged.</div>
@@ -3284,7 +3317,7 @@ function plateBlockHtml(pc) {
       ${group(1, 'Standard curve fit', !stdBad.length, stdTxt)}
       ${group(2, 'Outliers', !nOut, nOut ? `${nOut} suggested` : 'None detected', nOut ? (nVis ? `<button class="btn btn-secondary btn-sm" data-exclplate="${p}" title="Exclude the suggested outliers on the curves currently shown">Exclude ${nVis > 1 ? 'all ' : ''}${nVis} visible outlier${nVis > 1 ? 's' : ''} <kbd class="keycap">X</kbd></button> <button class="btn btn-secondary btn-sm" data-ignplate="${p}" title="Keep these points and stop suggesting them">Ignore ${nVis > 1 ? 'all ' : ''}${nVis} <kbd class="keycap">I</kbd></button>` : `<button class="btn btn-secondary btn-sm" disabled title="No suggested outliers on the curves currently shown">No visible outliers</button>`) : '')}
       ${group(3, 'Poorly fitted curves', !nFit, nFit ? `${nFit} curve${nFit > 1 ? 's' : ''}` : 'None', nFit ? (onlyPoor ? `<button class="btn btn-secondary btn-sm" data-showall="${p}" title="Show every dilution curve again">Show all</button>` : `<button class="btn btn-secondary btn-sm" data-poorfit="${p}" title="Show only curves with a failed fit, low R² or a parameter at its fit bound">Show only poor fits</button>`) : '')}
-      ${group(4, 'ED50 &amp; range warnings', !nRange, nRange ? `<span title="${rangeTip}">${nRange} sample${nRange > 1 ? 's' : ''}: ${escapeXml(rangeOf.map(([n]) => n).join(', '))}</span>` : 'None')}
+      ${group(4, 'ED50 &amp; range warnings', !nRange, nRange ? rangeOf.map(([n, w]) => `<span class="chip-wrap"><span class="flag-s" title="${escapeXml(w.map(x => x.text).join(', '))}">${escapeXml(n)}</span><button class="chip-x" data-warnign="${p}|${escapeXml(n)}" title="Ignore the warnings for ${escapeXml(n)}: no flag, no highlight">✕ ignore</button></span>`).join(' ') : 'None')}
       </div></div>`;
   } else if (plateResolved(p)) {
     banner = `<div class="flag-banner ok"><div class="flag-head">✓ Resolved — ${nEx} point${nEx > 1 ? 's' : ''} excluded, no issues remain.</div></div>`;
@@ -3484,6 +3517,11 @@ function advFitHtml(err) {
     <table><tr><th></th><th>Lower</th><th>Initial</th><th>Upper</th></tr>${[0, 1, 2, 3].map(row).join('')}</table>
     <div class="adv-btns"><button class="btn btn-secondary btn-sm" data-act="applyFit">Apply &amp; refit all plates</button>
     <button class="btn btn-secondary btn-sm" data-act="resetFit">Reset</button></div>
+    <div class="adv-lim"><b>Reliable range of the standard curve (all plates)</b><br>
+      <label>Floor OD <input type="number" step="any" data-lim="floor" placeholder="auto" value="${review && review.odLimits && Number.isFinite(review.odLimits.floor) ? review.odLimits.floor : ''}"></label>
+      <label>Ceiling OD <input type="number" step="any" data-lim="ceiling" placeholder="auto" value="${review && review.odLimits && Number.isFinite(review.odLimits.ceiling) ? review.odLimits.ceiling : ''}"></label>
+      <button class="btn btn-secondary btn-sm" data-act="applyLimits">Apply</button> <button class="btn btn-secondary btn-sm" data-act="resetLimits">Auto</button>
+      <div class="adv-note">A sample whose chosen OD is at or below the floor (above the ceiling) gets a &lt; (&gt;) warning. Empty = automatic: 5 % / 95 % of each plate's fitted standard span. No refit needed.</div></div>
     ${err ? `<div class="adv-err">${escapeXml(err)}</div>` : ''}
     <div class="adv-note">Hill is entered positive (the standard curve mirrors it). Applying refits all plates, recomputes outlier suggestions and un-accepts every plate. Your excluded points are kept. Settings last until the next Process run.</div>`;
 }
@@ -3754,6 +3792,14 @@ document.addEventListener('click', e => {
   if (ig) { e.stopPropagation(); ignoreSuggestions(Number(ig.dataset.ignore.split('|')[0]), [ig.dataset.ignore]); return; }
   const un = e.target.closest && e.target.closest('[data-unignore]');
   if (un) { e.stopPropagation(); unignoreSuggestion(un.dataset.unignore); return; }
+  const wi = e.target.closest && e.target.closest('[data-warnign],[data-warnunign]');
+  if (wi) {
+    e.stopPropagation();
+    const k = wi.dataset.warnign || wi.dataset.warnunign;
+    if (wi.dataset.warnign) review.warnIgnored.add(k); else review.warnIgnored.delete(k);
+    review.flagCache = null; saveSession(); refreshReview(Number(k.split('|')[0]));
+    return;
+  }
   const ip = e.target.closest && e.target.closest('[data-ignplate]');
   if (ip) { e.stopPropagation(); ignoreSuggestedInPlate(Number(ip.dataset.ignplate)); }
 }, true);
@@ -3915,6 +3961,13 @@ document.addEventListener('click', e => {
         document.querySelectorAll('#reviewAdv input[data-fit]').forEach(inp => { const [k, i] = inp.dataset.fit.split('|'); fc[k][+i] = inp.value === '' ? NaN : Number(inp.value); });
       applyFitSettings(fc); break;
     }
+    case 'applyLimits': case 'resetLimits': {
+      if (!review) break;
+      const num = k => { const el = document.querySelector(`#reviewAdv input[data-lim="${k}"]`); return el && el.value !== '' && Number.isFinite(Number(el.value)) ? Number(el.value) : null; };
+      const lim = act.dataset.act === 'resetLimits' ? {floor: null, ceiling: null} : {floor: num('floor'), ceiling: num('ceiling')};
+      if (lim.floor != null && lim.ceiling != null && lim.floor >= lim.ceiling) { document.getElementById('reviewAdv').innerHTML = advFitHtml('The floor must be below the ceiling.'); break; }
+      review.odLimits = lim; review.flagCache = null; saveSession(); renderReview(); break;
+    }
     case 'curvePrev': stepCurve(-1); break;
     case 'curveNext': stepCurve(1); break;
     case 'toggleShowExcl': review.showExcl = !review.showExcl; renderReview(); break;
@@ -4022,7 +4075,7 @@ function buildResultsTableSheet() {
       if (!name || name.toLowerCase() === 'blank' || name.toLowerCase() === 'standard') continue;
       const from = r.analysis.plateCharts[p].std.from;
       const smp = r.analysis.plateCharts[p].samples.find(q => q.name === name);
-      const row = [...ids, name, ec50Rows[p * 14 + c], conRows[p * 14 + c], from != null ? `plate ${from + 1}` : 'own plate', limitWarning(smp), ed50Warnings(r.analysis.plateCharts[p], smp).map(w => w.full).join('. ')];
+      const row = [...ids, name, ec50Rows[p * 14 + c], conRows[p * 14 + c], from != null ? `plate ${from + 1}` : 'own plate', limitWarning(r.analysis.plateCharts[p], smp), ed50Warnings(r.analysis.plateCharts[p], smp).map(w => w.full).join('. ') + (warnIgnored(r.analysis.plateCharts[p], smp) && ed50Warnings(r.analysis.plateCharts[p], smp).some(w => w.kind === 'nosignal' || w.kind === 'range') ? ' (ignored)' : '')];
       data.push(row.map(v => ({ v: v == null ? '' : v, t: typeof v === 'number' ? 'n' : 's' })));
     }
   }
@@ -4074,7 +4127,7 @@ function buildSessionSheet() {
     app: 'elisa', v: 1,
     csv: csvFiles, meta: {name: metaName, b64: bytesToB64(metaBytes)},
     plate384: document.getElementById('plate384Chk').checked,
-    sess: {excl: [...r.excl], ignored: [...(r.ignored || [])], accepted: [...r.accepted], hidden: [...r.hidden], stdFrom: r.stdFrom || {}, ...aiSessionPart(r), files: r.files,
+    sess: {excl: [...r.excl], ignored: [...(r.ignored || [])], warnIgnored: [...(r.warnIgnored || [])], odLimits: r.odLimits || {}, accepted: [...r.accepted], hidden: [...r.hidden], stdFrom: r.stdFrom || {}, ...aiSessionPart(r), files: r.files,
            opts: {subtractBg: document.getElementById('subtractBgChk').checked,
                   detectOutliers: document.getElementById('detectChk').checked, minImpact: Math.round(OUTLIER.MIN_IMPACT * 100),
                   outputName: document.getElementById('outputName').value}},
@@ -4251,7 +4304,7 @@ async function runProcessing(saved) {
     }
     aiReset();
     review = {grid, numPlates, meta, outputName,
-              excl: new Set(saved && saved.excl || []), ignored: new Set(saved && saved.ignored || []), suggested: new Set(), sugImpact: new Map(), hidden: new Set(saved && saved.hidden || []),
+              excl: new Set(saved && saved.excl || []), ignored: new Set(saved && saved.ignored || []), warnIgnored: new Set(saved && saved.warnIgnored || []), odLimits: saved && saved.odLimits || {}, suggested: new Set(), sugImpact: new Map(), hidden: new Set(saved && saved.hidden || []),
               accepted: new Set(saved && saved.accepted || []), analysis: null, cache: new Map(),
               files, aiReasons: new Map(Object.entries(saved && saved.aiReasons || {})), aiNotes: new Map(Object.entries(saved && saved.aiNotes || {}).map(([i, v]) => [+i, v])),
               aiFlags: new Map(Object.entries(saved && saved.aiFlags || {}).map(([i, v]) => [+i, v])), aiRun: saved && saved.aiRun || null, aiAcc: new Set(Object.keys(saved && saved.aiAcc || {}).map(Number)),

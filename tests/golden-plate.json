@@ -1,0 +1,982 @@
+{
+ "ec50Row": [
+  "Est. ED50",
+  "/",
+  111,
+  170,
+  237,
+  303,
+  367,
+  426,
+  483,
+  539,
+  594,
+  654,
+  "/",
+  ""
+ ],
+ "conRow": [
+  "Interp. Con.",
+  "/",
+  11.65,
+  16.25,
+  20.03,
+  23.13,
+  25.75,
+  28.31,
+  30.92,
+  33.67,
+  36.22,
+  38.3,
+  1,
+  ""
+ ],
+ "choValRow": [
+  "Chos. Val.",
+  "/",
+  1.854,
+  2.05,
+  2.16,
+  2.229,
+  2.277,
+  2.317,
+  2.352,
+  2.384,
+  2.41,
+  2.429,
+  2.511,
+  ""
+ ],
+ "choDilRow": [
+  "Chos. Dil.",
+  "/",
+  50,
+  50,
+  50,
+  50,
+  50,
+  50,
+  50,
+  50,
+  50,
+  50,
+  "1000 (Con)",
+  ""
+ ],
+ "plateFit": {
+  "params": [
+   0.029690113,
+   2.822550607,
+   122.706773196,
+   -0.987056472
+  ],
+  "STindex": 0
+ },
+ "plateChart": {
+  "plateIndex": 0,
+  "samples": [
+   {
+    "name": "s1",
+    "params": [
+     0.029,
+     2.688346673,
+     111.351143533,
+     0.976562256
+    ],
+    "ed50": 111.351143533,
+    "points": [
+     {
+      "x": 50,
+      "y": 1.854,
+      "i": 0,
+      "key": "0|2|0",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 150,
+      "y": 1.163,
+      "i": 1,
+      "key": "0|2|1",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 450,
+      "y": 0.58,
+      "i": 2,
+      "key": "0|2|2",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 1350,
+      "y": 0.231,
+      "i": 3,
+      "key": "0|2|3",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 4050,
+      "y": 0.112,
+      "i": 4,
+      "key": "0|2|4",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 12150,
+      "y": 0.048,
+      "i": 5,
+      "key": "0|2|5",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 36450,
+      "y": 0.044,
+      "i": 6,
+      "key": "0|2|6",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 109350,
+      "y": 0.029,
+      "i": 7,
+      "key": "0|2|7",
+      "excluded": false,
+      "suggested": false
+     }
+    ],
+    "chosenVal": 1.854,
+    "intersectionX": 233.050836154,
+    "dil": 50,
+    "over": false
+   },
+   {
+    "name": "s2",
+    "params": [
+     0.029,
+     2.650848111,
+     170.234670751,
+     0.990836719
+    ],
+    "ed50": 170.234670751,
+    "points": [
+     {
+      "x": 50,
+      "y": 2.05,
+      "i": 0,
+      "key": "0|3|0",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 150,
+      "y": 1.423,
+      "i": 1,
+      "key": "0|3|1",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 450,
+      "y": 0.774,
+      "i": 2,
+      "key": "0|3|2",
+      "excluded": true,
+      "suggested": false
+     },
+     {
+      "x": 1350,
+      "y": 0.322,
+      "i": 3,
+      "key": "0|3|3",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 4050,
+      "y": 0.149,
+      "i": 4,
+      "key": "0|3|4",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 12150,
+      "y": 0.058,
+      "i": 5,
+      "key": "0|3|5",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 36450,
+      "y": 0.052,
+      "i": 6,
+      "key": "0|3|6",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 109350,
+      "y": 0.025,
+      "i": 7,
+      "key": "0|3|7",
+      "excluded": false,
+      "suggested": false
+     }
+    ],
+    "chosenVal": 2.05,
+    "intersectionX": 324.963254444,
+    "dil": 50,
+    "over": false
+   },
+   {
+    "name": "s3",
+    "params": [
+     0.029,
+     2.614301173,
+     237.128300354,
+     0.992048769
+    ],
+    "ed50": 237.128300354,
+    "points": [
+     {
+      "x": 50,
+      "y": 2.16,
+      "i": 0,
+      "key": "0|4|0",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 150,
+      "y": 1.607,
+      "i": 1,
+      "key": "0|4|1",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 450,
+      "y": 0.929,
+      "i": 2,
+      "key": "0|4|2",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 1350,
+      "y": 0.411,
+      "i": 3,
+      "key": "0|4|3",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 4050,
+      "y": 0.181,
+      "i": 4,
+      "key": "0|4|4",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 12150,
+      "y": 0.071,
+      "i": 5,
+      "key": "0|4|5",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 36450,
+      "y": 0.056,
+      "i": 6,
+      "key": "0|4|6",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 109350,
+      "y": 0.026,
+      "i": 7,
+      "key": "0|4|7",
+      "excluded": false,
+      "suggested": false
+     }
+    ],
+    "chosenVal": 2.16,
+    "intersectionX": 400.630140239,
+    "dil": 50,
+    "over": false
+   },
+   {
+    "name": "s3 (2)",
+    "params": [
+     0.02946934,
+     2.591139627,
+     302.598010684,
+     1.003658439
+    ],
+    "ed50": 302.598010684,
+    "points": [
+     {
+      "x": 50,
+      "y": 2.229,
+      "i": 0,
+      "key": "0|5|0",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 150,
+      "y": 1.746,
+      "i": 1,
+      "key": "0|5|1",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 450,
+      "y": 1.056,
+      "i": 2,
+      "key": "0|5|2",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 1350,
+      "y": 0.497,
+      "i": 3,
+      "key": "0|5|3",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 4050,
+      "y": 0.208,
+      "i": 4,
+      "key": "0|5|4",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 12150,
+      "y": 0.089,
+      "i": 5,
+      "key": "0|5|5",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 36450,
+      "y": 0.055,
+      "i": 6,
+      "key": "0|5|6",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 109350,
+      "y": 0.032,
+      "i": 7,
+      "key": "0|5|7",
+      "excluded": false,
+      "suggested": false
+     }
+    ],
+    "chosenVal": 2.229,
+    "intersectionX": 462.547573609,
+    "dil": 50,
+    "over": false
+   },
+   {
+    "name": "s5",
+    "params": [
+     0.031,
+     2.579398228,
+     366.962943161,
+     1.011262774
+    ],
+    "ed50": 366.962943161,
+    "points": [
+     {
+      "x": 50,
+      "y": 2.277,
+      "i": 0,
+      "key": "0|6|0",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 150,
+      "y": 1.853,
+      "i": 1,
+      "key": "0|6|1",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 450,
+      "y": 1.165,
+      "i": 2,
+      "key": "0|6|2",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 1350,
+      "y": 0.578,
+      "i": 3,
+      "key": "0|6|3",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 4050,
+      "y": 0.234,
+      "i": 4,
+      "key": "0|6|4",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 12150,
+      "y": 0.108,
+      "i": 5,
+      "key": "0|6|5",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 36450,
+      "y": 0.052,
+      "i": 6,
+      "key": "0|6|6",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 109350,
+      "y": 0.04,
+      "i": 7,
+      "key": "0|6|7",
+      "excluded": false,
+      "suggested": false
+     }
+    ],
+    "chosenVal": 2.277,
+    "intersectionX": 514.942637602,
+    "dil": 50,
+    "over": false
+   },
+   {
+    "name": "s6",
+    "params": [
+     0.031,
+     2.582786223,
+     426.318341113,
+     1.01083562
+    ],
+    "ed50": 426.318341113,
+    "points": [
+     {
+      "x": 50,
+      "y": 2.317,
+      "i": 0,
+      "key": "0|7|0",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 150,
+      "y": 1.934,
+      "i": 1,
+      "key": "0|7|1",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 450,
+      "y": 1.261,
+      "i": 2,
+      "key": "0|7|2",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 1350,
+      "y": 0.65,
+      "i": 3,
+      "key": "0|7|3",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 4050,
+      "y": 0.262,
+      "i": 4,
+      "key": "0|7|4",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 12150,
+      "y": 0.125,
+      "i": 5,
+      "key": "0|7|5",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 36450,
+      "y": 0.051,
+      "i": 6,
+      "key": "0|7|6",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 109350,
+      "y": 0.048,
+      "i": 7,
+      "key": "0|7|7",
+      "excluded": false,
+      "suggested": false
+     }
+    ],
+    "chosenVal": 2.317,
+    "intersectionX": 566.272459514,
+    "dil": 50,
+    "over": false
+   },
+   {
+    "name": "s7",
+    "params": [
+     0.031,
+     2.589978068,
+     482.937917794,
+     1.008018964
+    ],
+    "ed50": 482.937917794,
+    "points": [
+     {
+      "x": 50,
+      "y": 2.352,
+      "i": 0,
+      "key": "0|8|0",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 150,
+      "y": 1.994,
+      "i": 1,
+      "key": "0|8|1",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 450,
+      "y": 1.349,
+      "i": 2,
+      "key": "0|8|2",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 1350,
+      "y": 0.712,
+      "i": 3,
+      "key": "0|8|3",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 4050,
+      "y": 0.293,
+      "i": 4,
+      "key": "0|8|4",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 12150,
+      "y": 0.137,
+      "i": 5,
+      "key": "0|8|5",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 36450,
+      "y": 0.054,
+      "i": 6,
+      "key": "0|8|6",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 109350,
+      "y": 0.051,
+      "i": 7,
+      "key": "0|8|7",
+      "excluded": false,
+      "suggested": false
+     }
+    ],
+    "chosenVal": 2.352,
+    "intersectionX": 618.406397013,
+    "dil": 50,
+    "over": false
+   },
+   {
+    "name": "s8",
+    "params": [
+     0.031,
+     2.600892549,
+     538.632427028,
+     1.001309725
+    ],
+    "ed50": 538.632427028,
+    "points": [
+     {
+      "x": 50,
+      "y": 2.384,
+      "i": 0,
+      "key": "0|9|0",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 150,
+      "y": 2.041,
+      "i": 1,
+      "key": "0|9|1",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 450,
+      "y": 1.431,
+      "i": 2,
+      "key": "0|9|2",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 1350,
+      "y": 0.767,
+      "i": 3,
+      "key": "0|9|3",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 4050,
+      "y": 0.328,
+      "i": 4,
+      "key": "0|9|4",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 12150,
+      "y": 0.145,
+      "i": 5,
+      "key": "0|9|5",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 36450,
+      "y": 0.061,
+      "i": 6,
+      "key": "0|9|6",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 109350,
+      "y": 0.05,
+      "i": 7,
+      "key": "0|9|7",
+      "excluded": false,
+      "suggested": false
+     }
+    ],
+    "chosenVal": 2.384,
+    "intersectionX": 673.415454033,
+    "dil": 50,
+    "over": false
+   },
+   {
+    "name": "s9",
+    "params": [
+     0.029300345,
+     2.609491617,
+     594.412948669,
+     0.994442821
+    ],
+    "ed50": 594.412948669,
+    "points": [
+     {
+      "x": 50,
+      "y": 2.41,
+      "i": 0,
+      "key": "0|10|0",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 150,
+      "y": 2.079,
+      "i": 1,
+      "key": "0|10|1",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 450,
+      "y": 1.504,
+      "i": 2,
+      "key": "0|10|2",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 1350,
+      "y": 0.816,
+      "i": 3,
+      "key": "0|10|3",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 4050,
+      "y": 0.365,
+      "i": 4,
+      "key": "0|10|4",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 12150,
+      "y": 0.149,
+      "i": 5,
+      "key": "0|10|5",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 36450,
+      "y": 0.072,
+      "i": 6,
+      "key": "0|10|6",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 109350,
+      "y": 0.045,
+      "i": 7,
+      "key": "0|10|7",
+      "excluded": false,
+      "suggested": false
+     }
+    ],
+    "chosenVal": 2.41,
+    "intersectionX": 724.446045125,
+    "dil": 50,
+    "over": false
+   },
+   {
+    "name": "s10",
+    "params": [
+     0.029,
+     2.611078555,
+     653.522182993,
+     0.992901435
+    ],
+    "ed50": 653.522182993,
+    "points": [
+     {
+      "x": 50,
+      "y": 2.429,
+      "i": 0,
+      "key": "0|11|0",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 150,
+      "y": 2.114,
+      "i": 1,
+      "key": "0|11|1",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 450,
+      "y": 1.568,
+      "i": 2,
+      "key": "0|11|2",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 1350,
+      "y": 0.865,
+      "i": 3,
+      "key": "0|11|3",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 4050,
+      "y": 0.399,
+      "i": 4,
+      "key": "0|11|4",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 12150,
+      "y": 0.155,
+      "i": 5,
+      "key": "0|11|5",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 36450,
+      "y": 0.083,
+      "i": 6,
+      "key": "0|11|6",
+      "excluded": false,
+      "suggested": false
+     },
+     {
+      "x": 109350,
+      "y": 0.04,
+      "i": 7,
+      "key": "0|11|7",
+      "excluded": false,
+      "suggested": false
+     }
+    ],
+    "chosenVal": 2.429,
+    "intersectionX": 766.036258574,
+    "dil": 50,
+    "over": false
+   }
+  ],
+  "std": {
+   "points": [
+    {
+     "x": 1000,
+     "y": 2.511,
+     "i": 0,
+     "key": "0|12|0",
+     "excluded": false,
+     "suggested": false
+    },
+    {
+     "x": 200,
+     "y": 1.753,
+     "i": 1,
+     "key": "0|12|1",
+     "excluded": false,
+     "suggested": false
+    },
+    {
+     "x": 40,
+     "y": 0.731,
+     "i": 2,
+     "key": "0|12|2",
+     "excluded": false,
+     "suggested": false
+    },
+    {
+     "x": 8,
+     "y": 0.194,
+     "i": 3,
+     "key": "0|12|3",
+     "excluded": false,
+     "suggested": false
+    },
+    {
+     "x": 1.6,
+     "y": 0.076,
+     "i": 4,
+     "key": "0|12|4",
+     "excluded": false,
+     "suggested": false
+    },
+    {
+     "x": 0.32,
+     "y": 0.027,
+     "i": 5,
+     "key": "0|12|5",
+     "excluded": false,
+     "suggested": false
+    },
+    {
+     "x": 0.064,
+     "y": 0.041,
+     "i": 6,
+     "key": "0|12|6",
+     "excluded": false,
+     "suggested": false
+    },
+    {
+     "x": 0.0128,
+     "y": 0.021,
+     "i": 7,
+     "key": "0|12|7",
+     "excluded": true,
+     "suggested": false
+    }
+   ],
+   "params": [
+    0.029690113,
+    2.822550607,
+    122.706773196,
+    -0.987056472
+   ],
+   "borrowed": false,
+   "range": {
+    "ok": true,
+    "lowOD": 0.169333138,
+    "highOD": 2.682907582
+   }
+  },
+  "axes": {
+   "seriesSA": [
+    50,
+    150,
+    450,
+    1350,
+    4050,
+    12150,
+    36450,
+    109350
+   ],
+   "seriesST": [
+    1000,
+    200,
+    40,
+    8,
+    1.6,
+    0.32,
+    0.064,
+    0.0128
+   ]
+  }
+ }
+}

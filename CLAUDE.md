@@ -36,7 +36,7 @@ Almost every function depends on one fixed grid convention — understand this b
 - Rows `9–16` → the **450 nm** block ("Raw Data (450 1)").
 - Rows `21–28` → the **570 nm** block ("Raw Data (570 2)"). A given well's 570 read is exactly **12 rows below** its 450 read.
 
-These row/col numbers are hard-coded in `getSeries`, `subtractBackground`, and `buildCondfmtRanges` (the latter uses Excel 1-indexed rows, i.e. 450 nm = rows 10–17, 570 nm = rows 22–29). Changing the layout means updating all of them in lockstep.
+Since v1.72.1 `plateLayout(grid, p)` is the layout descriptor for the 450 nm block (one series per well-column, wells with grid row/col); `getSeries` and `rowKeys` read through it, and `tests/golden.js` guards `plateEntryGen` output. The remaining row/col numbers are hard-coded in `subtractBackground`, and `buildCondfmtRanges` (the latter uses Excel 1-indexed rows, i.e. 450 nm = rows 10–17, 570 nm = rows 22–29). Changing the layout means updating all of them in lockstep.
 
 ## Page layout
 

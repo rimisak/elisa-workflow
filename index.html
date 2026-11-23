@@ -502,7 +502,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers and sample names to Anthropic, with your own key and after you tick the consent box. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.72.0 &nbsp;·&nbsp; 23/11/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.72.1 &nbsp;·&nbsp; 23/11/2026</div>
 
 <script>
 'use strict';
@@ -1893,24 +1893,37 @@ function exKey(p, c, i) { return `${p}|${c}|${i}`; }
 
 // `excl` (optional Set of exKeys) blanks excluded wells so they drop out of every fit.
 // The returned Map also carries `colOf` (series key → well column 1-12).
-function getSeries(grid, plateIdx, excl) {
-  const offset = plateIdx * 14;
-  const result = new Map();  // preserves insertion order
-  result.colOf = new Map();
+// Layout descriptor: one entry per series (curve) on a plate. `wells[k]` is the grid cell (`gr` = grid row,
+// `gc` = grid column) read at dilution/dose index k; `c` is the series' position on the plate (1-based), the
+// middle part of an exclusion key. The default layout is the classic one: one series per well-column, the
+// 8 dilutions running down rows A-H. Custom layouts will return the same shape from a Layout sheet.
+function plateLayout(grid, plateIdx) {
+  const offset = plateIdx * 14, out = [];
   for (let c = 1; c <= 12; c++) {
     const colIdx = offset + c;
     const rawName = grid[7][colIdx];
-    const name    = (rawName !== null && rawName !== undefined) ? String(rawName) : '';
+    const name = (rawName !== null && rawName !== undefined) ? String(rawName) : '';
+    const wells = [];
+    for (let r = 9; r <= 16; r++) wells.push({gr: r, gc: colIdx});
+    out.push({c, colIdx, name, role: name === 'standard' ? 'standard' : (name.startsWith('blank') ? 'blank' : 'sample'), wells});
+  }
+  return out;
+}
+
+function getSeries(grid, plateIdx, excl) {
+  const result = new Map();  // preserves insertion order
+  result.colOf = new Map();
+  for (const s of plateLayout(grid, plateIdx)) {
+    const {c, colIdx, name} = s;
     let key       = name === 'blank' ? `blank${colIdx}` : (name || `col${colIdx}`);
     // Repeated sample names must stay separate series (the Map is keyed by name): "X", "X (2)", "X (3)"…
     if (result.has(key)) { let n = 2; while (result.has(`${key} (${n})`)) n++; key = `${key} (${n})`; }
-    const vals    = [];
-    for (let r = 9; r <= 16; r++) {
-      const v = grid[r][colIdx];
+    const vals    = s.wells.map((w, k) => {
+      const v = grid[w.gr][w.gc];
       const ok = v !== null && v !== undefined && typeof v === 'number' && isFinite(v)
-                 && !(excl && excl.has(exKey(plateIdx, c, r - 9)));
-      vals.push(ok ? v : null);
-    }
+                 && !(excl && excl.has(exKey(plateIdx, c, k)));
+      return ok ? v : null;
+    });
     result.set(key, vals);
     result.colOf.set(key, c);
   }
@@ -2337,7 +2350,7 @@ function plateSig(p, excl, std) {
 }
 
 function fitWorkerSource() {
-  const fns = [model4PL, solveGaussian, levenbergMarquardt, inverse4PL, exKey, getSeries, estimateIC50,
+  const fns = [model4PL, solveGaussian, levenbergMarquardt, inverse4PL, exKey, plateLayout, getSeries, estimateIC50,
                fitBest4PL, fitImpact, clampED50, roundCon, ec50Gen, stdFitPoints, sampleChoicePoint, stdFitConfig, calculateConcentrations,
                plateEntryGen, suggestOutliers, suggestEdgeEffect];
   return `const OUTLIER = ${JSON.stringify(OUTLIER)};
@@ -3754,9 +3767,10 @@ function acceptPlate(p) {
 // Whole-row exclusion (e.g. an edge effect in row H): row letter i (0 = A … 7 = H) in every
 // well-column of the plate that holds a sample or standard with a reading.
 function rowKeys(p, i) {
-  const g = review.grid, off = p * 14, out = [];
-  for (let c = 1; c <= 12; c++) {
-    if (g[7][off + c] !== '' && g[7][off + c] != null && typeof g[9 + i][off + c] === 'number') out.push(exKey(p, c, i));
+  const g = review.grid, out = [];
+  for (const s of plateLayout(g, p)) {
+    const w = s.wells[i];
+    if (s.name !== '' && w && typeof g[w.gr][w.gc] === 'number') out.push(exKey(p, s.c, i));
   }
   return out;
 }

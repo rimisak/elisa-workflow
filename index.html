@@ -502,7 +502,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers and sample names to Anthropic, with your own key and after you tick the consent box. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.70.0 &nbsp;·&nbsp; 23/11/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.71.0 &nbsp;·&nbsp; 23/11/2026</div>
 
 <script>
 'use strict';
@@ -1116,6 +1116,10 @@ function buildTemplateWorkbook(numPlates, plateLabel = p => `plate ${p+1} - dXX 
   setData.push([]);
   setData.push(['Fill all four values to interpolate every plate against this one standard curve; leave them empty to fit each plate\'s own standard.']);
   setData.push([]);
+  setData.push(['Reliable range and lowest reported values (optional)', 'Value']);
+  ['Floor OD', 'Ceiling OD', 'Min. ED50', 'Min. concentration'].forEach(n => setData.push([n, '']));
+  setData.push(['Empty = automatic. Floor/ceiling OD: a sample at or below the floor (above the ceiling) is reported as < (>); automatic is 5 % / 95 % of each plate\'s standard span. Min. ED50 / concentration: lower values are reported as this number; automatic is the least-diluted sample dilution / the lower end of the reliable range.']);
+  setData.push([]);
   setData.push(['Curve-fit settings for the 4PL. Delete this sheet to use the built-in defaults.']);
   setData.push(['Hill: enter positive values (sample curves fall with dilution); the standard curve uses the mirrored negative range automatically.']);
   const wsSet = XLSX.utils.aoa_to_sheet(setData);
@@ -1134,7 +1138,7 @@ function buildTemplateWorkbook(numPlates, plateLabel = p => `plate ${p+1} - dXX 
   ['B2','B3','B6','B7'].forEach(a => mark(wsDil, a, req));
   XLSX.utils.sheet_add_aoa(wsDil, [['Yellow = must be filled in.'], [], [], [], ['Standard: start concentration (B2) and the dilution factor per step (B3).'], ['Samples: start dilution (B6) and the dilution factor per step (B7).']], {origin:'D1'});
   mark(wsSet, 'A1', opt); mark(wsSet, 'B1', opt); mark(wsSet, 'C1', opt); mark(wsSet, 'D1', opt);
-  mark(wsSet, 'A8', opt); mark(wsSet, 'B8', opt);
+  mark(wsSet, 'A8', opt); mark(wsSet, 'B8', opt); mark(wsSet, 'A15', opt); mark(wsSet, 'B15', opt);
 
   return wb;
 }
@@ -1761,8 +1765,21 @@ function parseFitSettings(wb) {
     // values equal to the built-in defaults (the template ships with them) count as not set by the user
     fromSheet[i] = !(lo === DEFAULT_FIT.lower[i] && p0 === DEFAULT_FIT.p0[i] && hi === DEFAULT_FIT.upper[i]);
   });
+  // Optional lowest-reported values and OD floor/ceiling (label in column A, value in column B; empty = automatic).
+  const opt = label => {
+    const r = rows.find(x => x && String(x[0] == null ? '' : x[0]).trim().toLowerCase() === label);
+    if (!r || r[1] === '' || r[1] == null) return null;
+    const v = Number(r[1]);
+    if (!Number.isFinite(v) || v < 0) { warnings.push(`${label}: needs a number ≥ 0, ignored`); return null; }
+    return v;
+  };
+  const minED50 = opt('min. ed50'), minCon = opt('min. concentration'), floor = opt('floor od'), ceiling = opt('ceiling od');
+  if (minED50 != null) fit.minED50 = minED50;
+  if (minCon != null) fit.minCon = minCon;
+  let odLimits = {floor, ceiling};
+  if (floor != null && ceiling != null && floor >= ceiling) { warnings.push('floor OD must be below the ceiling OD, both ignored'); odLimits = {floor: null, ceiling: null}; }
   return {fit, fromSheet, fitSource: used ? 'Advanced sheet' : 'defaults', fitWarnings: warnings,
-          universalStd: parseUniversalStd(rows, warnings)};
+          universalStd: parseUniversalStd(rows, warnings), odLimits};
 }
 
 // Optional "Universal Standard Curve" block on the Advanced sheet: a header row, then Bottom/Top/IC50/Hill
@@ -1866,8 +1883,8 @@ function parseMetadata(bytes) {
     })
   );
 
-  const {fit, fromSheet, fitSource, fitWarnings, universalStd} = parseFitSettings(wb);
-  return {names, colors, seriesST, seriesSA, stdStart, stdDil, sampleStart, sampleDil, unit, conDiv, outUnit, fit, fromSheet, fitSource, fitWarnings, universalStd};
+  const {fit, fromSheet, fitSource, fitWarnings, universalStd, odLimits} = parseFitSettings(wb);
+  return {names, colors, seriesST, seriesSA, stdStart, stdDil, sampleStart, sampleDil, unit, conDiv, outUnit, fit, fromSheet, fitSource, fitWarnings, universalStd, odLimits};
 }
 
 // ─── PROCESSING PIPELINE ──────────────────────────────────────────────────────
@@ -4331,7 +4348,7 @@ async function runProcessing(saved) {
     }
     aiReset();
     review = {grid, numPlates, meta, outputName,
-              excl: new Set(saved && saved.excl || []), ignored: new Set(saved && saved.ignored || []), warnIgnored: new Set(saved && saved.warnIgnored || []), odLimits: saved && saved.odLimits || {}, suggested: new Set(), sugImpact: new Map(), hidden: new Set(saved && saved.hidden || []),
+              excl: new Set(saved && saved.excl || []), ignored: new Set(saved && saved.ignored || []), warnIgnored: new Set(saved && saved.warnIgnored || []), odLimits: saved && saved.odLimits && (Number.isFinite(saved.odLimits.floor) || Number.isFinite(saved.odLimits.ceiling)) ? saved.odLimits : (meta.odLimits || {}), suggested: new Set(), sugImpact: new Map(), hidden: new Set(saved && saved.hidden || []),
               accepted: new Set(saved && saved.accepted || []), analysis: null, cache: new Map(),
               files, aiReasons: new Map(Object.entries(saved && saved.aiReasons || {})), aiNotes: new Map(Object.entries(saved && saved.aiNotes || {}).map(([i, v]) => [+i, v])),
               aiFlags: new Map(Object.entries(saved && saved.aiFlags || {}).map(([i, v]) => [+i, v])), aiRun: saved && saved.aiRun || null, aiAcc: new Set(Object.keys(saved && saved.aiAcc || {}).map(Number)),

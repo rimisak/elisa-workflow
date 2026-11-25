@@ -502,7 +502,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers and sample names to Anthropic, with your own key and after you tick the consent box. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.79.3 &nbsp;·&nbsp; 25/11/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.79.4 &nbsp;·&nbsp; 25/11/2026</div>
 
 <script>
 'use strict';
@@ -1123,6 +1123,7 @@ function buildTemplateWorkbook(numPlates, plateLabel = p => `plate ${p+1} - dXX 
   setData.push([]);
   setData.push(['Reliable range and lowest reported values (optional)', 'Value']);
   ['Floor OD', 'Ceiling OD', 'Min. ED50', 'Min. concentration'].forEach(n => setData.push([n, '']));
+  setData.push([]);
   setData.push(['Empty = automatic. Floor/ceiling OD: a sample at or below the floor (above the ceiling) is marked < (>); automatic is 5 % / 95 % of each plate\'s standard span. Min. ED50 / concentration: lower values are reported as this number; empty = no minimum.']);
   const wsSet = XLSX.utils.aoa_to_sheet(setData);
   wsSet['!cols'] = [{wch:34},{wch:14},{wch:14},{wch:14}];

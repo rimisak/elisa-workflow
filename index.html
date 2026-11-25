@@ -502,7 +502,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers and sample names to Anthropic, with your own key and after you tick the consent box. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.79.7 &nbsp;·&nbsp; 25/11/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.79.8 &nbsp;·&nbsp; 25/11/2026</div>
 
 <script>
 'use strict';
@@ -1125,7 +1125,9 @@ function buildTemplateWorkbook(numPlates, plateLabel = p => `plate ${p+1}`) {
   setData.push(['Reliable range and lowest reported values (optional)', 'Value']);
   ['Floor OD', 'Ceiling OD', 'Min. ED50', 'Min. concentration'].forEach(n => setData.push([n, '']));
   setData.push([]);
-  setData.push(['Empty = automatic. Floor/ceiling OD: a sample at or below the floor (above the ceiling) is marked < (>); automatic is 5 % / 95 % of each plate\'s standard span. Min. ED50 / concentration: lower values are reported as this number; empty = no minimum.']);
+  setData.push(['Empty = automatic.']);
+  setData.push(['Floor/ceiling OD: a sample at or below the floor (above the ceiling) is marked < (>); automatic is 5 % / 95 % of each plate\'s standard span.']);
+  setData.push(['Min. ED50 / concentration: lower values are reported as this number; empty = no minimum.']);
   const wsSet = XLSX.utils.aoa_to_sheet(setData);
   wsSet['!cols'] = [{wch:34},{wch:14},{wch:14},{wch:14}];
   XLSX.utils.book_append_sheet(wb, wsSet, ADV_SHEET);
@@ -1136,19 +1138,13 @@ function buildTemplateWorkbook(numPlates, plateLabel = p => `plate ${p+1}`) {
   const opt = {fill:{patternType:'solid', fgColor:{rgb:'E5E5EA'}}, font:{bold:true, color:{rgb:'6E6E73'}}};
   const mark = (ws, addr, st) => { if (ws[addr]) ws[addr].s = st; };
   for (let p = 0; p < numPlates; p++) for (let c = 1; c <= 12; c++) mark(wsNames, XLSX.utils.encode_cell({r:p+1, c}), req);   // the sample names themselves
-  XLSX.utils.sheet_add_aoa(wsNames, [['Yellow = must be filled in. Fill every column of every plate row: call the standard "standard" and empty wells "blank". One row per plate file, in file-name order.']], {origin:'O1'});
+  XLSX.utils.sheet_add_aoa(wsNames, [['Yellow = must be filled in.'], ['Fill every column of every plate row: call the standard "standard" and empty wells "blank".'], ['One row per plate file, in file-name order.']], {origin:'O1'});
   ['B2','B3','B6','B7'].forEach(a => mark(wsDil, a, req));
-  XLSX.utils.sheet_add_aoa(wsDil, [['Yellow = must be filled in.'], [], [], [], ['Standard: start concentration (B2) and the dilution factor per step (B3).'], ['Samples: start dilution (B6) and the dilution factor per step (B7).']], {origin:'D1'});
   mark(wsSet, 'A1', opt); mark(wsSet, 'B1', opt); mark(wsSet, 'C1', opt); mark(wsSet, 'D1', opt);
   mark(wsSet, 'A10', opt); mark(wsSet, 'B10', opt); mark(wsSet, 'A18', opt); mark(wsSet, 'B18', opt);
-  // Optional input cells in orange (the 4PL bounds, which hold defaults, and the empty = automatic values), with a legend
-  // at the bottom of the sheet.
+  // Optional input cells in orange (the 4PL bounds, which hold defaults, and the empty = automatic values).
   const optIn = {fill:{patternType:'solid', fgColor:{rgb:'FFD199'}}, font:{bold:true}};
   ['B2','C2','D2','B3','C3','D3','B4','C4','D4','B5','C5','D5','B11','B12','B13','B14','B19','B20','B21','B22'].forEach(a => { if (!wsSet[a]) wsSet[a] = {t:'s', v:''}; wsSet[a].s = optIn; });
-  XLSX.utils.sheet_add_aoa(wsSet, [['Legend'], ['Optional field', 'Orange cells can be changed or filled in. The fit bounds hold the built-in defaults; the others stay empty for the automatic behaviour.'], ['Optional block', 'Grey headers mark a block that is only used when you fill it in.']], {origin:'A26'});
-  wsSet['A26'].s = {font:{bold:true}};
-  mark(wsSet, 'A27', optIn); mark(wsSet, 'A28', opt);
-  wsSet['!ref'] = 'A1:D28';
 
   return wb;
 }

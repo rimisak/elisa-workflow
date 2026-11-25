@@ -502,7 +502,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers and sample names to Anthropic, with your own key and after you tick the consent box. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.79.4 &nbsp;·&nbsp; 25/11/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.79.5 &nbsp;·&nbsp; 25/11/2026</div>
 
 <script>
 'use strict';
@@ -1140,6 +1140,13 @@ function buildTemplateWorkbook(numPlates, plateLabel = p => `plate ${p+1} - dXX 
   XLSX.utils.sheet_add_aoa(wsDil, [['Yellow = must be filled in.'], [], [], [], ['Standard: start concentration (B2) and the dilution factor per step (B3).'], ['Samples: start dilution (B6) and the dilution factor per step (B7).']], {origin:'D1'});
   mark(wsSet, 'A1', opt); mark(wsSet, 'B1', opt); mark(wsSet, 'C1', opt); mark(wsSet, 'D1', opt);
   mark(wsSet, 'A10', opt); mark(wsSet, 'B10', opt); mark(wsSet, 'A18', opt); mark(wsSet, 'B18', opt);
+  // Optional input cells in light blue (empty = automatic), with a legend at the bottom of the sheet.
+  const optIn = {fill:{patternType:'solid', fgColor:{rgb:'D6E9FF'}}, font:{bold:true}};
+  ['B11','B12','B13','B14','B19','B20','B21','B22'].forEach(a => { if (!wsSet[a]) wsSet[a] = {t:'s', v:''}; wsSet[a].s = optIn; });
+  XLSX.utils.sheet_add_aoa(wsSet, [['Legend'], ['Optional field', 'Blue cells can be filled in; leave them empty for the automatic behaviour.'], ['Optional block', 'Grey headers mark a block that is only used when you fill it in.']], {origin:'A26'});
+  wsSet['A26'].s = {font:{bold:true}};
+  mark(wsSet, 'A27', optIn); mark(wsSet, 'A28', opt);
+  wsSet['!ref'] = 'A1:D28';
 
   return wb;
 }

@@ -502,7 +502,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers and sample names to Anthropic, with your own key and after you tick the consent box. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.79.9 &nbsp;·&nbsp; 25/11/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.79.10 &nbsp;·&nbsp; 25/11/2026</div>
 
 <script>
 'use strict';
@@ -1108,13 +1108,12 @@ function buildTemplateWorkbook(numPlates, plateLabel = p => `plate ${p+1}`) {
   wsDil['!cols'] = [{wch:42},{wch:12}];
   XLSX.utils.book_append_sheet(wb, wsDil, 'Dilutions');
 
-  // Advanced sheet: 4PL fit bounds and starting values (delete the sheet to use the built-in defaults)
+  // Advanced sheet: 4PL fit bounds and starting values, left empty (empty row = built-in default)
   const setData = [['Parameter', 'Lower Bound', 'Initial Guess', 'Upper Bound']];
-  FIT_PARAMS.forEach((name, i) => setData.push([
-    name === 'ic50' ? 'IC50' : name[0].toUpperCase() + name.slice(1),
-    DEFAULT_FIT.lower[i], DEFAULT_FIT.p0[i], DEFAULT_FIT.upper[i]]));
+  FIT_PARAMS.forEach(name => setData.push([
+    name === 'ic50' ? 'IC50' : name[0].toUpperCase() + name.slice(1), '', '', '']));
   setData.push([]);
-  setData.push(['Curve-fit settings for the 4PL. Delete this sheet to use the built-in defaults.']);
+  setData.push(['Curve-fit settings for the 4PL (optional). Empty = built-in defaults; to set a parameter, fill all three cells of its row.']);
   setData.push(['Hill: enter positive values (sample curves fall with dilution); the standard curve uses the mirrored negative range automatically.']);
   setData.push([]);
   setData.push(['Universal Standard Curve (optional)', 'Value']);
@@ -1142,7 +1141,7 @@ function buildTemplateWorkbook(numPlates, plateLabel = p => `plate ${p+1}`) {
   ['B2','B3','B6','B7'].forEach(a => mark(wsDil, a, req));
   mark(wsSet, 'A1', opt); mark(wsSet, 'B1', opt); mark(wsSet, 'C1', opt); mark(wsSet, 'D1', opt);
   mark(wsSet, 'A10', opt); mark(wsSet, 'B10', opt); mark(wsSet, 'A18', opt); mark(wsSet, 'B18', opt);
-  // Optional input cells in orange (the 4PL bounds, which hold defaults, and the empty = automatic values).
+  // Optional input cells in orange (the 4PL bounds and the values below; all start empty).
   const optIn = {fill:{patternType:'solid', fgColor:{rgb:'FFD199'}}, font:{bold:true}};
   ['B2','C2','D2','B3','C3','D3','B4','C4','D4','B5','C5','D5','B11','B12','B13','B14','B19','B20','B21','B22'].forEach(a => { if (!wsSet[a]) wsSet[a] = {t:'s', v:''}; wsSet[a].s = optIn; });
 
@@ -1762,13 +1761,14 @@ function parseFitSettings(wb) {
   FIT_PARAMS.forEach((name, i) => {
     const row = rows.find(r => r && String(r[0] == null ? '' : r[0]).trim().toLowerCase() === name);
     if (!row) { warnings.push(`${name}: row missing, using default`); return; }
+    if ([row[1], row[2], row[3]].every(v => v === '' || v == null)) return;   // left empty: default
     let [lo, p0, hi] = [row[1], row[2], row[3]].map(v => (v === '' || v == null) ? NaN : Number(v));
     if (![lo, p0, hi].every(isFinite)) { warnings.push(`${name}: needs three numbers, using default`); return; }
     if (name === 'hill') { lo = Math.abs(lo); p0 = Math.abs(p0); hi = Math.abs(hi); }  // sign is handled per curve type
     if (lo > hi) [lo, hi] = [hi, lo];
     fit.lower[i] = lo; fit.p0[i] = Math.min(Math.max(p0, lo), hi); fit.upper[i] = hi;
     used++;
-    // values equal to the built-in defaults (the template ships with them) count as not set by the user
+    // values equal to the built-in defaults (older templates shipped with them) count as not set by the user
     fromSheet[i] = !(lo === DEFAULT_FIT.lower[i] && p0 === DEFAULT_FIT.p0[i] && hi === DEFAULT_FIT.upper[i]);
   });
   // Optional lowest-reported values and OD floor/ceiling (label in column A, value in column B; empty = automatic).

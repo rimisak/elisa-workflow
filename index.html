@@ -502,7 +502,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers and sample names to Anthropic, with your own key and after you tick the consent box. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.79.8 &nbsp;·&nbsp; 25/11/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.80.0 &nbsp;·&nbsp; 25/11/2026</div>
 
 <script>
 'use strict';
@@ -1756,6 +1756,7 @@ function parseFitSettings(wb) {
   const warnings = [];
   const fromSheet = [false, false, false, false];   // which parameters the user set explicitly
   const sheet = wb.Sheets[ADV_SHEET] || wb.Sheets['Settings'];   // "Settings" is the pre-1.47 name
+  fit.userSet = fromSheet.slice();
   if (!sheet) return {fit, fromSheet, fitSource: 'defaults (no Advanced sheet)', fitWarnings: warnings};
   const rows = XLSX.utils.sheet_to_json(sheet, {header:1});
   let used = 0;
@@ -1784,6 +1785,7 @@ function parseFitSettings(wb) {
   if (minCon != null) fit.minCon = minCon;
   let odLimits = {floor, ceiling};
   if (floor != null && ceiling != null && floor >= ceiling) { warnings.push('floor OD must be below the ceiling OD, both ignored'); odLimits = {floor: null, ceiling: null}; }
+  fit.userSet = fromSheet.slice();
   return {fit, fromSheet, fitSource: used ? 'Advanced sheet' : 'defaults', fitWarnings: warnings,
           universalStd: parseUniversalStd(rows, warnings), odLimits};
 }
@@ -2322,11 +2324,11 @@ async function computeSuggestions(plateCharts, fc, universal, tick) {
   for (const pc of plateCharts) {
     const series = pc.samples.map(s => [s.points, s.params]);
     if (!universal) series.push([pc.std.points, pc.std.params]);
-    const std = stdFitConfig(fc);
+    const pfc = pc.fc || fc, std = stdFitConfig(pfc);
     for (let si = 0; si < series.length; si++) {
       const [pts, params] = series[si];
       const isStd = !universal && si === series.length - 1;
-      for (const q of suggestOutliers(pts, params, isStd ? std : fc, isStd, pc.std.range && pc.std.range.ok ? pc.std.range.highOD : 1.5)) found.set(q.key, q.impact);
+      for (const q of suggestOutliers(pts, params, isStd ? std : pfc, isStd, pc.std.range && pc.std.range.ok ? pc.std.range.highOD : 1.5)) found.set(q.key, q.impact);
       if (tick) await tick(1);
     }
   }
@@ -2346,7 +2348,7 @@ function plateSig(p, excl, std) {
 function fitWorkerSource() {
   const fns = [model4PL, solveGaussian, levenbergMarquardt, inverse4PL, exKey, getSeries, estimateIC50,
                fitBest4PL, fitImpact, clampED50, roundCon, ec50Gen, stdFitPoints, sampleChoicePoint, stdFitConfig, calculateConcentrations,
-               plateEntryGen, suggestOutliers, suggestEdgeEffect];
+               plateBounds, plateEntryGen, suggestOutliers, suggestEdgeEffect];
   return `const OUTLIER = ${JSON.stringify(OUTLIER)};
 const EDGE = ${JSON.stringify(EDGE)};
 const STD_CON_FLOOR = ${STD_CON_FLOOR};
@@ -2367,9 +2369,9 @@ self.onmessage = e => {
       // Outlier screening on the plate's fresh (unexcluded) fits, in the same job.
       const pc = r.value.plateChart, series = pc.samples.map(s => [s.points, s.params, false]);
       if (!ctx.meta.universalStd) series.push([pc.std.points, pc.std.params, true]);
-      const sug = [];
+      const sug = [], pfc = pc.fc || ctx.fc, pstd = pc.fc ? stdFitConfig(pc.fc) : ctx.stdFc;
       for (const [pts, params, isStd] of series) {
-        for (const q of suggestOutliers(pts, params, isStd ? ctx.stdFc : ctx.fc, isStd, pc.std.range && pc.std.range.ok ? pc.std.range.highOD : 1.5)) sug.push([q.key, q.impact]);
+        for (const q of suggestOutliers(pts, params, isStd ? pstd : pfc, isStd, pc.std.range && pc.std.range.ok ? pc.std.range.highOD : 1.5)) sug.push([q.key, q.impact]);
         tk('screen');
       }
       for (let k = series.length; k < ${FIT_STEPS_PER_PLATE}; k++) tk('pad');
@@ -2528,6 +2530,48 @@ function aoaToSheet(data) {
 // ─── BUILD PROCESSED DATA SHEET ───────────────────────────────────────────────
 // Everything fitted for one plate (cacheable): rows for the sheet plus chart geometry.
 // A generator so the first run can report progress; buildDataSheet drains it synchronously.
+// Per-plate bottom/top bounds. The built-in bounds (bottom pinned at 0.03, top 1.9-3.5) were tuned on one assay; here
+// each plate gets its own, unless the user set that parameter on the Advanced sheet or in the review (fc.userSet) or
+// switched it off (fc.dataBounds === false):
+//  - bottom: the plate's blank wells (median +- 3 robust SD, at least +-0.01 OD, a little more room upward for
+//    non-specific binding). Skipped, keeping the plate-wide bound, when there are fewer than 4 blank readings, the
+//    blanks scatter widely or sit high (not a real blank).
+//  - top: from the plate's own signal: at least 0.8x its 97th-percentile reading, up to 1.5x its maximum, so a
+//    standard that never reaches the old 1.9 OD floor is no longer forced to extrapolate to one.
+// Returns `fc` itself when nothing applies, otherwise a copy flagged `plateBounds`.
+function plateBounds(series, fc) {
+  if (!fc || fc.dataBounds === false) return fc;
+  const set = fc.userSet || [false, false, false, false];
+  if (set[0] && set[1]) return fc;
+  const blank = [], all = [];
+  for (const [name, vals] of series) for (const v of vals) {
+    if (v === null || v === undefined || !isFinite(v)) continue;
+    all.push(v);
+    if (name.startsWith('blank')) blank.push(v);
+  }
+  if (all.length < 8) return fc;
+  all.sort((a, b) => a - b);
+  const hi = all[all.length - 1], q = all[Math.floor(0.97 * (all.length - 1))];
+  const med = a => { const b = a.slice().sort((x, y) => x - y), m = b.length >> 1; return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2; };
+  const rnd = v => Math.round(v * 1000) / 1000;
+  const out = {...fc, lower: fc.lower.slice(), p0: fc.p0.slice(), upper: fc.upper.slice()};
+  let changed = false;
+  if (!set[0] && blank.length >= 4) {
+    const m = med(blank), mad = 1.4826 * med(blank.map(v => Math.abs(v - m)));
+    if (m < 0.3 && m <= 0.25 * hi && mad < 0.05) {
+      const hw = Math.max(3 * mad, 0.01);
+      out.lower[0] = rnd(m - hw); out.upper[0] = rnd(m + hw + 0.02); out.p0[0] = rnd(Math.min(Math.max(m, out.lower[0]), out.upper[0]));
+      changed = true;
+    }
+  }
+  if (!set[1] && q > 0 && hi > 0) {
+    out.lower[1] = rnd(0.8 * q); out.upper[1] = rnd(Math.max(1.5 * hi, hi + 0.3)); out.p0[1] = rnd(Math.min(Math.max(1.15 * q, out.lower[1]), out.upper[1]));
+    changed = true;
+  }
+  if (changed) out.plateBounds = true;
+  return changed ? out : fc;
+}
+
 function* plateEntryGen(grid, p, meta, fc, excl, logFn, stdOverride) {
   const {seriesST, seriesSA} = meta;
   const series = getSeries(grid, p, excl);
@@ -2539,11 +2583,12 @@ function* plateEntryGen(grid, p, meta, fc, excl, logFn, stdOverride) {
     const key = exKey(p, col, q.i);
     return {...q, key, excluded: excl.has(key), suggested: false};
   };
+  const fcp = plateBounds(series, fc);   // this plate's bottom/top bounds (see plateBounds)
   logFn(`  Plate ${p+1}: fitting EC50...`);
-  const {row: ec50Row, fits: ec50Fits} = yield* ec50Gen(series, seriesSA, fc);
+  const {row: ec50Row, fits: ec50Fits} = yield* ec50Gen(series, seriesSA, fcp);
   logFn(`  Plate ${p+1}: calculating concentrations...`);
   const {conRow, choValRow, choDilRow, fittedParams, STindex,
-         stdPoints, stdParams, sampleChoices, stdRange} = calculateConcentrations(series, seriesST, seriesSA, fc, stdOverride || meta.universalStd, meta.conDiv);
+         stdPoints, stdParams, sampleChoices, stdRange} = calculateConcentrations(series, seriesST, seriesSA, fcp, stdOverride || meta.universalStd, meta.conDiv);
   yield 1;   // standard curve + interpolation done
 
   // Merge graph-1 (ec50Fits) and graph-2 (sampleChoices) geometry by series
@@ -2575,6 +2620,7 @@ function* plateEntryGen(grid, p, meta, fc, excl, logFn, stdOverride) {
     samples,
     std: {points: stdAll, params: stdParams, borrowed: !!stdOverride, range: stdRange},
     axes: {seriesSA, seriesST},
+    fc: fcp.plateBounds ? fcp : null,   // this plate's own bounds, used by the screening and the bound-hit warnings
   };
   return {ec50Row, conRow, choValRow, choDilRow, plateFit: {params: fittedParams, STindex}, plateChart};
 }
@@ -2773,6 +2819,11 @@ function buildProtocolSheet(meta, plateFits, plateCharts, fit) {
   for (let i = 0; i < 4; i++) data.push(bnd(nameOf[i], fit.lower[i], fit.p0[i], fit.upper[i]));
   data.push(bnd('Hill (standard)', std.lower[3], std.p0[3], std.upper[3]));
   data.push([{v:'Standard curve uses the mirrored (negative) Hill range so it rises with concentration.', t:'s', s:{font:{sz:9}}}]);
+  if (plateCharts.some(pc => pc && pc.fc)) {
+    data.push([{v:'Bottom and Top bounds are set per plate (blank wells and plate signal); the table above is the fallback for plates without a usable blank and for any value you set yourself.', t:'s', s:{font:{sz:9}}}]);
+    data.push(['Plate','Bottom lower','Bottom upper','Top lower','Top upper'].map(v=>({v,t:'s',s:boldS})));
+    plateCharts.forEach((pc, i) => { if (pc && pc.fc) data.push([{v:plateLabel(i), t:'s', s:lblS}, {v:r4(pc.fc.lower[0]), t:'n'}, {v:r4(pc.fc.upper[0]), t:'n'}, {v:r4(pc.fc.lower[1]), t:'n'}, {v:r4(pc.fc.upper[1]), t:'n'}]); });
+  }
   data.push([{v:'Lowest reported ED50', t:'s', s:lblS}, {v: Number.isFinite(fit.minED50) ? fit.minED50 : 'none (fitted value reported)', t: Number.isFinite(fit.minED50) ? 'n' : 's'}]);
   data.push([{v:`Lowest reported concentration (${meta.outUnit || meta.unit})`, t:'s', s:lblS}, {v: Number.isFinite(fit.minCon) ? fit.minCon : 'none (fitted value reported)', t: Number.isFinite(fit.minCon) ? 'n' : 's'}]);
   data.push([]);
@@ -3074,7 +3125,7 @@ function plateFlags(pc) {
   if (r.flagCache && r.flagCache[pc.plateIndex]) return r.flagCache[pc.plateIndex];
   const samples = new Map(), notes = [], ignoredWarn = [];
   const add = (name, kind, text, n = 1) => { if (!samples.has(name)) samples.set(name, []); samples.get(name).push({kind, text, n}); };
-  const fc = fitConfig;
+  const fc = pc.fc || fitConfig;
   for (const s of pc.samples) {
     const live = s.points.filter(q => !q.excluded);
     const open = live.filter(q => r.suggested.has(q.key)).length;
@@ -3252,7 +3303,7 @@ function ed50Warnings(pc, s) {
   if (!s.params) return live.length ? [{kind: 'failed', short: 'fit failed', full: 'The curve fit failed, so there is no ED50'}] : [];
   if (ys.length < 3 || Math.max(...ys) - Math.min(...ys) < FLAG.MIN_RANGE)
     return [{kind: 'nosignal', short: 'no signal', full: `The readings are flat (OD range under ${FLAG.MIN_RANGE}), so the ED50 is meaningless`}];
-  const fc = fitConfig, sa = (pc.axes.seriesSA || []).filter(isFinite), ed = s.params[2];
+  const fc = pc.fc || fitConfig, sa = (pc.axes.seriesSA || []).filter(isFinite), ed = s.params[2];
   if (atBound(ed, fc.lower[2]) || atBound(ed, fc.upper[2])) out.push({kind: 'bound', short: 'ED50 at bound', full: 'The ED50 sits at its fit bound, so it was not determined by the data'});
   else if (atBound(s.params[3], fc.lower[3]) || atBound(s.params[3], fc.upper[3])) out.push({kind: 'bound', short: 'slope at bound', full: 'The slope sits at its fit bound; the ED50 is uncertain'});
   if (sa.length) {
@@ -3565,6 +3616,7 @@ function advFitHtml(err) {
     `<td><input type="number" step="any" data-fit="${k}|${i}" value="${fitConfig[k][i]}"></td>`).join('') + '</tr>';
   return `<summary>Advanced: curve-fit settings</summary>
     <table><tr><th></th><th>Lower</th><th>Initial</th><th>Upper</th></tr>${[0, 1, 2, 3].map(row).join('')}</table>
+    <label class="adv-note" style="display:block"><input type="checkbox" data-databounds ${fitConfig.dataBounds === false ? '' : 'checked'}> Set <b>Bottom</b> and <b>Top</b> for each plate from its own blanks and signal (the rows above are the fallback, and any value you change here is used for every plate).</label>
     <div class="adv-lim"><b>Lowest reported values (all plates)</b><br>
       <label>Min. ED50 <input type="number" step="any" min="0" data-clamp="minED50" placeholder="auto" value="${Number.isFinite(fitConfig.minED50) ? fitConfig.minED50 : ''}"></label>
       <label>Min. concentration <input type="number" step="any" min="0" data-clamp="minCon" placeholder="auto" value="${Number.isFinite(fitConfig.minCon) ? fitConfig.minCon : ''}"></label>
@@ -4028,6 +4080,13 @@ document.addEventListener('click', e => {
       const fc = act.dataset.act === 'resetFit' ? JSON.parse(JSON.stringify(review.meta.fitDefault || DEFAULT_FIT)) : JSON.parse(JSON.stringify(fitConfig));
       if (act.dataset.act === 'applyFit')
         document.querySelectorAll('#reviewAdv input[data-fit]').forEach(inp => { const [k, i] = inp.dataset.fit.split('|'); fc[k][+i] = inp.value === '' ? NaN : Number(inp.value); });
+      if (act.dataset.act === 'applyFit') {
+        // A bottom/top row the user edited is used as typed for every plate; untouched rows keep the per-plate bounds.
+        fc.userSet = (fitConfig.userSet || [false, false, false, false]).slice();
+        for (const i of [0, 1]) if (['lower', 'p0', 'upper'].some(k => fc[k][i] !== fitConfig[k][i])) fc.userSet[i] = true;
+        const cb = document.querySelector('#reviewAdv input[data-databounds]');
+        fc.dataBounds = cb ? cb.checked : true;
+      }
       if (act.dataset.act === 'applyFit')
         document.querySelectorAll('#reviewAdv input[data-clamp]').forEach(inp => { fc[inp.dataset.clamp] = inp.value === '' ? null : Number(inp.value); });
       else { delete fc.minED50; delete fc.minCon; }
@@ -4347,6 +4406,7 @@ async function runProcessing(saved) {
     meta.fitDefault = JSON.parse(JSON.stringify(meta.fit));
     if (saved && saved.fit) { meta.fit = saved.fit; meta.fitSource = 'manual override (Review)'; }
     fitConfig = meta.fit;
+    if (fitConfig.dataBounds !== false && !(fitConfig.userSet || []).slice(0, 2).every(Boolean)) meta.fitSource += ' + per-plate bottom/top from blanks and signal';
     runInfoHtml =
       `<h4>Standard</h4><div>${meta.stdStart} ${escapeXml(meta.unit)}, 1:${meta.stdDil} dilution</div>` +
       `<h4>Samples</h4><div>1:${meta.sampleStart} start, 1:${meta.sampleDil} dilution</div>` +

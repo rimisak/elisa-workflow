@@ -502,7 +502,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers and sample names to Anthropic, with your own key and after you tick the consent box. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.79.8 &nbsp;·&nbsp; 25/11/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.79.9 &nbsp;·&nbsp; 25/11/2026</div>
 
 <script>
 'use strict';
@@ -1138,7 +1138,7 @@ function buildTemplateWorkbook(numPlates, plateLabel = p => `plate ${p+1}`) {
   const opt = {fill:{patternType:'solid', fgColor:{rgb:'E5E5EA'}}, font:{bold:true, color:{rgb:'6E6E73'}}};
   const mark = (ws, addr, st) => { if (ws[addr]) ws[addr].s = st; };
   for (let p = 0; p < numPlates; p++) for (let c = 1; c <= 12; c++) mark(wsNames, XLSX.utils.encode_cell({r:p+1, c}), req);   // the sample names themselves
-  XLSX.utils.sheet_add_aoa(wsNames, [['Yellow = must be filled in.'], ['Fill every column of every plate row: call the standard "standard" and empty wells "blank".'], ['One row per plate file, in file-name order.']], {origin:'O1'});
+  XLSX.utils.sheet_add_aoa(wsNames, [['Yellow = must be filled in.'], ['Fill every column of every plate row: call the standard "standard" and empty wells "blank".'], ['One row per plate file, in file-name order. If CSVs are uploaded, file names are filled in.']], {origin:'O1'});
   ['B2','B3','B6','B7'].forEach(a => mark(wsDil, a, req));
   mark(wsSet, 'A1', opt); mark(wsSet, 'B1', opt); mark(wsSet, 'C1', opt); mark(wsSet, 'D1', opt);
   mark(wsSet, 'A10', opt); mark(wsSet, 'B10', opt); mark(wsSet, 'A18', opt); mark(wsSet, 'B18', opt);

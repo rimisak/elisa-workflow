@@ -502,7 +502,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers and sample names to Anthropic, with your own key and after you tick the consent box. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.79.2 &nbsp;·&nbsp; 25/11/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.79.3 &nbsp;·&nbsp; 25/11/2026</div>
 
 <script>
 'use strict';
@@ -1113,6 +1113,9 @@ function buildTemplateWorkbook(numPlates, plateLabel = p => `plate ${p+1} - dXX 
     name === 'ic50' ? 'IC50' : name[0].toUpperCase() + name.slice(1),
     DEFAULT_FIT.lower[i], DEFAULT_FIT.p0[i], DEFAULT_FIT.upper[i]]));
   setData.push([]);
+  setData.push(['Curve-fit settings for the 4PL. Delete this sheet to use the built-in defaults.']);
+  setData.push(['Hill: enter positive values (sample curves fall with dilution); the standard curve uses the mirrored negative range automatically.']);
+  setData.push([]);
   setData.push(['Universal Standard Curve (optional)', 'Value']);
   ['Bottom', 'Top', 'IC50 (ng/mL)', 'Hill'].forEach(n => setData.push([n, '']));
   setData.push([]);
@@ -1121,9 +1124,6 @@ function buildTemplateWorkbook(numPlates, plateLabel = p => `plate ${p+1} - dXX 
   setData.push(['Reliable range and lowest reported values (optional)', 'Value']);
   ['Floor OD', 'Ceiling OD', 'Min. ED50', 'Min. concentration'].forEach(n => setData.push([n, '']));
   setData.push(['Empty = automatic. Floor/ceiling OD: a sample at or below the floor (above the ceiling) is marked < (>); automatic is 5 % / 95 % of each plate\'s standard span. Min. ED50 / concentration: lower values are reported as this number; empty = no minimum.']);
-  setData.push([]);
-  setData.push(['Curve-fit settings for the 4PL. Delete this sheet to use the built-in defaults.']);
-  setData.push(['Hill: enter positive values (sample curves fall with dilution); the standard curve uses the mirrored negative range automatically.']);
   const wsSet = XLSX.utils.aoa_to_sheet(setData);
   wsSet['!cols'] = [{wch:34},{wch:14},{wch:14},{wch:14}];
   XLSX.utils.book_append_sheet(wb, wsSet, ADV_SHEET);
@@ -1138,7 +1138,7 @@ function buildTemplateWorkbook(numPlates, plateLabel = p => `plate ${p+1} - dXX 
   ['B2','B3','B6','B7'].forEach(a => mark(wsDil, a, req));
   XLSX.utils.sheet_add_aoa(wsDil, [['Yellow = must be filled in.'], [], [], [], ['Standard: start concentration (B2) and the dilution factor per step (B3).'], ['Samples: start dilution (B6) and the dilution factor per step (B7).']], {origin:'D1'});
   mark(wsSet, 'A1', opt); mark(wsSet, 'B1', opt); mark(wsSet, 'C1', opt); mark(wsSet, 'D1', opt);
-  mark(wsSet, 'A7', opt); mark(wsSet, 'B7', opt); mark(wsSet, 'A15', opt); mark(wsSet, 'B15', opt);
+  mark(wsSet, 'A10', opt); mark(wsSet, 'B10', opt); mark(wsSet, 'A18', opt); mark(wsSet, 'B18', opt);
 
   return wb;
 }

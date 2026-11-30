@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Working rules for every change
 
-- **Update the footer on every change.** The page footer in `index.html` (`.page-footer`, near the end of the markup) reads `Kasimir Reich · v<version> · <DD/MM/YYYY>`. Set the date to today's date and bump the version in the same edit. Version scheme: `MAJOR.MINOR.PATCH` — patch for fixes and tweaks, minor for new features, major for breaking changes to the workflow or output layout. Current: v1.80.0
+- **Update the footer on every change.** The page footer in `index.html` (`.page-footer`, near the end of the markup) reads `Kasimir Reich · v<version> · <DD/MM/YYYY>`. Set the date to today's date and bump the version in the same edit. Version scheme: `MAJOR.MINOR.PATCH` — patch for fixes and tweaks, minor for new features, major for breaking changes to the workflow or output layout. Current: v1.81.0
 - **Commit after each edit.** When a change is finished, commit it straight away (small, focused commits; message explains the why). Don't let edits pile up uncommitted.
 
 ## What this is
@@ -96,7 +96,7 @@ The old hard clamps (ED50 ≥ 10, concentration ≥ 0.01) are now optional setti
 
 ## Ignoring suggested outliers
 
-`review.ignored` (Set of exKeys) holds suggestions the user or Claude rejected: the point stays in the fit and is not suggested again. `refilterSuggested` drops ignored keys; `ignoreSuggestions`/`unignoreSuggestion`/`ignoreSuggestedInPlate` change it (chip **Ignore** button, banner button, key **I**, restore from the "Ignored suggestions" chips). Saved in `saveSession`, `buildSessionSheet` and `remapSession` (keep those in step).
+`review.ignored` (Set of exKeys) holds suggestions the user or Claude rejected: the point stays in the fit and is not suggested again. `refilterSuggested` drops ignored keys; `ignoreSuggestions`/`unignoreSuggestion`/`ignoreSuggestedInPlate` change it (chip **Ignore** button, banner button, key **I**, restore from the "Ignored suggestions" chips). Saved in `saveSession`, `buildSessionSheet` and `remapSession` (keep those in step). Hovering a suggested point in a chart (`data-sug` on the point) turns `#chartTip` into a small popover with Exclude / Ignore buttons.
 
 ## Claude auto-review (Phases 1-2, "CLAUDE AUTO-REVIEW" block before the tour)
 

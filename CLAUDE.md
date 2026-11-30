@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Working rules for every change
 
-- **Update the footer on every change.** The page footer in `index.html` (`.page-footer`, near the end of the markup) reads `Kasimir Reich · v<version> · <DD/MM/YYYY>`. Set the date to today's date and bump the version in the same edit. Version scheme: `MAJOR.MINOR.PATCH` — patch for fixes and tweaks, minor for new features, major for breaking changes to the workflow or output layout. Current: v1.82.0
+- **Update the footer on every change.** The page footer in `index.html` (`.page-footer`, near the end of the markup) reads `Kasimir Reich · v<version> · <DD/MM/YYYY>`. Set the date to today's date and bump the version in the same edit. Version scheme: `MAJOR.MINOR.PATCH` — patch for fixes and tweaks, minor for new features, major for breaking changes to the workflow or output layout. Current: v1.82.1
 - **Commit after each edit.** When a change is finished, commit it straight away (small, focused commits; message explains the why). Don't let edits pile up uncommitted.
 
 ## What this is
@@ -100,7 +100,7 @@ The old hard clamps (ED50 ≥ 10, concentration ≥ 0.01) are now optional setti
 
 ## Undo / redo
 
-`review.hist` = `{cur, undo, redo}` of snapshots (`histSnap`; started by `histStart` when the first run is complete, so edits made while fitting are the baseline). `saveSession` calls `histCommit`, which adds a step when the data differ from `cur`; nothing is recorded while `r.busy`/`r.fitting`/`aiState.bulk`, so a multi-part change must set `busy` before its first save. `histApply` restores a snapshot, refits and jumps to the single plate it touched. New review state that should be undoable goes into `histSnap` and `histApply`. Curve visibility and the sensitivity level are not part of it. Triggers: ⌘Z / Ctrl+Z, ⇧⌘Z / Ctrl+Y (text fields keep native undo), icon buttons (`data-hist`) beside the app title and the Reviewing title (review mode hides the app toolbar), and the Claude dialog's buttons.
+`review.hist` = `{cur, undo, redo}` of snapshots (`histSnap`; started by `histStart` when the first run is complete, so edits made while fitting are the baseline). `saveSession` calls `histCommit`, which adds a step when the data differ from `cur`; nothing is recorded while `r.busy`/`r.fitting`/`aiState.bulk`, so a multi-part change must set `busy` before its first save. `histApply` restores a snapshot, refits and jumps to the single plate it touched. New review state that should be undoable goes into `histSnap` and `histApply`. Curve visibility and the sensitivity level are not part of it. Triggers: ⌘Z / Ctrl+Z, ⇧⌘Z / Ctrl+Y (text fields keep native undo), icon buttons (`data-hist`) beside the Reviewing title (hidden while that section is collapsed), and the Claude dialog's buttons.
 
 ## Claude auto-review (Phases 1-2, "CLAUDE AUTO-REVIEW" block before the tour)
 

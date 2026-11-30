@@ -31,7 +31,9 @@ h1{font-size:20px;font-weight:600;letter-spacing:-.3px}
 .browser-warning button{background:none;border:none;font-size:20px;line-height:1;color:#7a5200;cursor:pointer}
 .toolbar{display:flex;align-items:center;justify-content:space-between;margin-bottom:20px}
 .toolbar-title{display:flex;align-items:center;gap:10px}
-.hist-btns{display:inline-flex;gap:6px;margin-left:4px}
+.hist-btns{display:inline-flex;gap:6px;margin:0 auto 0 4px}
+.sec:not(.open) .hist-btns{display:none}
+.sec:not(.open) .hist-btns+.sec-badge{margin-left:auto}
 .icon-btn{width:30px;height:30px;display:inline-flex;align-items:center;justify-content:center;border:none;border-radius:8px;background:#e5e5ea;color:#1c1c1e;cursor:pointer}
 .icon-btn:hover:not(:disabled){background:#d1d1d6}
 .icon-btn:disabled{opacity:.35;cursor:default}
@@ -370,7 +372,6 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
   <div class="toolbar-title">
     <div class="app-icon" id="appIcon"></div>
     <h1>ELISA Workflow</h1>
-    <span class="hist-btns" onclick="event.stopPropagation()"><button type="button" class="icon-btn" data-hist="undo" title="Undo (⌘Z / Ctrl+Z)" aria-label="Undo" disabled><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button><button type="button" class="icon-btn" data-hist="redo" title="Redo (⇧⌘Z / Ctrl+Y)" aria-label="Redo" disabled><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg></button></span>
   </div>
   <div class="toolbar-actions">
     <button class="btn btn-secondary btn-sm" onclick="startTour()" title="Walk through a full analysis with sample data">▶ Guided tour</button>
@@ -480,7 +481,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 <div class="sec" id="secReview">
   <div class="sec-head" onclick="toggleSection('secReview')">
     <span class="sec-num">3</span><span class="sec-title" style="flex:none">Reviewing</span>
-    <span class="hist-btns" style="margin-right:auto" onclick="event.stopPropagation()"><button type="button" class="icon-btn" data-hist="undo" title="Undo (⌘Z / Ctrl+Z)" aria-label="Undo" disabled><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button><button type="button" class="icon-btn" data-hist="redo" title="Redo (⇧⌘Z / Ctrl+Y)" aria-label="Redo" disabled><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg></button></span>
+    <span class="hist-btns" onclick="event.stopPropagation()"><button type="button" class="icon-btn" data-hist="undo" title="Undo (⌘Z / Ctrl+Z)" aria-label="Undo" disabled><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button><button type="button" class="icon-btn" data-hist="redo" title="Redo (⇧⌘Z / Ctrl+Y)" aria-label="Redo" disabled><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg></button></span>
     <span class="sec-badge idle" id="badgeReview">Not started</span><span class="sec-chev">▾</span>
   </div>
   <div class="sec-body">
@@ -512,7 +513,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers and sample names to Anthropic, with your own key and after you tick the consent box. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.82.0 &nbsp;·&nbsp; 30/11/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.82.1 &nbsp;·&nbsp; 30/11/2026</div>
 
 <script>
 'use strict';

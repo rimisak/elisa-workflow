@@ -537,7 +537,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers and sample names to Anthropic, with your own key and after you tick the consent box. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.83.0 &nbsp;·&nbsp; 30/11/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.83.1 &nbsp;·&nbsp; 30/11/2026</div>
 
 <script>
 'use strict';
@@ -5111,7 +5111,7 @@ function aiCardHtml() {
   const hint = !s.key.trim() ? 'Add your API key under “Connection & settings” to start.' : (!s.consent ? 'Tick the consent box to start.' : '');
   return `<div class="ai-head"><b>Review with Claude</b><button class="btn btn-secondary btn-sm" data-ai="close">Close</button></div>
     <div class="ai-body">
-      <div class="adv-note" style="margin-top:6px">Claude checks the suggested outliers and poor fits and applies its decisions straight away (Undo reverts them). It never accepts a plate for you. About $${cost} per plate with ${esc(m.label)}.</div>
+      <div class="adv-note" style="margin-top:6px">Claude checks the suggested outliers and poor fits and applies its decisions straight away (Undo reverts them). It accepts clean plates, which you still have to confirm. About $${cost} per plate with ${esc(m.label)}.</div>
       ${aiSettingsHtml(setupOpen, 'data-aiset')}
       <label class="ai-check ai-consent"><input type="checkbox" data-aifield="consent" ${s.consent ? 'checked' : ''}> I agree to send OD values, fit results and sample names to the Anthropic API.</label>
       <div class="adv-btns">

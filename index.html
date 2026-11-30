@@ -319,6 +319,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 .legend-btn.off .legend-swatch,.legend-btn.off .cb{opacity:.6}
 .legend-btn.off{color:#6c6c70}
 .legend-all{display:inline-flex;gap:6px;margin-left:auto}
+.plate-charts-block>.row-bar{margin-top:10px}
 .row-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:8px;font-size:12px;color:#636366}
 .rowbtn{border:1px solid #c7c7cc;border-radius:6px;min-width:28px;padding:2px 8px;font-size:12px;font-weight:600;cursor:pointer;background:#fff}
 .rowbtn.on{border-color:#6c6c70;background:#f2f2f7;color:#636366;text-decoration:line-through}
@@ -534,7 +535,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers, OD values, fit results, dilutions and standard concentrations (no sample names) to Anthropic, with your own key and after you tick the consent box. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.89.0 &nbsp;·&nbsp; 30/11/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.89.1 &nbsp;·&nbsp; 30/11/2026</div>
 
 <script>
 'use strict';
@@ -3578,8 +3579,6 @@ function plateBlockHtml(pc) {
     </div>
     ${banner}
     ${stdBar}
-    ${rowBarHtml(p)}
-    ${invertBarHtml(pc)}
     ${prevBar}
     <div class="plate-charts-row">
       <div class="chart-card"><div class="chart-title">Sample dose–response &amp; ED50<span class="info-i" tabindex="0">i<span class="info-pop"><b>ED50</b> is the dilution factor at which a sample's fitted curve reaches half-way between its top and bottom OD. A lower ED50 means a stronger sample. The dashed vertical line marks it for each sample.</span></span>${nHid && nHid < pc.samples.length ? `<span class="chart-note">Showing ${pc.samples.length - nHid} of ${pc.samples.length} curves</span>` : ''}</div>${renderSampleChart(pc)}<div class="chart-key"><svg width="22" height="8"><line x1="11" y1="0" x2="11" y2="8" stroke="#8e8e93" stroke-width="1.5" stroke-dasharray="2 2"/></svg>Dashed vertical line = ED50 of that sample's fitted curve</div></div>
@@ -3587,6 +3586,8 @@ function plateBlockHtml(pc) {
     </div>
     ${nextBar}
     <div class="chart-legend legend-below">${legend}</div>
+    ${rowBarHtml(p)}
+    ${invertBarHtml(pc)}
     <div class="chip-secs">${chips}</div>
     <div class="res-wrap">${resultsTableHtml(p)}</div>
   </div>`;

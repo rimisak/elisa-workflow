@@ -192,6 +192,8 @@ h1{font-size:20px;font-weight:600;letter-spacing:-.3px}
 .ai-modal.open{display:flex}
 .ai-modal #reviewAI{width:min(560px,100%);max-height:88vh;overflow-y:auto;margin:0}
 #aiOpenBtn:disabled{background:#d1d1d6;color:#6c6c70;opacity:1;cursor:default}
+.auto-consent{align-items:center;gap:10px;margin-bottom:12px;cursor:pointer}
+.auto-consent input{width:18px;height:18px;margin:0;flex-shrink:0;accent-color:#007aff;cursor:pointer}
 .ai-head{display:flex;justify-content:space-between;align-items:center;gap:10px}
 .ai-head b{font-size:14px}
 .ai-set{margin-top:8px;border:1px solid #e5e5ea;border-radius:8px;padding:6px 10px}.ai-set summary{cursor:pointer;font-size:12px;font-weight:600}.ai-body .ai-check{display:flex;gap:6px;align-items:flex-start;font-size:12px;margin-top:8px}.ai-body .ai-check input{width:auto;margin-top:2px}.ai-body .ai-consent{background:#fff7e6;border:1px solid #ffd99a;border-radius:8px;padding:6px 8px}.ai-body .ai-set label{display:block;font-size:12px;margin-top:8px}.ai-body .ai-set label.ai-check{display:flex}.ai-body .ai-set label input[type=password],.ai-body .ai-set label select{display:block;width:100%;box-sizing:border-box;margin-top:3px;font-size:12px;padding:4px 6px;border:1px solid #c7c7cc;border-radius:6px}
@@ -470,14 +472,12 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
   </div>
   <div id="autoAiBox" style="display:none">
     <div id="autoAiPanel" class="adv-fit"></div>
-    <div class="adv-fit"><div class="ai-body">
-      <label class="ai-check ai-consent"><input type="checkbox" id="autoAiConsent" autocomplete="off"> I agree to send OD values, fit results and sample names to the Anthropic API.</label>
-    </div></div>
   </div>
 </div>
 
 <!-- Process -->
 <div class="card">
+  <label class="auto-consent" id="autoAiConsentRow" style="display:none"><input type="checkbox" id="autoAiConsent" autocomplete="off"><span class="option-title">I agree to send OD values, fit results and sample names to the Anthropic API.</span></label>
   <button class="btn btn-primary process-btn" id="processBtn" onclick="startProcessing()" disabled>Process and start review</button>
   <div class="status-row" id="statusRow">
     <span id="statusText">Load CSV files and a metadata file to begin.</span>
@@ -530,7 +530,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers and sample names to Anthropic, with your own key and after you tick the consent box. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.84.0 &nbsp;·&nbsp; 30/11/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.84.1 &nbsp;·&nbsp; 30/11/2026</div>
 
 <script>
 'use strict';
@@ -793,6 +793,7 @@ function autoAiNoteText() {
 function autoAiRender() {
   const on = document.getElementById('autoAiChk').checked, el = document.getElementById('autoAiPanel');
   document.getElementById('autoAiBox').style.display = on ? 'block' : 'none';
+  document.getElementById('autoAiConsentRow').style.display = on ? 'flex' : 'none';
   if (!on) { el.innerHTML = ''; document.getElementById('autoAiConsent').checked = false; return; }
   const d = el.querySelector('details'), msg = aiState.msg;
   el.innerHTML = `<div class="ai-body"><div class="adv-note" id="autoAiNote"></div>${aiSettingsHtml(!!(d && d.open), '')}`

@@ -477,7 +477,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <!-- Process -->
 <div class="card">
-  <label class="auto-consent" id="autoAiConsentRow" style="display:none"><input type="checkbox" id="autoAiConsent" autocomplete="off"><span class="option-text"><span class="option-title">I agree to send OD values, fit results and sample names to the Anthropic API.</span><span class="option-sub" id="autoAiPrice" style="display:block"></span></span></label>
+  <label class="auto-consent" id="autoAiConsentRow" style="display:none"><input type="checkbox" id="autoAiConsent" autocomplete="off"><span class="option-text"><span class="option-title">I agree to send OD values, fit results, dilutions and standard concentrations to the Anthropic API. Sample names are not sent.</span><span class="option-sub" id="autoAiPrice" style="display:block"></span></span></label>
   <button class="btn btn-primary process-btn" id="processBtn" onclick="startProcessing()" disabled>Process and start review</button>
   <div class="status-row" id="statusRow">
     <span id="statusText">Load CSV files and a metadata file to begin.</span>
@@ -529,8 +529,8 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 </div>
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
-<div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers and sample names to Anthropic, with your own key and after you tick the consent box. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.84.2 &nbsp;·&nbsp; 30/11/2026</div>
+<div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers, OD values, fit results, dilutions and standard concentrations (no sample names) to Anthropic, with your own key and after you tick the consent box. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.85.0 &nbsp;·&nbsp; 30/11/2026</div>
 
 <script>
 'use strict';
@@ -4774,7 +4774,7 @@ async function runProcessing(saved, autoAI) {
 }
 // ─── CLAUDE AUTO-REVIEW (Phase 1: one plate, proposal only) ──────────────────
 // The user's own Anthropic API key (memory, or localStorage if "remember" is ticked) is used from the browser.
-// Only numbers go out (plate number, sample names, ODs, fit values, flags), and only after the opt-in box is ticked.
+// Only numbers go out (plate number, ODs, fit values, dilutions, flags; no sample names), and only after the opt-in box is ticked.
 // The key is never part of the saved session or the downloaded workbook.
 let API_URL = 'https://api.anthropic.com/v1/messages';   // overridable in the console (tests use a local stub)
 // $ per million tokens at the time of writing (input, output); the UI says these are not updated automatically.
@@ -4828,7 +4828,13 @@ function aiCurrentPlate() {
   const p = r.cur != null ? r.cur : visiblePlates()[0];
   return p != null && r.analysis.plateCharts[p] ? p : null;
 }
-// Numbers only: no file names, no ID fields, no metadata text.
+// Numbers only: no sample names, file names, ID fields or metadata text. Samples go out as S1, S2, … (position on
+// the plate); `aiRealNames` puts the names back into Claude's answer. Earlier Claude notes are not sent back, since
+// they hold the real names again.
+const aiAlias = i => 'S' + (i + 1);
+function aiRealNames(pc, text) {
+  return String(text).replace(/\bS(\d{1,2})\b/g, (m, n) => pc.samples[n - 1] ? pc.samples[n - 1].name : m);
+}
 function aiPlatePayload(p) {
   const r = review, pc = r.analysis.plateCharts[p], fl = plateFlags(pc);
   const rnd = (v, d = 4) => typeof v === 'number' && isFinite(v) ? Math.round(v * 10 ** d) / 10 ** d : null;
@@ -4850,18 +4856,18 @@ function aiPlatePayload(p) {
   return {
     plate: p + 1,
     sample_dilution_factors: r.meta.seriesSA, standard_concentrations: r.meta.seriesST,
-    series: [...pc.samples.map(s => mk(s.name, s, false)), mk('standard', pc.std, true)],
+    series: [...pc.samples.map((s, i) => mk(aiAlias(i), s, false)), mk('standard', pc.std, true)],
     poor_fit_curves: aiPoorFits(pc, fl),
-    software_flags: fl.reasons
+    software_flags: [...fl.notes, ...pc.samples.flatMap((s, i) => fl.samples.has(s.name) ? [`${aiAlias(i)}: ${fl.samples.get(s.name).map(x => x.text).join(', ')}`] : [])]
   };
 }
 // Curves the software flags for a bad fit (failed fit, R² below the limit, parameter at its bound), the standard included.
 function aiPoorFits(pc, fl) {
   const out = [];
-  for (const [name, w] of fl.samples) {
-    const bad = w.filter(x => ['failed', 'r2', 'bound'].includes(x.kind));
-    if (bad.length) out.push({name, is_standard: false, problems: bad.map(x => x.text)});
-  }
+  pc.samples.forEach((s, i) => {
+    const bad = (fl.samples.get(s.name) || []).filter(x => ['failed', 'r2', 'bound'].includes(x.kind));
+    if (bad.length) out.push({name: aiAlias(i), is_standard: false, problems: bad.map(x => x.text)});
+  });
   const stdBad = fl.notes.filter(t => !/standard outlier/.test(t));
   if (stdBad.length) out.push({name: 'standard', is_standard: true, problems: stdBad});
   return out;
@@ -4946,12 +4952,12 @@ async function aiReviewPlate(p, signal) {
   const poor = payload.poor_fit_curves, reviews = [];
   for (const c of out.curve_reviews || []) {
     const m = poor.find(x => x.name === c.series);
-    if (m && String(c.justification || '').trim() && !reviews.some(v => v.series === m.name)) reviews.push({series: m.name, is_standard: m.is_standard, verdict: c.verdict, justification: String(c.justification), problems: m.problems});
+    if (m && String(c.justification || '').trim() && !reviews.some(v => v.alias === m.name)) reviews.push({series: aiRealNames(pc, m.name), alias: m.name, is_standard: m.is_standard, verdict: c.verdict, justification: aiRealNames(pc, c.justification), problems: m.problems});
   }
-  const unreviewed = poor.filter(x => !reviews.some(v => v.series === x.name)).map(x => x.name);
+  const unreviewed = poor.filter(x => !reviews.some(v => v.alias === x.name)).map(x => aiRealNames(pc, x.name));
   // Suggested points Claude gave no decision for stay as they are for the scientist.
   const undecided = [...pts.values()].filter(q => !q.excluded && review.suggested.has(q.key) && !seen.has(q.key)).length;
-  const notes = String(out.notes || '');
+  const notes = aiRealNames(pc, out.notes || '');
   const canAccept = out.decision === 'accept' && !unreviewed.length && !undecided && !plateFlags(pc).noStd;
   const op = {review, p, excl: excl.map(x => x.key).filter(k => !review.excl.has(k)), ign: ign.map(x => x.key).filter(k => review.suggested.has(k)),
               reasons: Object.fromEntries(excl.map(x => [x.key, 1])), note: notes, model: data.model || aiState.model, accept: canAccept, needs: out.decision === 'needs_human' ? (notes || 'Claude could not decide.') : ''};
@@ -4989,7 +4995,7 @@ async function aiAll(auto) {   // auto: started by processing, consent and cost 
   const plates = [...Array(r.numPlates).keys()].filter(p => r.analysis.plateCharts[p] && !(aiState.skipAccepted && r.accepted.has(p)));
   if (!plates.length) return aiSet('Nothing to review: every plate is accepted already (or untick "Skip plates I already accepted").', 'info');
   const chars = plates.reduce((a, p) => a + JSON.stringify(aiPlatePayload(p)).length, 0), est = aiEstimate(plates.length, chars / plates.length);
-  if (!auto && !(await uiConfirm(`Review ${plates.length} plate${plates.length === 1 ? '' : 's'} with ${aiModel().label}?\n\nEstimated cost: about $${est.usd.toFixed(2)} (based on prices as of November 2026, not updated automatically).\n\nOD values, fit results and sample names of these plates are sent to the Anthropic API. Claude's decisions are applied right away${', and plates it marks clean are marked as accepted by Claude (you still confirm them)'}; Undo reverts the whole run.`, 'Start review'))) return;
+  if (!auto && !(await uiConfirm(`Review ${plates.length} plate${plates.length === 1 ? '' : 's'} with ${aiModel().label}?\n\nEstimated cost: about $${est.usd.toFixed(2)} (based on prices as of November 2026, not updated automatically).\n\nOD values, fit results, dilutions and standard concentrations of these plates are sent to the Anthropic API (no sample names). Claude's decisions are applied right away${', and plates it marks clean are marked as accepted by Claude (you still confirm them)'}; Undo reverts the whole run.`, 'Start review'))) return;
   const ctrl = new AbortController(), children = [], failed = [];
   const stats = {excl: 0, ign: 0, accepted: 0, needs: 0};
   aiState.busy = true; aiState.proposal = null;
@@ -5119,7 +5125,7 @@ function aiCardHtml() {
     <div class="ai-body">
       <div class="adv-note" style="margin-top:6px">Claude checks the suggested outliers and poor fits and applies its decisions straight away (Undo reverts them). It accepts clean plates, which you still have to confirm.</div>
       ${aiSettingsHtml(setupOpen, 'data-aiset')}
-      <label class="ai-check ai-consent"><input type="checkbox" data-aifield="consent" ${s.consent ? 'checked' : ''}> <span>I agree to send OD values, fit results and sample names to the Anthropic API.<span class="adv-note" style="display:block">${esc(aiPriceNote(review ? review.numPlates : 0))}</span></span></label>
+      <label class="ai-check ai-consent"><input type="checkbox" data-aifield="consent" ${s.consent ? 'checked' : ''}> <span>I agree to send OD values, fit results, dilutions and standard concentrations to the Anthropic API. Sample names are not sent.<span class="adv-note" style="display:block">${esc(aiPriceNote(review ? review.numPlates : 0))}</span></span></label>
       <div class="adv-btns">
         <button class="btn btn-black" data-ai="ask" ${s.busy || p == null || !ready ? 'disabled' : ''}>Review plate ${p == null ? '' : p + 1}</button>
         <button class="btn btn-black" data-ai="all" ${s.busy || p == null || review.fitting || !ready ? 'disabled' : ''}>Review all plates</button>
@@ -5250,7 +5256,7 @@ const TOUR_STEPS = [
   {view: 'review', target: '#reviewImpact', pos: 'left', title: '3 · Outlier sensitivity',
    body: '<p>A candidate is suggested when excluding it would shift the ED50 by at least this percentage. Slide towards 0 % to see more candidates, higher to keep only the influential ones. No refit is needed.</p>'},
   {view: 'review', target: '#aiOpenBtn', pos: 'left', title: '3 · Claude auto-review (optional)',
-   body: '<p>The blue button opens a dialog. With your own Anthropic API key, Claude can review the plate (or all plates): it decides on every suggested outlier, justifies every poor-fit curve and can accept clean plates. Nothing is sent until you tick the consent box, and only OD values and sample names leave your computer. Everything it does can be undone, and the points it excluded are marked in the <i>Excluded Points</i> sheet.</p><p>This tour never calls the API.</p>'},
+   body: '<p>The blue button opens a dialog. With your own Anthropic API key, Claude can review the plate (or all plates): it decides on every suggested outlier, justifies every poor-fit curve and can accept clean plates. Nothing is sent until you tick the consent box, and only numbers (OD values, fit results, dilutions, standard concentrations) leave your computer, no sample names. Everything it does can be undone, and the points it excluded are marked in the <i>Excluded Points</i> sheet.</p><p>This tour never calls the API.</p>'},
   {view: 'review', target: '#reviewAdv', pos: 'left', title: '3 · Advanced fit settings',
    body: '<p>Lower, initial and upper bounds of the 4PL parameters. Applying them refits every plate and clears the accepted plates. The defaults, or the <i>Advanced (optional)</i> sheet in the metadata, are usually enough.</p>'},
   {view: 'review', target: '#reviewActions', pos: 'left', title: '3 · Accept plates',

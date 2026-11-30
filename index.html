@@ -191,7 +191,7 @@ h1{font-size:20px;font-weight:600;letter-spacing:-.3px}
 .ai-modal{display:none;position:fixed;inset:0;z-index:900;background:rgba(0,0,0,.4);align-items:center;justify-content:center;padding:20px}
 .ai-modal.open{display:flex}
 .ai-modal #reviewAI{width:min(560px,100%);max-height:88vh;overflow-y:auto;margin:0}
-.auto-consent{margin-top:10px;background:#fff7e6;border:1px solid #ffd99a;border-radius:10px;padding:10px 12px}
+#aiOpenBtn:disabled{background:#d1d1d6;color:#6c6c70;opacity:1;cursor:default}
 .ai-head{display:flex;justify-content:space-between;align-items:center;gap:10px}
 .ai-head b{font-size:14px}
 .ai-set{margin-top:8px;border:1px solid #e5e5ea;border-radius:8px;padding:6px 10px}.ai-set summary{cursor:pointer;font-size:12px;font-weight:600}.ai-body .ai-check{display:flex;gap:6px;align-items:flex-start;font-size:12px;margin-top:8px}.ai-body .ai-check input{width:auto;margin-top:2px}.ai-body .ai-consent{background:#fff7e6;border:1px solid #ffd99a;border-radius:8px;padding:6px 8px}.ai-body .ai-set label{display:block;font-size:12px;margin-top:8px}.ai-body .ai-set label.ai-check{display:flex}.ai-body .ai-set label input[type=password],.ai-body .ai-set label select{display:block;width:100%;box-sizing:border-box;margin-top:3px;font-size:12px;padding:4px 6px;border:1px solid #c7c7cc;border-radius:6px}
@@ -470,16 +470,9 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
   </div>
   <div id="autoAiBox" style="display:none">
     <div id="autoAiPanel" class="adv-fit"></div>
-    <div class="option-row auto-consent">
-      <span class="option-text">
-        <span class="option-title" id="autoAiConsentTitle">I understand that this data is sent to Anthropic</span>
-        <span class="option-sub">OD values, fit results and sample names of every plate go to the Anthropic API. Needed each time you process.</span>
-      </span>
-      <label class="switch">
-        <input type="checkbox" id="autoAiConsent" autocomplete="off" aria-labelledby="autoAiConsentTitle">
-        <span class="slider"></span>
-      </label>
-    </div>
+    <div class="adv-fit"><div class="ai-body">
+      <label class="ai-check ai-consent"><input type="checkbox" id="autoAiConsent" autocomplete="off"> I agree to send OD values, fit results and sample names to the Anthropic API.</label>
+    </div></div>
   </div>
 </div>
 
@@ -537,7 +530,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers and sample names to Anthropic, with your own key and after you tick the consent box. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.83.1 &nbsp;·&nbsp; 30/11/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.84.0 &nbsp;·&nbsp; 30/11/2026</div>
 
 <script>
 'use strict';
@@ -698,7 +691,8 @@ function storeGet(k)    { return storeOp('readonly',  st => st.get(k)); }
 // are part of the session (never the API key).
 function aiSessionPart(r) {
   return {aiReasons: Object.fromEntries(r.aiReasons || []), aiNotes: Object.fromEntries(r.aiNotes || []),
-          aiFlags: Object.fromEntries(r.aiFlags || []), aiAcc: Object.fromEntries([...(r.aiAcc || [])].map(p => [p, 1])), aiRun: r.aiRun || null};
+          aiFlags: Object.fromEntries(r.aiFlags || []), aiAcc: Object.fromEntries([...(r.aiAcc || [])].map(p => [p, 1])), aiRun: r.aiRun || null,
+          aiDone: Object.fromEntries([...(r.aiDone || [])].map(p => [p, 1]))};
 }
 function saveSession() {
   const r = review;
@@ -741,7 +735,7 @@ function remapSession(sess, files) {
   for (const [d, src] of Object.entries(sess.stdFrom || {})) if (map[d] != null && map[src] != null) stdFrom[map[d]] = map[src];
   const byPlate = o => Object.fromEntries(Object.entries(o || {}).filter(([i]) => map[i] != null).map(([i, v]) => [map[i], v]));
   const byKey = o => Object.fromEntries(Object.entries(o || {}).map(([k, v]) => [key(k), v]).filter(([k]) => k != null));
-  return {...sess, aiReasons: byKey(sess.aiReasons), aiNotes: byPlate(sess.aiNotes), aiFlags: byPlate(sess.aiFlags), aiAcc: byPlate(sess.aiAcc),
+  return {...sess, aiReasons: byKey(sess.aiReasons), aiNotes: byPlate(sess.aiNotes), aiFlags: byPlate(sess.aiFlags), aiAcc: byPlate(sess.aiAcc), aiDone: byPlate(sess.aiDone),
     excl: keys(sess.excl), ignored: keys(sess.ignored), warnIgnored: keys(sess.warnIgnored), hidden: keys(sess.hidden), stdFrom,
     accepted: (sess.accepted || []).map(i => map[i]).filter(n => n != null),
     kept: Object.keys(map).length, lost: sess.files.length - Object.keys(map).length};
@@ -786,7 +780,7 @@ function updateProcessBtn() {
 function autoAiMissing() {
   if (!document.getElementById('autoAiChk').checked) return '';
   if (!aiState.key.trim()) return 'Automatic Claude review: add your API key under “Connection & settings”.';
-  if (!document.getElementById('autoAiConsent').checked) return 'Automatic Claude review: confirm that the data is sent to Anthropic.';
+  if (!document.getElementById('autoAiConsent').checked) return 'Automatic Claude review: tick the consent box.';
   return '';
 }
 function autoAiNoteText() {
@@ -3763,7 +3757,7 @@ function renderReview(animate) {
   const sec = document.getElementById('chartsSection');
   if (!sec || !review) return;
   const keep = document.getElementById('reviewSideScroll'), top = keep ? keep.scrollTop : 0;
-  sec.innerHTML = `<div id="reviewSide"><button id="aiOpenBtn" class="btn btn-primary process-btn" data-ai="open">${aiOpenLabel()}</button><div id="reviewSideScroll">`
+  sec.innerHTML = `<div id="reviewSide"><button id="aiOpenBtn" class="btn btn-primary process-btn" data-ai="open" ${aiAllDone() ? 'disabled' : ''}>${aiOpenLabel()}</button><div id="reviewSideScroll">`
     + `<div id="reviewRunInfo" class="run-info">${runInfoHtml}</div>`
     + `<div id="reviewHeader" class="card">${reviewHeaderHtml()}</div>`
     + `<div id="reviewImpact" class="card imp-card">${impactCardHtml()}</div>`
@@ -3784,6 +3778,7 @@ function renderReview(animate) {
 function refreshHeaders() {
   const h = document.getElementById('reviewHeader');
   if (h) h.innerHTML = reviewHeaderHtml();
+  aiSyncOpenButton();
   refreshActions();
 }
 
@@ -4273,7 +4268,7 @@ function stepCurve(dir) {
 const HIST_MAX = 100;
 function histSnap(r) {
   const set = x => [...(x || [])].sort(), map = x => [...(x || [])].sort((a, b) => String(a[0]).localeCompare(String(b[0])));
-  const data = {excl: set(r.excl), ignored: set(r.ignored), warnIgnored: set(r.warnIgnored), accepted: set(r.accepted), aiAcc: set(r.aiAcc),
+  const data = {excl: set(r.excl), ignored: set(r.ignored), warnIgnored: set(r.warnIgnored), accepted: set(r.accepted), aiAcc: set(r.aiAcc), aiDone: set(r.aiDone),
     aiReasons: map(r.aiReasons), aiNotes: map(r.aiNotes), aiFlags: map(r.aiFlags), aiRun: r.aiRun || null,
     stdFrom: {...(r.stdFrom || {})}, odLimits: {...(r.odLimits || {})}, fit: structuredClone(fitConfig)};
   return {data, sig: JSON.stringify(data), sugImpact: r.sugImpact, fitSource: r.meta.fitSource, runInfo: runInfoHtml};
@@ -4314,7 +4309,7 @@ async function histApply(dir) {
   h[dir === 'undo' ? 'redo' : 'undo'].push(from);
   h.cur = to;
   const d = to.data;
-  for (const k of ['excl', 'ignored', 'warnIgnored', 'accepted', 'aiAcc']) r[k] = new Set(d[k]);
+  for (const k of ['excl', 'ignored', 'warnIgnored', 'accepted', 'aiAcc', 'aiDone']) r[k] = new Set(d[k]);
   for (const k of ['aiReasons', 'aiNotes', 'aiFlags']) r[k] = new Map(d[k]);
   r.aiRun = d.aiRun; r.stdFrom = {...d.stdFrom}; r.odLimits = {...d.odLimits};
   if (JSON.stringify(d.fit) !== JSON.stringify(from.data.fit)) {
@@ -4649,6 +4644,7 @@ async function runProcessing(saved, autoAI) {
               accepted: new Set(saved && saved.accepted || []), analysis: null, cache: new Map(),
               files, aiReasons: new Map(Object.entries(saved && saved.aiReasons || {})), aiNotes: new Map(Object.entries(saved && saved.aiNotes || {}).map(([i, v]) => [+i, v])),
               aiFlags: new Map(Object.entries(saved && saved.aiFlags || {}).map(([i, v]) => [+i, v])), aiRun: saved && saved.aiRun || null, aiAcc: new Set(Object.keys(saved && saved.aiAcc || {}).map(Number)),
+              aiDone: new Set(Object.keys(saved && saved.aiDone || {}).map(Number)),
               view: 'all', cur: null, limit: FLAG.BATCH, flagCache: null, stdFrom: saved && saved.stdFrom || {},
               ready: new Set(), done: new Set(), nextRel: 0, seen: new Set(), fresh: null, fitting: false, shown: false, restoring: !!saved};
     // Open the review right away: every plate is a grey tile until its fit is done.
@@ -5035,6 +5031,7 @@ function aiApplyOp(op) {
   op.excl.forEach(k => { r.excl.add(k); if (op.reasons && op.reasons[k]) (r.aiReasons || (r.aiReasons = new Map())).set(k, op.reasons[k]); });
   if (op.note) (r.aiNotes || (r.aiNotes = new Map())).set(op.p, op.note);
   if (op.model) r.aiRun = {model: op.model, date: new Date().toISOString().slice(0, 10)};
+  (r.aiDone || (r.aiDone = new Set())).add(op.p);
   r.accepted.delete(op.p); r.aiAcc.delete(op.p);
   if (op.accept) { r.accepted.add(op.p); r.aiAcc.add(op.p); }
   if (op.needs) (r.aiFlags || (r.aiFlags = new Map())).set(op.p, op.needs);
@@ -5056,13 +5053,23 @@ function aiSyncButtons() {
   if (all) all.disabled = aiState.busy || aiCurrentPlate() == null || review.fitting || !aiState.consent || !aiState.key.trim();
   if (forget) forget.disabled = !aiState.key;
 }
+// Nothing left for Claude: it has reviewed at least one plate and every other plate is accepted.
+function aiAllDone() {
+  const r = review;
+  if (!r || r.fitting || !r.aiDone || !r.aiDone.size || aiState.busy) return false;
+  return [...Array(r.numPlates).keys()].every(p => r.aiDone.has(p) || r.accepted.has(p));
+}
 function aiOpenLabel() {
   const b = aiState.bulk;
-  return b ? `Claude is reviewing… ${b.done}/${b.total}` : 'Review with Claude';
+  return b ? `Claude is reviewing… ${b.done}/${b.total}` : aiAllDone() ? 'Reviewed by Claude' : 'Review with Claude';
+}
+function aiSyncOpenButton() {
+  const bt = document.getElementById('aiOpenBtn'); if (!bt) return;
+  bt.textContent = aiOpenLabel(); bt.disabled = aiAllDone();
 }
 function aiRefresh() {
   const el = document.getElementById('reviewAI'); if (el && aiState.open) el.innerHTML = aiCardHtml();
-  const bt = document.getElementById('aiOpenBtn'); if (bt) bt.textContent = aiOpenLabel();
+  aiSyncOpenButton();
   if (document.getElementById('autoAiChk').checked) autoAiRender();
 }
 function aiOpenDialog(open) {

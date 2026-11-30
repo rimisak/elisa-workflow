@@ -31,6 +31,10 @@ h1{font-size:20px;font-weight:600;letter-spacing:-.3px}
 .browser-warning button{background:none;border:none;font-size:20px;line-height:1;color:#7a5200;cursor:pointer}
 .toolbar{display:flex;align-items:center;justify-content:space-between;margin-bottom:20px}
 .toolbar-title{display:flex;align-items:center;gap:10px}
+.hist-btns{display:inline-flex;gap:6px;margin-left:4px}
+.icon-btn{width:30px;height:30px;display:inline-flex;align-items:center;justify-content:center;border:none;border-radius:8px;background:#e5e5ea;color:#1c1c1e;cursor:pointer}
+.icon-btn:hover:not(:disabled){background:#d1d1d6}
+.icon-btn:disabled{opacity:.35;cursor:default}
 .app-icon{width:40px;height:40px;flex-shrink:0;line-height:0}
 .progress-track{height:10px;background:#e5e5ea;border-radius:999px;overflow:hidden}
 .progress-fill{height:100%;width:0;background:linear-gradient(90deg,#007aff,#5ac8fa);border-radius:999px;}
@@ -366,6 +370,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
   <div class="toolbar-title">
     <div class="app-icon" id="appIcon"></div>
     <h1>ELISA Workflow</h1>
+    <span class="hist-btns" onclick="event.stopPropagation()"><button type="button" class="icon-btn" data-hist="undo" title="Undo (⌘Z / Ctrl+Z)" aria-label="Undo" disabled><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button><button type="button" class="icon-btn" data-hist="redo" title="Redo (⇧⌘Z / Ctrl+Y)" aria-label="Redo" disabled><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg></button></span>
   </div>
   <div class="toolbar-actions">
     <button class="btn btn-secondary btn-sm" onclick="startTour()" title="Walk through a full analysis with sample data">▶ Guided tour</button>
@@ -474,7 +479,8 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div class="sec" id="secReview">
   <div class="sec-head" onclick="toggleSection('secReview')">
-    <span class="sec-num">3</span><span class="sec-title">Reviewing</span>
+    <span class="sec-num">3</span><span class="sec-title" style="flex:none">Reviewing</span>
+    <span class="hist-btns" style="margin-right:auto" onclick="event.stopPropagation()"><button type="button" class="icon-btn" data-hist="undo" title="Undo (⌘Z / Ctrl+Z)" aria-label="Undo" disabled><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button><button type="button" class="icon-btn" data-hist="redo" title="Redo (⇧⌘Z / Ctrl+Y)" aria-label="Redo" disabled><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg></button></span>
     <span class="sec-badge idle" id="badgeReview">Not started</span><span class="sec-chev">▾</span>
   </div>
   <div class="sec-body">
@@ -506,7 +512,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers and sample names to Anthropic, with your own key and after you tick the consent box. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.81.0 &nbsp;·&nbsp; 30/11/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.82.0 &nbsp;·&nbsp; 30/11/2026</div>
 
 <script>
 'use strict';
@@ -531,6 +537,7 @@ function setBadge(id, text, cls) {
 // Badges and the download button follow the review state.
 function updateSections() {
   updateNewAnalysisBtn();
+  histSync();
   const r = review, btn = document.getElementById('downloadBtn'), hint = document.getElementById('downloadHint');
   const name = (document.getElementById('outputName').value.trim() || defaultOutputName()) + '.xlsx';
   document.getElementById('reviewEmpty').style.display = r ? 'none' : 'block';
@@ -671,6 +678,7 @@ function aiSessionPart(r) {
 function saveSession() {
   const r = review;
   if (!r || r.stale) return;
+  histCommit();
   storeSet('session', {
     excl: [...r.excl], ignored: [...(r.ignored || [])], warnIgnored: [...(r.warnIgnored || [])], odLimits: r.odLimits || {}, accepted: [...r.accepted], hidden: [...r.hidden], stdFrom: r.stdFrom || {}, ...aiSessionPart(r),
     files: r.files,
@@ -4134,7 +4142,7 @@ document.addEventListener('click', e => {
       const lim = act.dataset.act === 'resetLimits' ? {floor: null, ceiling: null} : {floor: num('floor'), ceiling: num('ceiling')};
       if (lim.floor != null && lim.ceiling != null && lim.floor >= lim.ceiling) { document.getElementById('reviewAdv').innerHTML = advFitHtml('The floor must be below the ceiling.'); break; }
       if (waitForFitting()) break;
-      review.odLimits = lim; syncOdLimits(); saveSession(); refitAll('Refitting all plates with the new range…'); break;
+      review.odLimits = lim; syncOdLimits(); review.busy = true; saveSession(); refitAll('Refitting all plates with the new range…'); break;
     }
     case 'curvePrev': stepCurve(-1); break;
     case 'curveNext': stepCurve(1); break;
@@ -4183,6 +4191,95 @@ function stepCurve(dir) {
   if (pos >= 1 && pos <= n) pc.samples.forEach((s, i) => { if (i !== pos - 1) review.hidden.add(p + '|' + s.name); });
   refreshReview(p);
 }
+
+// Undo / redo of every change to the review's data (exclusions, ignored suggestions and warnings, accepted plates,
+// borrowed standards, fit settings, OD limits, Claude's decisions). Each step is a snapshot, taken in saveSession
+// whenever something differs from the last one. Curve visibility and the sensitivity slider are view settings: not undone.
+const HIST_MAX = 100;
+function histSnap(r) {
+  const set = x => [...(x || [])].sort(), map = x => [...(x || [])].sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+  const data = {excl: set(r.excl), ignored: set(r.ignored), warnIgnored: set(r.warnIgnored), accepted: set(r.accepted), aiAcc: set(r.aiAcc),
+    aiReasons: map(r.aiReasons), aiNotes: map(r.aiNotes), aiFlags: map(r.aiFlags), aiRun: r.aiRun || null,
+    stdFrom: {...(r.stdFrom || {})}, odLimits: {...(r.odLimits || {})}, fit: structuredClone(fitConfig)};
+  return {data, sig: JSON.stringify(data), sugImpact: r.sugImpact, fitSource: r.meta.fitSource, runInfo: runInfoHtml};
+}
+function histStart() {
+  if (!review) return;
+  review.hist = {cur: histSnap(review), undo: [], redo: []};
+  histSync();
+}
+function histCommit() {
+  const r = review, h = r && r.hist;
+  if (!h || r.busy || r.fitting || aiState.bulk) return;   // half-done changes; a Claude run over all plates is one step
+  const snap = histSnap(r);
+  if (snap.sig === h.cur.sig) return;
+  h.undo.push(h.cur); if (h.undo.length > HIST_MAX) h.undo.shift();
+  h.cur = snap; h.redo.length = 0;
+  histSync();
+}
+function histCan(dir) {
+  const r = review;
+  return !!(r && !r.stale && r.hist && !r.busy && !r.fitting && !aiState.bulk && r.hist[dir].length);
+}
+function histSync() {
+  document.querySelectorAll('[data-hist]').forEach(b => { b.disabled = !histCan(b.dataset.hist); });
+}
+// Plates touched by the step between two snapshots.
+function histPlates(a, b) {
+  const out = new Set();
+  const diff = (x, y) => { const X = new Set(x.map(String)), Y = new Set(y.map(String)); return [...X].filter(k => !Y.has(k)).concat([...Y].filter(k => !X.has(k))); };
+  for (const k of ['excl', 'ignored', 'warnIgnored', 'accepted', 'aiAcc']) diff(a[k], b[k]).forEach(v => out.add(parseInt(v, 10)));
+  diff(Object.entries(a.stdFrom), Object.entries(b.stdFrom)).forEach(v => out.add(parseInt(v, 10)));
+  return [...out];
+}
+async function histApply(dir) {
+  const r = review;
+  if (!histCan(dir)) return false;
+  const h = r.hist, from = h.cur, to = h[dir].pop();
+  h[dir === 'undo' ? 'redo' : 'undo'].push(from);
+  h.cur = to;
+  const d = to.data;
+  for (const k of ['excl', 'ignored', 'warnIgnored', 'accepted', 'aiAcc']) r[k] = new Set(d[k]);
+  for (const k of ['aiReasons', 'aiNotes', 'aiFlags']) r[k] = new Map(d[k]);
+  r.aiRun = d.aiRun; r.stdFrom = {...d.stdFrom}; r.odLimits = {...d.odLimits};
+  if (JSON.stringify(d.fit) !== JSON.stringify(from.data.fit)) {
+    fitConfig = structuredClone(d.fit); r.meta.fit = fitConfig; r.meta.fitSource = to.fitSource; runInfoHtml = to.runInfo;
+    r.sugImpact = to.sugImpact; r.cache.clear();
+  }
+  syncOdLimits();
+  r.flagCache = null; r.undo = null; r.out = null; r.prepFailed = false; r.blobTok = (r.blobTok || 0) + 1;
+  r.busy = true; histSync();
+  try { await reanalyzeAsync(); refilterSuggested(); } finally { r.busy = false; }
+  if (review !== r || r.stale) return false;
+  // Show the plate the step touched; otherwise stay where the user is.
+  const touched = histPlates(from.data, d), box = document.querySelector('.plate-charts-block.current');
+  const was = r.cur, top = box ? box.scrollTop : 0;
+  if (touched.length === 1) {
+    r.cur = touched[0];
+    if (!visiblePlates().includes(r.cur)) r.view = 'all';
+    r.limit = Math.max(r.limit, visiblePlates().indexOf(r.cur) + 1);
+  }
+  renderReview();
+  if (r.cur != null) setCurrent(r.cur, r.cur !== was);
+  const now = document.querySelector('.plate-charts-block.current');
+  if (now && r.cur === was) now.scrollTop = top;
+  return true;
+}
+// Capture phase: the header buttons must not fold their section.
+document.addEventListener('click', e => {
+  const b = e.target.closest && e.target.closest('[data-hist]');
+  if (b) { e.stopPropagation(); histApply(b.dataset.hist); }
+}, true);
+document.addEventListener('keydown', e => {
+  if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
+  const k = e.key.toLowerCase();
+  const dir = k === 'z' ? (e.shiftKey ? 'redo' : 'undo') : k === 'y' && e.ctrlKey && !e.shiftKey ? 'redo' : null;
+  if (!dir || !review || !review.hist || aiState.open || document.querySelector('.ui-dlg')) return;
+  const t = e.target;   // text fields keep their own undo
+  if (t && (t.isContentEditable || t.tagName === 'TEXTAREA' || (t.tagName === 'INPUT' && !['checkbox', 'radio', 'range', 'button', 'file'].includes(t.type)))) return;
+  e.preventDefault();
+  histApply(dir);
+});
 
 // Keyboard review: ←/→ (or K/J) step through the listed plates, A accepts and moves on.
 document.addEventListener('keydown', e => {
@@ -4586,6 +4683,7 @@ async function runProcessing(saved) {
     if (wasShown && !Object.keys(review.stdFrom || {}).length) {
       refreshHeaders(); refreshListIncremental(); saveSession(); updateSections();
     } else renderReview();
+    histStart();
     prog.set(100, 'Done');
     setBadge('badgeProcessing', '✓ Done', 'done');
     setSection('secProcessing', false);
@@ -4783,18 +4881,16 @@ async function aiReviewPlate(p, signal) {
   const notes = String(out.notes || '');
   const canAccept = out.decision === 'accept' && !unreviewed.length && !undecided && !plateFlags(pc).noStd;
   const op = {review, p, excl: excl.map(x => x.key).filter(k => !review.excl.has(k)), ign: ign.map(x => x.key).filter(k => review.suggested.has(k)),
-              wasAccepted: review.accepted.has(p), wasAi: review.aiAcc.has(p), reasons: Object.fromEntries(excl.map(x => [x.key, 1])), note: notes, model: data.model || aiState.model, accept: canAccept, needs: out.decision === 'needs_human' ? (notes || 'Claude could not decide.') : ''};
+              reasons: Object.fromEntries(excl.map(x => [x.key, 1])), note: notes, model: data.model || aiState.model, accept: canAccept, needs: out.decision === 'needs_human' ? (notes || 'Claude could not decide.') : ''};
   const proposal = {p, decision: out.decision, notes, excl, ign, undecided, reviews, unreviewed, skipped, accepted: op.accept, usage: data.usage || null, secs: (performance.now() - t0) / 1000, model: data.model || aiState.model};
   return {op, proposal, chars: text.length};
 }
-// A new analysis or a new review starts clean: no old message or report, no run in progress, no Undo/Redo history.
+// A new analysis or a new review starts clean: no old message or report, no run in progress.
 function aiReset() {
   if (aiState.bulk && aiState.bulk.ctrl) aiState.bulk.ctrl.abort();
   aiState.bulk = null; aiState.busy = false; aiState.proposal = null; aiState.msg = null;
-  aiUndoStack.length = 0; aiRedoStack.length = 0;
   aiRefresh();
 }
-function aiPush(op) { aiUndoStack.push(op); aiRedoStack.length = 0; }
 async function aiAsk() {
   const p = aiCurrentPlate();
   if (p == null) return aiSet('No plate is shown yet.', 'err');
@@ -4805,7 +4901,7 @@ async function aiAsk() {
     const {op, proposal} = await aiReviewPlate(p);
     aiState.proposal = proposal;
     aiState.busy = false;
-    aiApplyOp(op); aiPush(op);
+    aiApplyOp(op);
     aiSet(`Claude's decisions for plate ${p + 1} are applied: ${op.excl.length} exclusion${op.excl.length === 1 ? '' : 's'}, ${op.ign.length} suggestion${op.ign.length === 1 ? '' : 's'} ignored${op.accept ? ', plate accepted' : ''}${op.needs ? ', flagged for you' : ''}. Use Undo if you disagree. (${proposal.secs.toFixed(1)} s${proposal.usage ? `, ${proposal.usage.input_tokens} tokens in / ${proposal.usage.output_tokens} out` : ''})`, 'ok');
     return;
   } catch (e) { aiSet(e.message, 'err'); }
@@ -4850,19 +4946,13 @@ async function aiAll() {
   await Promise.all([worker(), worker(), worker(), worker()]);
   const cancelled = ctrl.signal.aborted && !fatal;
   aiState.bulk = null; aiState.busy = false;
-  if (children.length) {
-    children.sort((a, b) => a.p - b.p);
-    aiPush({review: r, p: children[0].p, excl: [], ign: [], wasAccepted: false, children});
-  }
   const summary = `${cancelled ? 'Cancelled. ' : ''}Claude reviewed ${children.length} of ${plates.length} plate${plates.length === 1 ? '' : 's'}: ${stats.excl} exclusion${stats.excl === 1 ? '' : 's'}, ${stats.ign} suggestion${stats.ign === 1 ? '' : 's'} ignored, ${stats.accepted} plate${stats.accepted === 1 ? '' : 's'} accepted, ${stats.needs} flagged for you.`
     + (fatal ? ` Stopped: ${fatal}` : '') + (failed.length ? ` Failed: ${failed.join(' | ')}` : '') + (children.length ? ' Undo reverts the whole run.' : '');
   aiSet(summary, failed.length || fatal ? 'err' : 'ok');
-  if (children.length) { renderReview(); }
+  if (children.length) { renderReview(); }   // saves the run as one Undo step
 }
-// Claude's decisions are applied at once. Each application is one operation that can be undone and redone.
-const aiUndoStack = [], aiRedoStack = [];
+// Claude's decisions are applied at once; the shared review history (histApply) undoes and redoes them.
 function aiApplyOp(op) {
-  if (op.children) { op.children.forEach(aiApplyOp); return; }
   const r = review;
   op.ign.forEach(k => { r.ignored.add(k); r.suggested.delete(k); });
   op.excl.forEach(k => { r.excl.add(k); if (op.reasons && op.reasons[k]) (r.aiReasons || (r.aiReasons = new Map())).set(k, op.reasons[k]); });
@@ -4876,35 +4966,8 @@ function aiApplyOp(op) {
   if (op.excl.length) reanalyze();
   refreshReview(op.p);
 }
-function aiRevertOp(op) {
-  if (op.children) { [...op.children].reverse().forEach(aiRevertOp); return; }
-  const r = review;
-  op.excl.forEach(k => { r.excl.delete(k); if (r.aiReasons) r.aiReasons.delete(k); });
-  if (op.note && r.aiNotes) r.aiNotes.delete(op.p);
-  op.ign.forEach(k => r.ignored.delete(k));
-  refilterSuggested();
-  r.accepted.delete(op.p); r.aiAcc.delete(op.p);
-  if (op.wasAccepted) { r.accepted.add(op.p); if (op.wasAi) r.aiAcc.add(op.p); }
-  if (op.needs && r.aiFlags) r.aiFlags.delete(op.p);
-  r.flagCache = null;
-  r.out = null; r.prepFailed = false; r.blobTok = (r.blobTok || 0) + 1;
-  if (op.excl.length) reanalyze();
-  refreshReview(op.p);
-}
-function aiLive(stack) { return stack.filter(o => o.review === review); }
-function aiUndo() {
-  const op = aiLive(aiUndoStack).pop();
-  if (!op) return;
-  aiUndoStack.splice(aiUndoStack.indexOf(op), 1);
-  aiRevertOp(op); aiRedoStack.push(op); if (op.children) renderReview();
-  aiSet(op.children ? `Undid Claude's changes on ${op.children.length} plates.` : `Undid Claude's changes on plate ${op.p + 1}.`, 'info');
-}
-function aiRedo() {
-  const op = aiLive(aiRedoStack).pop();
-  if (!op) return;
-  aiRedoStack.splice(aiRedoStack.indexOf(op), 1);
-  aiApplyOp(op); aiUndoStack.push(op); if (op.children) renderReview();
-  aiSet(op.children ? `Re-applied Claude's changes on ${op.children.length} plates.` : `Re-applied Claude's changes on plate ${op.p + 1}.`, 'ok');
+async function aiHist(dir) {
+  if (await histApply(dir)) aiSet(dir === 'undo' ? 'Undid the last change.' : 'Redid the change.', dir === 'undo' ? 'info' : 'ok');
 }
 function aiSet(text, kind) { aiState.msg = text ? {text, kind: kind || 'info'} : null; aiRefresh(); }
 // Enable/disable the buttons in place (a re-render between mouse-down and click would swallow the click).
@@ -4972,8 +5035,8 @@ function aiCardHtml() {
         <button class="btn btn-black" data-ai="ask" ${s.busy || p == null || !ready ? 'disabled' : ''}>Review plate ${p == null ? '' : p + 1}</button>
         <button class="btn btn-black" data-ai="all" ${s.busy || p == null || review.fitting || !ready ? 'disabled' : ''}>Review all plates</button>
         <span style="flex:1"></span>
-        <button class="btn btn-secondary btn-sm" data-ai="undo" ${aiLive(aiUndoStack).length && !s.busy ? '' : 'disabled'} title="Undo the last change Claude made">↶ Undo</button>
-        <button class="btn btn-secondary btn-sm" data-ai="redo" ${aiLive(aiRedoStack).length && !s.busy ? '' : 'disabled'} title="Redo what you undid">↷ Redo</button>
+        <button class="btn btn-secondary btn-sm" data-ai="undo" ${histCan('undo') && !s.busy ? '' : 'disabled'} title="Undo the last change">↶ Undo</button>
+        <button class="btn btn-secondary btn-sm" data-ai="redo" ${histCan('redo') && !s.busy ? '' : 'disabled'} title="Redo what you undid">↷ Redo</button>
       </div>
       ${hint ? `<div class="adv-note">${hint}</div>` : ''}
       ${s.bulk ? `<div class="ai-bar"><div style="width:${Math.round(s.bulk.done / s.bulk.total * 100)}%"></div></div><div class="adv-note">Reviewed ${s.bulk.done} of ${s.bulk.total}${s.bulk.active.size ? ` · asking about plate${s.bulk.active.size > 1 ? 's' : ''} ${[...s.bulk.active].sort((a, b) => a - b).join(', ')}` : ''}.</div><div class="adv-btns"><button class="btn btn-secondary btn-sm" data-ai="cancel">Cancel</button></div>` : ''}
@@ -4991,8 +5054,8 @@ document.addEventListener('click', e => {
     case 'ask': aiAsk(); break;
     case 'all': aiAll(); break;
     case 'cancel': if (aiState.bulk) aiState.bulk.ctrl.abort(); break;
-    case 'undo': aiUndo(); break;
-    case 'redo': aiRedo(); break;
+    case 'undo': aiHist('undo'); break;
+    case 'redo': aiHist('redo'); break;
     case 'dismiss': aiState.proposal = null; aiRefresh(); break;
     case 'forget':
       aiState.key = ''; aiState.remember = false; aiState.consent = false; aiState.proposal = null; aiState.msg = null;

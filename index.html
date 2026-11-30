@@ -194,6 +194,7 @@ h1{font-size:20px;font-weight:600;letter-spacing:-.3px}
 #aiOpenBtn:disabled{background:#d1d1d6;color:#6c6c70;opacity:1;cursor:default}
 .auto-consent{align-items:center;gap:10px;margin-bottom:12px;cursor:pointer}
 .auto-consent input{width:18px;height:18px;margin:0;flex-shrink:0;accent-color:#007aff;cursor:pointer}
+input[data-aifield=key].key-missing{border:2px solid #ff3b30!important;background:#fff2f1!important;box-shadow:0 0 0 3px rgba(255,59,48,.18)}
 .ai-head{display:flex;justify-content:space-between;align-items:center;gap:10px}
 .ai-head b{font-size:14px}
 .ai-set{margin-top:8px;border:1px solid #e5e5ea;border-radius:8px;padding:6px 10px}.ai-set summary{cursor:pointer;font-size:12px;font-weight:600}.ai-body .ai-check{display:flex;gap:6px;align-items:flex-start;font-size:12px;margin-top:8px}.ai-body .ai-check input{width:auto;margin-top:2px}.ai-body .ai-consent{background:#fff7e6;border:1px solid #ffd99a;border-radius:8px;padding:6px 8px}.ai-body .ai-set label{display:block;font-size:12px;margin-top:8px}.ai-body .ai-set label.ai-check{display:flex}.ai-body .ai-set label input[type=password],.ai-body .ai-set label select{display:block;width:100%;box-sizing:border-box;margin-top:3px;font-size:12px;padding:4px 6px;border:1px solid #c7c7cc;border-radius:6px}
@@ -530,7 +531,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers, OD values, fit results, dilutions and standard concentrations (no sample names) to Anthropic, with your own key and after you tick the consent box. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.85.0 &nbsp;·&nbsp; 30/11/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.86.0 &nbsp;·&nbsp; 30/11/2026</div>
 
 <script>
 'use strict';
@@ -775,7 +776,9 @@ function updateProcessBtn() {
     : blocked || `Ready: ${csvFiles.length} CSV file(s) + metadata loaded.`;
   autoAiSync();
 }
-// ── Automatic Claude review (processing option). Off by default and never saved; the consent is asked for every run.
+// ── Automatic Claude review (processing option). Off by default; whether it is on is remembered in this browser.
+// The consent is never saved and is asked for every run.
+const AUTO_AI_STORE = 'elisaAutoAi';
 // What still stops processing while the option is on ('' = nothing).
 function autoAiMissing() {
   if (!document.getElementById('autoAiChk').checked) return '';
@@ -783,7 +786,7 @@ function autoAiMissing() {
   if (!document.getElementById('autoAiConsent').checked) return 'Automatic Claude review: tick the consent box.';
   return '';
 }
-// Draws the panel; the settings start collapsed every time the option is switched on.
+// Draws the panel. The settings start collapsed, except while the API key is missing.
 function autoAiRender() {
   const on = document.getElementById('autoAiChk').checked, el = document.getElementById('autoAiPanel');
   document.getElementById('autoAiBox').style.display = on ? 'block' : 'none';
@@ -799,16 +802,25 @@ function autoAiSync() {
   const el = document.getElementById('autoAiPanel');
   if (!el.firstChild) return;
   document.getElementById('autoAiPrice').textContent = aiPriceNote(csvFiles.length);
+  if (!aiState.key.trim()) el.querySelector('details').open = true;
   el.querySelector('summary').textContent = 'Connection & settings' + (aiState.key.trim() ? ' · key set' : '');
   el.querySelector('[data-ai="forget"]').disabled = !aiState.key;
 }
-function autoAiOff() {
-  document.getElementById('autoAiChk').checked = false;
+function autoAiNoConsent() {
+  document.getElementById('autoAiConsent').checked = false;
   autoAiRender();
+}
+// Switches the option as it was left last time (called once the page is set up).
+function autoAiRestore() {
+  try { document.getElementById('autoAiChk').checked = localStorage.getItem(AUTO_AI_STORE) === '1'; } catch (e) {}
+  autoAiRender(); updateProcessBtn();
 }
 document.addEventListener('change', e => {
   if (e.target.id !== 'autoAiChk' && e.target.id !== 'autoAiConsent') return;
-  if (e.target.id === 'autoAiChk') { aiState.msg = null; autoAiRender(); }
+  if (e.target.id === 'autoAiChk') {
+    try { if (e.target.checked) localStorage.setItem(AUTO_AI_STORE, '1'); else localStorage.removeItem(AUTO_AI_STORE); } catch (err) {}
+    aiState.msg = null; document.getElementById('autoAiPanel').innerHTML = ''; autoAiRender();
+  }
   updateProcessBtn();
 });
 // The Process button. Restored sessions and the guided tour call runProcessing directly, so they never send anything.
@@ -1037,7 +1049,7 @@ async function newAnalysis(skipConfirm) {
       !(await uiConfirm('Start a new analysis? This clears both files and the current analysis, including any exclusions.', 'Start new analysis'))) return;
   runGen++;
   aiReset();
-  autoAiOff();
+  autoAiNoConsent();
   document.getElementById('outputName').value = defaultOutputName();
   dropSession();
   review = null;
@@ -5090,7 +5102,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && aiState.op
 function aiSettingsHtml(open, attr) {
   const s = aiState, esc = escapeXml;
   return `<details class="ai-set" ${attr} ${open ? 'open' : ''}><summary>Connection &amp; settings${s.key.trim() ? ' · key set' : ''}</summary>
-        <label>API key <input type="password" autocomplete="off" spellcheck="false" data-aifield="key" value="${esc(s.key)}" placeholder="sk-ant-…"></label>
+        <label>API key <input type="password" autocomplete="off" spellcheck="false" data-aifield="key" class="${s.key.trim() ? '' : 'key-missing'}" aria-invalid="${!s.key.trim()}" value="${esc(s.key)}" placeholder="sk-ant-…"></label>
         <div class="adv-note">No key yet? <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">Create one in the Claude Console</a>. API usage is billed separately from a claude.ai subscription.</div>
         <label class="ai-check"><input type="checkbox" data-aifield="remember" ${s.remember ? 'checked' : ''}> Remember the key on this device (anyone using this browser profile could read it; it is never saved in the session or workbook)</label>
         <label>Model <select data-aifield="model">${AI_MODELS.map(x => `<option value="${x.id}" ${x.id === s.model ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select></label>
@@ -5119,7 +5131,7 @@ function aiCardHtml() {
       + `<div class="adv-btns"><button class="btn btn-secondary btn-sm" data-ai="dismiss">Hide this report</button></div></div>`;
   }
   const ready = !!s.key.trim() && s.consent;
-  const setupOpen = s.settingsOpen != null ? s.settingsOpen : !s.key.trim();
+  const setupOpen = !s.key.trim() || !!s.settingsOpen;
   const hint = !s.key.trim() ? 'Add your API key under “Connection & settings” to start.' : (!s.consent ? 'Tick the consent box to start.' : '');
   return `<div class="ai-head"><b>Review with Claude</b><button class="btn btn-secondary btn-sm" data-ai="close">Close</button></div>
     <div class="ai-body">
@@ -5158,6 +5170,12 @@ document.addEventListener('click', e => {
       document.getElementById('autoAiConsent').checked = false;
       aiRefresh(); updateProcessBtn(); break;
   }
+});
+// The highlight on a missing key goes as soon as something is typed.
+document.addEventListener('input', e => {
+  if (!e.target.matches || !e.target.matches('[data-aifield=key]')) return;
+  const missing = !e.target.value.trim();
+  e.target.classList.toggle('key-missing', missing); e.target.setAttribute('aria-invalid', missing);
 });
 document.addEventListener('change', e => {
   const f = e.target.closest && e.target.closest('[data-aifield]');
@@ -5386,6 +5404,7 @@ async function clearStoredData() {
   if (!(await uiConfirm('Delete everything this app keeps in this browser?\n\nThis clears the loaded files, the review state, a remembered API key and the interface settings. Downloaded workbooks are not affected.', 'Delete'))) return;
   await newAnalysis(true);
   aiState.key = ''; aiState.remember = false; aiState.consent = false;
+  document.getElementById('autoAiChk').checked = false; autoAiRender(); updateProcessBtn();
   try { Object.keys(localStorage).filter(k => k.startsWith('elisa')).forEach(k => localStorage.removeItem(k)); } catch (e) {}
   await new Promise(res => { try { const r = indexedDB.deleteDatabase('elisa-app'); r.onsuccess = r.onerror = r.onblocked = () => res(); } catch (e) { res(); } });
   uiAlert('Stored data cleared.');
@@ -5408,6 +5427,7 @@ document.addEventListener('keydown', e => {
 });
 document.querySelectorAll('.drop-zone').forEach(z => { z.tabIndex = 0; z.setAttribute('role', 'button'); });
 
+autoAiRestore();
 restoreFiles();
 </script>
 </body>

@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Working rules for every change
 
-- **Update the footer on every change.** The page footer in `index.html` (`.page-footer`, near the end of the markup) reads `Kasimir Reich · v<version> · <DD/MM/YYYY>`. Set the date to today's date and bump the version in the same edit. Version scheme: `MAJOR.MINOR.PATCH` — patch for fixes and tweaks, minor for new features, major for breaking changes to the workflow or output layout. Current: v1.88.1
+- **Update the footer on every change.** The page footer in `index.html` (`.page-footer`, near the end of the markup) reads `Kasimir Reich · v<version> · <DD/MM/YYYY>`. Set the date to today's date and bump the version in the same edit. Version scheme: `MAJOR.MINOR.PATCH` — patch for fixes and tweaks, minor for new features, major for breaking changes to the workflow or output layout. Current: v1.89.0
 - **Commit after each edit.** When a change is finished, commit it straight away (small, focused commits; message explains the why). Don't let edits pile up uncommitted.
 
 ## What this is
@@ -93,6 +93,10 @@ Processing shows a progress bar with percentage and an ETA (pace so far). Fittin
 The old hard clamps (ED50 ≥ 10, concentration ≥ 0.01) are now optional settings on `fitConfig`: `minED50` and `minCon` (null/absent = no minimum, since v1.72; v1.69–1.71 clamped automatically to the first dilution / the lower reliable-range edge, which hid extrapolated values). Edited in the Advanced card ("Lowest reported values", applied with the fit bounds → refit; Reset clears them; shown in the Protocol sheet). Out-of-range values are reported as fitted and marked by `ed50Warnings` ("below/above dilutions") and `limitInfo` (`<`/`>`). ED50 is rounded to 2 decimals below 100; `roundCon` keeps 3 significant digits below 1. `clampED50` and `roundCon` are in `fitWorkerSource`'s `fns`; `limitInfo` uses `fitConfig.minCon` as a minimum for the reported limit.
 
 **Advanced sheet block (v1.71):** "Reliable range and lowest reported values (optional)" with rows Floor OD, Ceiling OD, Min. ED50, Min. concentration (value in column B, empty = automatic; read by label in `parseFitSettings`, written by `createTemplate`). Min. ED50 / Min. concentration land in `fit.minED50` / `fit.minCon` (so Reset in the review returns to them); floor/ceiling become `meta.odLimits`, the starting `review.odLimits` unless a saved session already holds a floor or ceiling. Values set in the review override the sheet.
+
+## Inverted samples (pipetted the wrong way round)
+
+`review.inv` holds `"plate|col"` keys (buttons under the row buttons, `invertBarHtml`/`toggleInvert`; samples only). The fits receive them as `"plate|col|inv"` markers merged into the exclusion set (`fitExcl(r)`: **pass that, not `r.excl`, to anything that fits or builds the data sheet**). `getSeries` reverses such a column, so the array index stays the dilution step; a point's `i` is that step and `row` its well row, and exclusion keys stay by row. `refreshSuggestions` rescreens the column. Raw values in the output are unchanged; the Protocol sheet names the sample "(dilution order inverted)" and the Excluded Points sheet uses the true dilution. Saved in `saveSession`, `buildSessionSheet`, `remapSession` and the undo snapshots. Claude can ask for it (`invert` in `AI_SCHEMA`); its `dose_index` counts dilution steps, and a plate where it inverted something is flagged for the user instead of accepted.
 
 ## Ignoring suggested outliers
 

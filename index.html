@@ -322,6 +322,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 .row-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:8px;font-size:12px;color:#636366}
 .rowbtn{border:1px solid #c7c7cc;border-radius:6px;min-width:28px;padding:2px 8px;font-size:12px;font-weight:600;cursor:pointer;background:#fff}
 .rowbtn.on{border-color:#6c6c70;background:#f2f2f7;color:#636366;text-decoration:line-through}
+.rowbtn.invbtn.on{border-color:#007aff;background:#eef5ff;color:#0a58ca;text-decoration:none}
 .chip-row{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
 .chip{border:1px solid;border-radius:999px;padding:3px 10px;font-size:12px;cursor:pointer;background:#fff}
 .chip-dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:baseline}
@@ -533,7 +534,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers, OD values, fit results, dilutions and standard concentrations (no sample names) to Anthropic, with your own key and after you tick the consent box. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.88.1 &nbsp;·&nbsp; 30/11/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.89.0 &nbsp;·&nbsp; 30/11/2026</div>
 
 <script>
 'use strict';
@@ -703,7 +704,7 @@ function saveSession() {
   if (!r || r.stale) return;
   histCommit();
   storeSet('session', {
-    excl: [...r.excl], ignored: [...(r.ignored || [])], warnIgnored: [...(r.warnIgnored || [])], odLimits: r.odLimits || {}, accepted: [...r.accepted], hidden: [...r.hidden], stdFrom: r.stdFrom || {}, ...aiSessionPart(r),
+    excl: [...r.excl], inv: [...(r.inv || [])], ignored: [...(r.ignored || [])], warnIgnored: [...(r.warnIgnored || [])], odLimits: r.odLimits || {}, accepted: [...r.accepted], hidden: [...r.hidden], stdFrom: r.stdFrom || {}, ...aiSessionPart(r),
     files: r.files,
     opts: {
       subtractBg: document.getElementById('subtractBgChk').checked,
@@ -740,7 +741,7 @@ function remapSession(sess, files) {
   const byPlate = o => Object.fromEntries(Object.entries(o || {}).filter(([i]) => map[i] != null).map(([i, v]) => [map[i], v]));
   const byKey = o => Object.fromEntries(Object.entries(o || {}).map(([k, v]) => [key(k), v]).filter(([k]) => k != null));
   return {...sess, aiReasons: byKey(sess.aiReasons), aiNotes: byPlate(sess.aiNotes), aiFlags: byPlate(sess.aiFlags), aiAcc: byPlate(sess.aiAcc), aiDone: byPlate(sess.aiDone), aiReports: byPlate(sess.aiReports),
-    excl: keys(sess.excl), ignored: keys(sess.ignored), warnIgnored: keys(sess.warnIgnored), hidden: keys(sess.hidden), stdFrom,
+    excl: keys(sess.excl), inv: keys(sess.inv), ignored: keys(sess.ignored), warnIgnored: keys(sess.warnIgnored), hidden: keys(sess.hidden), stdFrom,
     accepted: (sess.accepted || []).map(i => map[i]).filter(n => n != null),
     kept: Object.keys(map).length, lost: sess.files.length - Object.keys(map).length};
 }
@@ -2000,6 +2001,7 @@ function getSeries(grid, plateIdx, excl) {
   const offset = plateIdx * 14;
   const result = new Map();  // preserves insertion order
   result.colOf = new Map();
+  result.inverted = new Set();   // names of columns pipetted the wrong way round (marker "plate|col|inv" in `excl`)
   for (let c = 1; c <= 12; c++) {
     const colIdx = offset + c;
     const rawName = grid[7][colIdx];
@@ -2014,6 +2016,9 @@ function getSeries(grid, plateIdx, excl) {
                  && !(excl && excl.has(exKey(plateIdx, c, r - 9)));
       vals.push(ok ? v : null);
     }
+    // Inverted: row H holds the first dilution, so the series is handed on reversed (index = dilution step, as
+    // everywhere). Exclusion keys stay by row, i.e. by well. The standard is never inverted.
+    if (excl && excl.has(`${plateIdx}|${c}|inv`) && name !== 'standard') { vals.reverse(); result.inverted.add(key); }
     result.set(key, vals);
     result.colOf.set(key, c);
   }
@@ -2666,13 +2671,13 @@ function plateBounds(series, fc) {
 function* plateEntryGen(grid, p, meta, fc, excl, logFn, stdOverride) {
   const {seriesST, seriesSA} = meta;
   const series = getSeries(grid, p, excl);
-  const rawSeries = getSeries(grid, p);   // includes excluded wells, for the charts
+  const rawSeries = getSeries(grid, p, new Set([...excl].filter(k => k.endsWith('|inv'))));   // includes excluded wells, for the charts
   const mkPts = (vals, xs, pred) => vals
     .map((v,i)=>({x:xs[i], y:v, i}))
     .filter(q=>q.y!==null&&isFinite(q.y)&&(!pred||pred(q)));
-  const flag = (q, col) => {
-    const key = exKey(p, col, q.i);
-    return {...q, key, excluded: excl.has(key), suggested: false};
+  const flag = (q, col, inverted) => {
+    const row = inverted ? 7 - q.i : q.i, key = exKey(p, col, row);   // q.i = dilution step, row = the well's row
+    return {...q, row, key, excluded: excl.has(key), suggested: false};
   };
   const fcp = plateBounds(series, fc);   // this plate's bottom/top bounds (see plateBounds)
   logFn(`  Plate ${p+1}: fitting EC50...`);
@@ -2689,11 +2694,14 @@ function* plateEntryGen(grid, p, meta, fc, excl, logFn, stdOverride) {
   for (let i = 0; i < ec50Fits.length; i++) {
     const f = ec50Fits[i];
     if (!f.isSample) continue;
-    const allPts = mkPts(rawSeries.get(f.name), seriesSA).map(q => flag(q, f.col));
+    const inverted = rawSeries.inverted.has(f.name);
+    const allPts = mkPts(rawSeries.get(f.name), seriesSA).map(q => flag(q, f.col, inverted));
     if (allPts.length === 0) continue;
     const c = sampleChoices[i] || {};
     samples.push({
       name: f.name,
+      col: f.col,
+      inverted,
       params: f.params,
       ed50: f.params ? f.params[2] : null,
       points: allPts,
@@ -2945,7 +2953,7 @@ function buildProtocolSheet(meta, plateFits, plateCharts, fit) {
   plateCharts.forEach((pc, i) => {
     for (const smp of pc.samples) {
       const used = smp.points.filter(q => !q.excluded).length;
-      const head = [{v:plateLabel(i), t:'s', s:lblS}, {v:smp.name, t:'s'}];
+      const head = [{v:plateLabel(i), t:'s', s:lblS}, {v:smp.inverted ? `${smp.name} (dilution order inverted)` : smp.name, t:'s'}];
       if (smp.params) {
         const [bottom, top, ic50, hill] = smp.params;
         data.push([...head, {v:r4(bottom), t:'n'}, {v:r4(top), t:'n'}, {v:r4(ic50), t:'n'}, {v:r4(hill), t:'n'}, {v:used, t:'n'}]);
@@ -3304,10 +3312,41 @@ function pointLabel(key) {
   return null;
 }
 
+// What the fits get: the excluded wells plus a "plate|col|inv" marker per inverted column, so plate caches,
+// workers and refits need no extra argument.
+function fitExcl(r) {
+  return r.inv && r.inv.size ? new Set([...r.excl, ...[...r.inv].map(k => k + '|inv')]) : r.excl;
+}
+// Recomputes the outlier suggestions of one sample column (after its dilution order changed). A new map, so
+// undo snapshots keep the old one.
+function refreshSuggestions(p, col) {
+  const r = review, m = new Map([...(r.sugImpact || [])].filter(([k]) => !k.startsWith(`${p}|${col}|`)));
+  const pc = r.analysis.plateCharts[p], smp = pc && pc.samples.find(q => q.col === col);
+  if (smp && r.meta.detectOutliers !== false)
+    for (const q of suggestOutliers(smp.points, smp.params, pc.fc || fitConfig, false, pc.std.range && pc.std.range.ok ? pc.std.range.highOD : 1.5)) m.set(q.key, q.impact);
+  r.sugImpact = m;
+  refilterSuggested();
+}
+// Flips the dilution order of one sample (key "plate|col"): for a column pipetted the wrong way round.
+function toggleInvert(key) {
+  const r = review, [p, col] = key.split('|').map(Number);
+  if (r.busy) return;
+  if (!r.inv.delete(key)) r.inv.add(key);
+  r.accepted.delete(p); r.aiAcc.delete(p);
+  r.out = null; r.prepFailed = false; r.blobTok = (r.blobTok || 0) + 1;
+  reanalyze();
+  refreshSuggestions(p, col);
+  refreshReview(p);
+}
+function invertBarHtml(pc) {
+  if (!pc.samples.length) return '';
+  const btns = pc.samples.map(smp => `<button class="rowbtn invbtn${smp.inverted ? ' on' : ''}" data-invert="${pc.plateIndex}|${smp.col}" aria-pressed="${!!smp.inverted}" title="${smp.inverted ? 'Restore the dilution order of' : 'Read the dilutions of'} ${escapeXml(smp.name)}${smp.inverted ? '' : ' from row H to row A (pipetted the wrong way round)'}">${smp.inverted ? '⇅ ' : ''}${escapeXml(smp.name)}</button>`).join('');
+  return `<div class="row-bar"><span>Invert a sample pipetted the wrong way:</span>${btns}</div>`;
+}
 function reanalyze() {
   const r = review;
   r.flagCache = null;
-  r.analysis = buildDataSheet(r.grid, r.numPlates, r.meta, fitConfig, () => {}, r.excl, r.cache, r.stdFrom, r.fitting ? r.ready : null);
+  r.analysis = buildDataSheet(r.grid, r.numPlates, r.meta, fitConfig, () => {}, fitExcl(r), r.cache, r.stdFrom, r.fitting ? r.ready : null);
 }
 
 // Refits plates whose exclusions changed. Many plates at once (bulk exclude / restore) go through the
@@ -3327,15 +3366,15 @@ function waitForFitting() {
 }
 async function reanalyzeAsync() {
   const r = review;
-  const todo = [...Array(r.numPlates).keys()].filter(p => !(r.stdFrom && r.stdFrom[p] != null) && (!r.fitting || r.ready.has(p)) && !r.cache.has(plateSig(p, r.excl)));
+  const todo = [...Array(r.numPlates).keys()].filter(p => !(r.stdFrom && r.stdFrom[p] != null) && (!r.fitting || r.ready.has(p)) && !r.cache.has(plateSig(p, fitExcl(r))));
   if (todo.length >= 3) {
     const pool = createFitPool(r.grid, r.meta, fitConfig, todo.length);
     if (pool) {
       let done = 0;
       setBusy(`Refitting ${todo.length} plates…`);
       try {
-        await Promise.all(todo.map(p => pool.run({type: 'plate', p, excl: [...r.excl].filter(k => k.startsWith(p + '|'))})
-          .then(entry => { r.cache.set(plateSig(p, r.excl), entry); setBusy(`Refitting ${todo.length} plates… ${++done}/${todo.length}`); })));
+        await Promise.all(todo.map(p => pool.run({type: 'plate', p, excl: [...fitExcl(r)].filter(k => k.startsWith(p + '|'))})
+          .then(entry => { r.cache.set(plateSig(p, fitExcl(r)), entry); setBusy(`Refitting ${todo.length} plates… ${++done}/${todo.length}`); })));
       } catch (_) { /* fall back to the main thread below */ }
       pool.close();
       setBusy('');
@@ -3414,7 +3453,7 @@ function resultsTableHtml(p) {
     const name = String(grid[7][p * 14 + c] ?? '').trim();
     if (!name || /^(blank|standard)$/i.test(name)) continue;
     const s = (review.analysis.plateCharts[p] || {samples: []}).samples.find(q => q.name === name);
-    cols.push({name, ed: ec50Rows[p * 14 + c], con: conRows[p * 14 + c], warn: limitWarning(review.analysis.plateCharts[p], s), edw: ed50Warnings(review.analysis.plateCharts[p], s),
+    cols.push({name, inv: !!s && s.inverted, ed: ec50Rows[p * 14 + c], con: conRows[p * 14 + c], warn: limitWarning(review.analysis.plateCharts[p], s), edw: ed50Warnings(review.analysis.plateCharts[p], s),
       hiEd: !!s && !warnIgnored(review.analysis.plateCharts[p], s) && ed50Warnings(review.analysis.plateCharts[p], s).some(w => w.kind === 'nosignal' || w.kind === 'range'),
       hiCon: !!s && !warnIgnored(review.analysis.plateCharts[p], s) && (!!limitInfo(review.analysis.plateCharts[p], s) || ed50Warnings(review.analysis.plateCharts[p], s).some(w => w.kind === 'nosignal'))});
   }
@@ -3422,7 +3461,7 @@ function resultsTableHtml(p) {
   const eds = cols.map(x => x.ed), cons = cols.map(x => x.con);
   const td = (v, all, hi) => `<td class="${hi ? 'warn-cell' : ''}" style="${scaleColor(all, v)}">${v == null || v === '' ? '' : escapeXml(String(v))}</td>`;
   const anyWarn = cols.some(x => x.warn), anyEdw = cols.some(x => x.edw.length);
-  return `<table class="res-table"><thead><tr><th></th>${cols.map(x => `<th>${escapeXml(x.name)}</th>`).join('')}</tr></thead><tbody>
+  return `<table class="res-table"><thead><tr><th></th>${cols.map(x => `<th${x.inv ? ' title="Dilution order inverted"' : ''}>${x.inv ? '⇅ ' : ''}${escapeXml(x.name)}</th>`).join('')}</tr></thead><tbody>
     <tr><th>ED50</th>${cols.map(x => td(x.ed, eds, x.hiEd)).join('')}</tr>
     ${anyEdw ? `<tr class="warn-row"><th>ED50 warning</th>${cols.map(x => `<td title="${escapeXml(x.edw.map(w => w.full).join('. '))}">${x.edw.length ? '⚠ ' + escapeXml(x.edw.map(w => w.short).join(', ')) : ''}</td>`).join('')}</tr>` : ''}
     <tr><th>Conc. (${escapeXml((review && review.meta && review.meta.outUnit) || 'µg/mL')})</th>${cols.map(x => td(x.con, cons, x.hiCon)).join('')}</tr>${anyWarn ? `<tr class="warn-row"><th>Conc. warning</th>${cols.map(x => `<td title="${escapeXml(x.warn)}">${x.warn ? '⚠ ' + escapeXml(x.warn.startsWith('Below') ? 'below range' : 'above range') : ''}</td>`).join('')}</tr>` : ''}</tbody></table>${anyWarn ? '<div class="res-note">⚠ = outside the standard curve\'s reliable range (5–95 % of its span, or every reading above its ceiling); hover for the bound. The concentration shown is not reliable.</div>' : ''}${anyEdw ? '<div class="res-note">ED50 ⚠ = the ED50 should not be trusted; hover for the reason.</div>' : ''}`;
@@ -3469,23 +3508,23 @@ function plateBlockHtml(pc) {
     for (const q of s.points) {
       if (!q.excluded && !q.suggested) continue;
       const ex = q.excluded;
-      const chip = `<button class="chip ${ex ? 'excluded' : 'suggested'}" ${only(s.name, ` data-key="${q.key}"` + (ex ? ' data-showexcl="1"' : ''))} title="${escapeXml(`${s.name} · ${'ABCDEFGH'[q.i]} · OD ${q.y.toFixed(3)} — click to show only this curve; click again to ${ex ? 'restore' : 'exclude'} the point`)}"><span class="chip-dot" style="background:${col}"></span>${escapeXml(s.name)} · Dilution ${Math.round(q.x * 100) / 100}</button>`;
+      const chip = `<button class="chip ${ex ? 'excluded' : 'suggested'}" ${only(s.name, ` data-key="${q.key}"` + (ex ? ' data-showexcl="1"' : ''))} title="${escapeXml(`${s.name} · ${'ABCDEFGH'[q.row]} · OD ${q.y.toFixed(3)} — click to show only this curve; click again to ${ex ? 'restore' : 'exclude'} the point`)}"><span class="chip-dot" style="background:${col}"></span>${escapeXml(s.name)} · Dilution ${Math.round(q.x * 100) / 100}</button>`;
       sections[ex ? 2 : 1].push(ex ? chip : `<span class="chip-wrap">${chip}${ignoreBtn(q.key)}</span>`);
     }
     for (const q of s.points) {
       if (q.excluded || q.suggested || !r.ignored.has(q.key)) continue;
-      sections[3].push(`<span class="chip-wrap"><button class="chip ignored" data-unignore="${q.key}" title="${escapeXml(`${s.name} · ${'ABCDEFGH'[q.i]} · OD ${q.y.toFixed(3)} — ignored suggestion; click to suggest it again`)}"><span class="chip-dot" style="background:${col}"></span>${escapeXml(s.name)} · Dilution ${Math.round(q.x * 100) / 100}</button></span>`);
+      sections[3].push(`<span class="chip-wrap"><button class="chip ignored" data-unignore="${q.key}" title="${escapeXml(`${s.name} · ${'ABCDEFGH'[q.row]} · OD ${q.y.toFixed(3)} — ignored suggestion; click to suggest it again`)}"><span class="chip-dot" style="background:${col}"></span>${escapeXml(s.name)} · Dilution ${Math.round(q.x * 100) / 100}</button></span>`);
     }
   });
   for (const q of pc.std.points) {
     if (!q.excluded && !q.suggested) continue;
     const ex = q.excluded;
-    const chip = `<button class="chip ${ex ? 'excluded' : 'suggested'}" data-k="${q.key}" title="${escapeXml(`Standard · ${'ABCDEFGH'[q.i]} · OD ${q.y.toFixed(3)} — click to ${ex ? 'restore' : 'exclude'}`)}"><span class="chip-dot" style="background:#1c1c1e"></span>Standard · Conc. ${Math.round(q.x * 100) / 100}</button>`;
+    const chip = `<button class="chip ${ex ? 'excluded' : 'suggested'}" data-k="${q.key}" title="${escapeXml(`Standard · ${'ABCDEFGH'[q.row]} · OD ${q.y.toFixed(3)} — click to ${ex ? 'restore' : 'exclude'}`)}"><span class="chip-dot" style="background:#1c1c1e"></span>Standard · Conc. ${Math.round(q.x * 100) / 100}</button>`;
     sections[ex ? 2 : 1].push(ex ? chip : `<span class="chip-wrap">${chip}${ignoreBtn(q.key)}</span>`);
   }
   for (const q of pc.std.points) {
     if (q.excluded || q.suggested || !r.ignored.has(q.key)) continue;
-    sections[3].push(`<span class="chip-wrap"><button class="chip ignored" data-unignore="${q.key}" title="${escapeXml(`Standard · ${'ABCDEFGH'[q.i]} · OD ${q.y.toFixed(3)} — ignored suggestion; click to suggest it again`)}"><span class="chip-dot" style="background:#1c1c1e"></span>Standard · Conc. ${Math.round(q.x * 100) / 100}</button></span>`);
+    sections[3].push(`<span class="chip-wrap"><button class="chip ignored" data-unignore="${q.key}" title="${escapeXml(`Standard · ${'ABCDEFGH'[q.row]} · OD ${q.y.toFixed(3)} — ignored suggestion; click to suggest it again`)}"><span class="chip-dot" style="background:#1c1c1e"></span>Standard · Conc. ${Math.round(q.x * 100) / 100}</button></span>`);
   }
   for (const n of fl.ignoredWarn) sections[3].push(`<span class="chip-wrap"><button class="chip ignored" data-warnunign="${p}|${escapeXml(n)}" title="Warnings for ${escapeXml(n)} are ignored; click to show them again">↺ ${escapeXml(n)}: warnings</button></span>`);
   const chips = ['Poorly fit curves', 'Suggested outliers', 'Already excluded points', 'Ignored suggestions &amp; warnings'].map((t, i) => i === 3 && !sections[3].length ? '' :
@@ -3540,6 +3579,7 @@ function plateBlockHtml(pc) {
     ${banner}
     ${stdBar}
     ${rowBarHtml(p)}
+    ${invertBarHtml(pc)}
     ${prevBar}
     <div class="plate-charts-row">
       <div class="chart-card"><div class="chart-title">Sample dose–response &amp; ED50<span class="info-i" tabindex="0">i<span class="info-pop"><b>ED50</b> is the dilution factor at which a sample's fitted curve reaches half-way between its top and bottom OD. A lower ED50 means a stronger sample. The dashed vertical line marks it for each sample.</span></span>${nHid && nHid < pc.samples.length ? `<span class="chart-note">Showing ${pc.samples.length - nHid} of ${pc.samples.length} curves</span>` : ''}</div>${renderSampleChart(pc)}<div class="chart-key"><svg width="22" height="8"><line x1="11" y1="0" x2="11" y2="8" stroke="#8e8e93" stroke-width="1.5" stroke-dasharray="2 2"/></svg>Dashed vertical line = ED50 of that sample's fitted curve</div></div>
@@ -4156,6 +4196,8 @@ document.addEventListener('click', e => {
     excludeSuggestedInPlate(p);
     return;
   }
+  const iv = e.target.closest('[data-invert]');
+  if (iv) { toggleInvert(iv.dataset.invert); return; }
   const rb = e.target.closest('[data-row]');
   if (rb) { toggleRowExclusion(Number(rb.dataset.row), rb.dataset.rowplate === '' ? null : Number(rb.dataset.rowplate)); return; }
   const pv = e.target.closest('[data-prevplate]');
@@ -4278,7 +4320,7 @@ function stepCurve(dir) {
 const HIST_MAX = 100;
 function histSnap(r) {
   const set = x => [...(x || [])].sort(), map = x => [...(x || [])].sort((a, b) => String(a[0]).localeCompare(String(b[0])));
-  const data = {excl: set(r.excl), ignored: set(r.ignored), warnIgnored: set(r.warnIgnored), accepted: set(r.accepted), aiAcc: set(r.aiAcc), aiDone: set(r.aiDone),
+  const data = {excl: set(r.excl), inv: set(r.inv), ignored: set(r.ignored), warnIgnored: set(r.warnIgnored), accepted: set(r.accepted), aiAcc: set(r.aiAcc), aiDone: set(r.aiDone),
     aiReasons: map(r.aiReasons), aiReports: map(r.aiReports), aiNotes: map(r.aiNotes), aiFlags: map(r.aiFlags), aiRun: r.aiRun || null,
     stdFrom: {...(r.stdFrom || {})}, odLimits: {...(r.odLimits || {})}, fit: structuredClone(fitConfig)};
   return {data, sig: JSON.stringify(data), sugImpact: r.sugImpact, fitSource: r.meta.fitSource, runInfo: runInfoHtml};
@@ -4308,7 +4350,7 @@ function histSync() {
 function histPlates(a, b) {
   const out = new Set();
   const diff = (x, y) => { const X = new Set(x.map(String)), Y = new Set(y.map(String)); return [...X].filter(k => !Y.has(k)).concat([...Y].filter(k => !X.has(k))); };
-  for (const k of ['excl', 'ignored', 'warnIgnored', 'accepted', 'aiAcc']) diff(a[k], b[k]).forEach(v => out.add(parseInt(v, 10)));
+  for (const k of ['excl', 'inv', 'ignored', 'warnIgnored', 'accepted', 'aiAcc']) diff(a[k], b[k]).forEach(v => out.add(parseInt(v, 10)));
   diff(Object.entries(a.stdFrom), Object.entries(b.stdFrom)).forEach(v => out.add(parseInt(v, 10)));
   return [...out];
 }
@@ -4319,13 +4361,14 @@ async function histApply(dir) {
   h[dir === 'undo' ? 'redo' : 'undo'].push(from);
   h.cur = to;
   const d = to.data;
-  for (const k of ['excl', 'ignored', 'warnIgnored', 'accepted', 'aiAcc', 'aiDone']) r[k] = new Set(d[k]);
+  for (const k of ['excl', 'inv', 'ignored', 'warnIgnored', 'accepted', 'aiAcc', 'aiDone']) r[k] = new Set(d[k]);
   for (const k of ['aiReasons', 'aiReports', 'aiNotes', 'aiFlags']) r[k] = new Map(d[k]);
   r.aiRun = d.aiRun; r.stdFrom = {...d.stdFrom}; r.odLimits = {...d.odLimits};
   if (JSON.stringify(d.fit) !== JSON.stringify(from.data.fit)) {
     fitConfig = structuredClone(d.fit); r.meta.fit = fitConfig; r.meta.fitSource = to.fitSource; runInfoHtml = to.runInfo;
     r.sugImpact = to.sugImpact; r.cache.clear();
   }
+  if (String(d.inv) !== String(from.data.inv)) r.sugImpact = to.sugImpact;
   syncOdLimits();
   r.flagCache = null; r.undo = null; r.out = null; r.prepFailed = false; r.blobTok = (r.blobTok || 0) + 1;
   r.busy = true; histSync();
@@ -4438,7 +4481,7 @@ function buildExcludedSheet() {
     .sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
   for (const [p, c, i] of keys) {
     const name = String(r.grid[7][off(p) + c] ?? '');
-    const x = name === 'standard' ? r.meta.seriesST[i] : r.meta.seriesSA[i];
+    const x = name === 'standard' ? r.meta.seriesST[i] : r.meta.seriesSA[r.inv.has(p + '|' + c) ? 7 - i : i];
     const od = r.grid[9 + i][off(p) + c];
     const aiWhy = r.aiReasons && r.aiReasons.get(exKey(p, c, i));
     const row = [p + 1, name, 'ABCDEFGH'[i] + c, Math.round(x * 100) / 100,
@@ -4472,7 +4515,7 @@ function buildSessionSheet() {
     app: 'elisa', v: 1,
     csv: csvFiles, meta: {name: metaName, b64: bytesToB64(metaBytes)},
     plate384: document.getElementById('plate384Chk').checked,
-    sess: {excl: [...r.excl], ignored: [...(r.ignored || [])], warnIgnored: [...(r.warnIgnored || [])], odLimits: r.odLimits || {}, accepted: [...r.accepted], hidden: [...r.hidden], stdFrom: r.stdFrom || {}, ...aiSessionPart(r), files: r.files,
+    sess: {excl: [...r.excl], inv: [...(r.inv || [])], ignored: [...(r.ignored || [])], warnIgnored: [...(r.warnIgnored || [])], odLimits: r.odLimits || {}, accepted: [...r.accepted], hidden: [...r.hidden], stdFrom: r.stdFrom || {}, ...aiSessionPart(r), files: r.files,
            opts: {subtractBg: document.getElementById('subtractBgChk').checked,
                   detectOutliers: document.getElementById('detectChk').checked, minImpact: Math.round(OUTLIER.MIN_IMPACT * 100),
                   outputName: document.getElementById('outputName').value}},
@@ -4650,7 +4693,7 @@ async function runProcessing(saved, autoAI) {
     }
     aiReset();
     review = {grid, numPlates, meta, outputName,
-              excl: new Set(saved && saved.excl || []), ignored: new Set(saved && saved.ignored || []), warnIgnored: new Set(saved && saved.warnIgnored || []), odLimits: saved && saved.odLimits && (Number.isFinite(saved.odLimits.floor) || Number.isFinite(saved.odLimits.ceiling)) ? saved.odLimits : (meta.odLimits || {}), suggested: new Set(), sugImpact: new Map(), hidden: new Set(saved && saved.hidden || []),
+              excl: new Set(saved && saved.excl || []), inv: new Set(saved && saved.inv || []), ignored: new Set(saved && saved.ignored || []), warnIgnored: new Set(saved && saved.warnIgnored || []), odLimits: saved && saved.odLimits && (Number.isFinite(saved.odLimits.floor) || Number.isFinite(saved.odLimits.ceiling)) ? saved.odLimits : (meta.odLimits || {}), suggested: new Set(), sugImpact: new Map(), hidden: new Set(saved && saved.hidden || []),
               accepted: new Set(saved && saved.accepted || []), analysis: null, cache: new Map(),
               files, aiReasons: new Map(Object.entries(saved && saved.aiReasons || {})), aiNotes: new Map(Object.entries(saved && saved.aiNotes || {}).map(([i, v]) => [+i, v])),
               aiFlags: new Map(Object.entries(saved && saved.aiFlags || {}).map(([i, v]) => [+i, v])), aiRun: saved && saved.aiRun || null, aiAcc: new Set(Object.keys(saved && saved.aiAcc || {}).map(Number)),
@@ -4711,7 +4754,7 @@ async function runProcessing(saved, autoAI) {
       const n = {fit: 0, screen: 0}, sum = {fit: 0, screen: 0}, cnt = {fit: 0, screen: 0};
       const sugStart = () => cnt.screen ? sum.screen / cnt.screen : (cnt.fit ? sum.fit / cnt.fit : 1);
       const fitCost = () => cnt.fit ? sum.fit / cnt.fit : 1;
-      const sug = await fitAndScreenParallel(pool, numPlates, review.excl, review.cache, msg => log(msg), async m => {
+      const sug = await fitAndScreenParallel(pool, numPlates, fitExcl(review), review.cache, msg => log(msg), async m => {
         if (gen !== runGen) throw CANCELLED;
         const ph = m && m.ph === 'screen' ? 'screen' : 'fit';
         n[ph]++;
@@ -4729,7 +4772,7 @@ async function runProcessing(saved, autoAI) {
       // Progress: 5–70 % fitting (one step per series), 70–97 % outlier screening.
       const fitTotal = numPlates * FIT_STEPS_PER_PLATE;
       let fitDone = 0;
-      await warmCache(grid, numPlates, meta, fitConfig, review.excl, review.cache, msg => log(msg), async u => {
+      await warmCache(grid, numPlates, meta, fitConfig, fitExcl(review), review.cache, msg => log(msg), async u => {
         if (gen !== runGen) throw CANCELLED;
         fitDone += u;
         prog.set(5 + 65 * fitDone / fitTotal, `Fitting curves… plate ${Math.min(numPlates, Math.ceil(fitDone / FIT_STEPS_PER_PLATE))} of ${numPlates}`);
@@ -4740,7 +4783,7 @@ async function runProcessing(saved, autoAI) {
     // slice of the bar (and let it repaint first) so the ETA doesn't sit at "1 s" while they work.
     prog.set(screened ? 96 : 70, screened ? 'Building results…' : 'Fitting curves…');
     await new Promise(r => setTimeout(r, 0));
-    review.analysis = buildDataSheet(grid, numPlates, meta, fitConfig, msg => log(msg), review.excl, review.cache, review.stdFrom);
+    review.analysis = buildDataSheet(grid, numPlates, meta, fitConfig, msg => log(msg), fitExcl(review), review.cache, review.stdFrom);
 
     log('Looking for outliers...', 'info');
     if (!screened) {
@@ -4814,6 +4857,7 @@ How the data behaves:
 - Samples fall with increasing dilution (OD decreases from dose_index 0 to 7). The standard rises (it is diluted the other way round).
 - A reading is an outlier when it breaks the monotone dose-response shape or sits far from the fitted curve for no biological reason (pipetting error, bubble, spill).
 - Edge effects: readings in rows G/H (dose_index 6, 7) that are higher than the lower dilutions suggest, and rows A/B (dose_index 0, 1) that are lower than later readings, are typical plate-edge artefacts. Exclude such points when they distort the fit.
+- Wrong pipetting direction: a sample whose OD clearly and steadily RISES with dose_index (the mirror image of the other samples) was diluted the wrong way round. List its name in invert and the software reverses its dilution order. Do this only for samples (never the standard) and only when the trend is unambiguous; a flat or noisy curve is not a reason. Give no decisions for points of a series you invert. A series with inverted: true is already reversed: list it again only if that reversal was clearly wrong. Otherwise return an empty list.
 - Readings near saturation (OD above the standard curve's quantifiable range) are not outliers by themselves.
 - Isolated spike: one reading far above the rest of its series, typically dose_index 0 high while ALL later dilutions sit flat at baseline with no intermediate values, is a clear outlier (contamination, carry-over, pipetting error). A real dose-response passes through intermediate ODs. Exclude it even if the software did not suggest it; the sample then simply shows no signal.
 - Other than such an isolated spike, never exclude a point just because it is the highest or lowest; a clean sigmoid with scatter at the plateaus needs no exclusion.
@@ -4833,9 +4877,10 @@ const AI_SCHEMA = {
     decision: {type: 'string', enum: ['accept', 'needs_human']},
     decisions: {type: 'array', items: {type: 'object', properties: {column: {type: 'integer'}, dose_index: {type: 'integer'}, action: {type: 'string', enum: ['exclude', 'ignore']}}, required: ['column', 'dose_index', 'action'], additionalProperties: false}},
     curve_reviews: {type: 'array', items: {type: 'object', properties: {series: {type: 'string'}, verdict: {type: 'string', enum: ['changed', 'no_change']}, justification: {type: 'string', description: 'One short sentence, at most 15 words.'}}, required: ['series', 'verdict', 'justification'], additionalProperties: false}},
+    invert: {type: 'array', items: {type: 'string'}, description: 'Names of sample series to reverse because they were pipetted the wrong way round.'},
     notes: {type: 'string'}
   },
-  required: ['decision', 'decisions', 'curve_reviews', 'notes'], additionalProperties: false
+  required: ['decision', 'decisions', 'invert', 'curve_reviews', 'notes'], additionalProperties: false
 };
 function aiModel() { return AI_MODELS.find(m => m.id === aiState.model) || AI_MODELS[0]; }
 function aiCurrentPlate() {
@@ -4858,14 +4903,14 @@ function aiPlatePayload(p) {
     const od = Array(8).fill(null), already = [], sug = [];
     let column = null;
     for (const q of s.points) {
-      const [, c, i] = q.key.split('|').map(Number);
-      column = c; od[i] = rnd(q.y);
-      if (q.excluded) already.push(i);
-      else if (r.suggested.has(q.key)) sug.push({dose_index: i, ed50_shift: rnd(r.sugImpact.get(q.key), 3)});
+      const c = Number(q.key.split('|')[1]);
+      column = c; od[q.i] = rnd(q.y);
+      if (q.excluded) already.push(q.i);
+      else if (r.suggested.has(q.key)) sug.push({dose_index: q.i, ed50_shift: rnd(r.sugImpact.get(q.key), 3)});
     }
     const live = s.points.filter(q => !q.excluded);
     const r2 = s.params ? r2Of(live, s.params) : null;
-    return {name, column, is_standard: isStd, od_by_dose_index: od, already_excluded: already,
+    return {name, column, is_standard: isStd, inverted: !!s.inverted, od_by_dose_index: od, already_excluded: already,
       fit: s.params ? {bottom: rnd(s.params[0]), top: rnd(s.params[1]), ed50: rnd(s.params[2], 2), hill: rnd(s.params[3], 3), r2: rnd(r2, 4)} : null,
       software_suggested_outliers: sug};
   };
@@ -4957,11 +5002,15 @@ async function aiReviewPlate(p, signal) {
   for (const q of [...pc.samples.flatMap(s => s.points), ...pc.std.points]) pts.set(q.key, q);
   const excl = [], ign = [], seen = new Set();
   let skipped = 0;
+  const flips = pc.samples.filter((smp, i) => (out.invert || []).includes(aiAlias(i))), flipCols = new Set(flips.map(smp => smp.col));
   for (const x of out.decisions || []) {
-    const key = exKey(p, x.column, x.dose_index), q = pts.get(key);
+    if (flipCols.has(x.column)) continue;   // those points are judged again once the series is reversed
+    // The answer counts in dilution steps; keys count rows, which differ on an inverted sample.
+    const row = review.inv.has(p + '|' + x.column) ? 7 - x.dose_index : x.dose_index;
+    const key = exKey(p, x.column, row), q = pts.get(key);
     if (!q || q.excluded || seen.has(key)) { skipped++; continue; }
     seen.add(key);
-    const item = {key, label: 'ABCDEFGH'[x.dose_index] + x.column, od: q.y};
+    const item = {key, label: 'ABCDEFGH'[row] + x.column, od: q.y};
     if (x.action === 'ignore') { if (review.suggested.has(key)) ign.push(item); else skipped++; }
     else excl.push(item);
   }
@@ -4972,12 +5021,14 @@ async function aiReviewPlate(p, signal) {
   }
   const unreviewed = poor.filter(x => !reviews.some(v => v.alias === x.name)).map(x => aiRealNames(pc, x.name));
   // Suggested points Claude gave no decision for stay as they are for the scientist.
-  const undecided = [...pts.values()].filter(q => !q.excluded && review.suggested.has(q.key) && !seen.has(q.key)).length;
+  const undecided = [...pts.values()].filter(q => !q.excluded && review.suggested.has(q.key) && !seen.has(q.key) && !flipCols.has(Number(q.key.split('|')[1]))).length;
   const notes = aiRealNames(pc, out.notes || '');
-  const canAccept = out.decision === 'accept' && !unreviewed.length && !undecided && !plateFlags(pc).noStd;
+  const canAccept = out.decision === 'accept' && !flips.length && !unreviewed.length && !undecided && !plateFlags(pc).noStd;
   const op = {review, p, excl: excl.map(x => x.key).filter(k => !review.excl.has(k)), ign: ign.map(x => x.key).filter(k => review.suggested.has(k)),
-              reasons: Object.fromEntries(excl.map(x => [x.key, 1])), note: notes, model: data.model || aiState.model, accept: canAccept, needs: out.decision === 'needs_human' ? (notes || 'Claude could not decide.') : ''};
-  const proposal = {decision: out.decision, notes, excl, ign, undecided, reviews, unreviewed, skipped, accepted: op.accept, usage: data.usage || null, secs: (performance.now() - t0) / 1000, model: data.model || aiState.model};
+              reasons: Object.fromEntries(excl.map(x => [x.key, 1])), note: notes, model: data.model || aiState.model, accept: canAccept, invert: flips.map(smp => p + '|' + smp.col),
+              // Claude has not seen the reversed curve, so the scientist checks it.
+              needs: [flips.length ? `Dilution order of ${flips.map(smp => smp.name).join(', ')} changed; check the curve.` : '', out.decision === 'needs_human' ? (notes || 'Claude could not decide.') : ''].filter(Boolean).join(' ')};
+  const proposal = {decision: out.decision, notes, inverted: flips.map(smp => smp.name), excl, ign, undecided, reviews, unreviewed, skipped, accepted: op.accept, usage: data.usage || null, secs: (performance.now() - t0) / 1000, model: data.model || aiState.model};
   op.report = proposal;
   return {op, proposal, chars: text.length};
 }
@@ -4998,7 +5049,7 @@ async function aiAsk() {
     aiState.lastPlate = p;
     aiState.busy = false;
     aiApplyOp(op);
-    aiSet(`Claude's decisions for plate ${p + 1} are applied: ${op.excl.length} exclusion${op.excl.length === 1 ? '' : 's'}, ${op.ign.length} suggestion${op.ign.length === 1 ? '' : 's'} ignored${op.accept ? ', plate accepted' : ''}${op.needs ? ', flagged for you' : ''}. Use Undo if you disagree. (${proposal.secs.toFixed(1)} s${proposal.usage ? `, ${proposal.usage.input_tokens} tokens in / ${proposal.usage.output_tokens} out` : ''})`, 'ok');
+    aiSet(`Claude's decisions for plate ${p + 1} are applied: ${op.excl.length} exclusion${op.excl.length === 1 ? '' : 's'}, ${op.ign.length} suggestion${op.ign.length === 1 ? '' : 's'} ignored${op.invert.length ? `, ${op.invert.length} sample${op.invert.length === 1 ? '' : 's'} inverted` : ''}${op.accept ? ', plate accepted' : ''}${op.needs ? ', flagged for you' : ''}. Use Undo if you disagree. (${proposal.secs.toFixed(1)} s${proposal.usage ? `, ${proposal.usage.input_tokens} tokens in / ${proposal.usage.output_tokens} out` : ''})`, 'ok');
     return;
   } catch (e) { aiSet(e.message, 'err'); }
   aiState.busy = false; aiRefresh();
@@ -5014,7 +5065,7 @@ async function aiAll(auto) {   // auto: started by processing, consent and cost 
   const chars = plates.reduce((a, p) => a + JSON.stringify(aiPlatePayload(p)).length, 0), est = aiEstimate(plates.length, chars / plates.length);
   if (!auto && !(await uiConfirm(`Review ${plates.length} plate${plates.length === 1 ? '' : 's'} with ${aiModel().label}?\n\nEstimated cost: about $${est.usd.toFixed(2)} (based on prices as of November 2026, not updated automatically).\n\nOD values, fit results, dilutions and standard concentrations of these plates are sent to the Anthropic API (no sample names). Claude's decisions are applied right away${', and plates it marks clean are marked as accepted by Claude (you still confirm them)'}; Undo reverts the whole run.`, 'Start review'))) return;
   const ctrl = new AbortController(), children = [], failed = [];
-  const stats = {excl: 0, ign: 0, accepted: 0, needs: 0};
+  const stats = {excl: 0, ign: 0, inv: 0, accepted: 0, needs: 0};
   aiState.busy = true; aiState.lastPlate = null;
   aiState.bulk = {total: plates.length, done: 0, active: new Set(), ctrl};
   aiSet(null);
@@ -5029,7 +5080,7 @@ async function aiAll(auto) {   // auto: started by processing, consent and cost 
         const res = await aiReviewPlate(p, ctrl.signal);
         if (ctrl.signal.aborted) return;
         aiApplyOp(res.op); children.push(res.op);
-        stats.excl += res.op.excl.length; stats.ign += res.op.ign.length; stats.accepted += res.op.accept ? 1 : 0; stats.needs += res.op.needs ? 1 : 0;
+        stats.excl += res.op.excl.length; stats.ign += res.op.ign.length; stats.inv += res.op.invert.length; stats.accepted += res.op.accept ? 1 : 0; stats.needs += res.op.needs ? 1 : 0;
       } catch (e) {
         if (e.name === 'AbortError') return;
         failed.push(`plate ${p + 1}: ${e.message}`);
@@ -5043,7 +5094,7 @@ async function aiAll(auto) {   // auto: started by processing, consent and cost 
   const cancelled = ctrl.signal.aborted && !fatal;
   aiState.bulk = null; aiState.busy = false;
   histCommit();   // the whole run is one step, available as soon as the dialog redraws
-  const summary = `${cancelled ? 'Cancelled. ' : ''}Claude reviewed ${children.length} of ${plates.length} plate${plates.length === 1 ? '' : 's'}: ${stats.excl} exclusion${stats.excl === 1 ? '' : 's'}, ${stats.ign} suggestion${stats.ign === 1 ? '' : 's'} ignored, ${stats.accepted} plate${stats.accepted === 1 ? '' : 's'} accepted, ${stats.needs} flagged for you.`
+  const summary = `${cancelled ? 'Cancelled. ' : ''}Claude reviewed ${children.length} of ${plates.length} plate${plates.length === 1 ? '' : 's'}: ${stats.excl} exclusion${stats.excl === 1 ? '' : 's'}, ${stats.ign} suggestion${stats.ign === 1 ? '' : 's'} ignored,${stats.inv ? ` ${stats.inv} sample${stats.inv === 1 ? '' : 's'} inverted,` : ''} ${stats.accepted} plate${stats.accepted === 1 ? '' : 's'} accepted, ${stats.needs} flagged for you.`
     + (fatal ? ` Stopped: ${fatal}` : '') + (failed.length ? ` Failed: ${failed.join(' | ')}` : '') + (children.length ? ' Undo reverts the whole run.' : '');
   aiSet(summary, failed.length || fatal ? 'err' : 'ok');
   if (children.length) { renderReview(); }
@@ -5065,7 +5116,10 @@ function aiApplyOp(op) {
   if (op.needs) (r.aiFlags || (r.aiFlags = new Map())).set(op.p, op.needs);
   r.flagCache = null;
   r.out = null; r.prepFailed = false; r.blobTok = (r.blobTok || 0) + 1;
-  if (op.excl.length) reanalyze();
+  const flipped = op.invert || [];
+  flipped.forEach(k => { if (!r.inv.delete(k)) r.inv.add(k); });
+  if (op.excl.length || flipped.length) reanalyze();
+  flipped.forEach(k => refreshSuggestions(op.p, Number(k.split('|')[1])));
   refreshReview(op.p);
 }
 async function aiHist(dir) {
@@ -5149,10 +5203,11 @@ function aiResultsHtml() {
   const plates = [...r.aiDone].sort((a, b) => a - b).map(p => {
     const pr = r.aiReports && r.aiReports.get(p), note = pr ? pr.notes : (r.aiNotes && r.aiNotes.get(p)) || '';
     const verdict = !pr ? 'reviewed' : pr.decision === 'accept' ? 'accept' : 'needs your look';
-    const counts = pr ? ` · ${pr.excl.length} excluded, ${pr.ign.length} ignored` : '';
+    const counts = pr ? ` · ${pr.excl.length} excluded, ${pr.ign.length} ignored${pr.inverted && pr.inverted.length ? `, ${pr.inverted.length} inverted` : ''}` : '';
     // Empty for a plate with nothing to list, and for one reviewed before reports were saved (only its note is left).
     const body = !pr ? ''
-      : list('Exclude', pr.excl.map(point))
+      : list('Dilution order changed', (pr.inverted || []).map(n => `<li><b>${esc(n)}</b></li>`))
+        + list('Exclude', pr.excl.map(point))
         + list('Ignore suggestion, keep the point', pr.ign.map(point))
         + list('Poor-fit curves checked', pr.reviews.map(x => `<li><b>${esc(x.series)}</b> (${esc(x.problems.join(', '))}) — ${x.verdict === 'changed' ? 'changed' : 'no change'}: ${esc(x.justification)}</li>`))
         + (pr.unreviewed.length ? `<div class="adv-note" style="color:#c0392b">Claude gave no justification for: ${esc(pr.unreviewed.join(', '))}. Look at ${pr.unreviewed.length > 1 ? 'these curves' : 'this curve'} yourself or ask again.</div>` : '')
@@ -5306,7 +5361,7 @@ const TOUR_STEPS = [
   {view: 'review', enter: () => tourGoPlate(true), target: tourPlate('.chip-secs'), title: '3 · Outliers',
    body: '<p>Poorly fitted curves, <b>suggested outliers</b>, already excluded points and ignored suggestions are listed here. <b>Ignore</b> next to a suggestion (or <kbd>I</kbd>) keeps the point and stops suggesting it. Click a chip, or a point in a chart, to exclude or restore it; the plate refits at once.</p><p>Excluded values stay in the output, struck through, and get an <i>Excluded Points</i> sheet. <kbd>X</kbd> excludes the suggestions on this plate, <kbd>C</kbd> clears them.</p>'},
   {view: 'review', target: tourPlate('.row-bar'), title: '3 · Edge effects',
-   body: '<p>Edge effects are suggested automatically. To drop a whole row, use the <b>A–H</b> buttons: here for this plate, or in the header for all plates.</p>'},
+   body: '<p>A sample pipetted the wrong way round can be inverted with the buttons below the row buttons. Edge effects are suggested automatically. To drop a whole row, use the <b>A–H</b> buttons: here for this plate, or in the header for all plates.</p>'},
   {view: 'review', target: '#reviewImpact', pos: 'left', title: '3 · Outlier sensitivity',
    body: '<p>A candidate is suggested when excluding it would shift the ED50 by at least this percentage. Slide towards 0 % to see more candidates, higher to keep only the influential ones. No refit is needed.</p>'},
   {view: 'review', target: '#aiOpenBtn', pos: 'left', title: '3 · Claude auto-review (optional)',

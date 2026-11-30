@@ -191,7 +191,8 @@ h1{font-size:20px;font-weight:600;letter-spacing:-.3px}
 .ai-modal{display:none;position:fixed;inset:0;z-index:900;background:rgba(0,0,0,.4);align-items:center;justify-content:center;padding:20px}
 .ai-modal.open{display:flex}
 .ai-modal #reviewAI{width:min(560px,100%);max-height:88vh;overflow-y:auto;margin:0}
-#aiOpenBtn:disabled{background:#d1d1d6;color:#6c6c70;opacity:1;cursor:default}
+#aiOpenBtn.done{background:#d1d1d6;color:#3a3a3c}
+#aiOpenBtn.done:hover{background:#c7c7cc}
 .auto-consent{align-items:center;gap:10px;margin-bottom:12px;cursor:pointer}
 .auto-consent input{width:18px;height:18px;margin:0;flex-shrink:0;accent-color:#007aff;cursor:pointer}
 input[data-aifield=key].key-missing{border:2px solid #ff3b30!important;background:#fff2f1!important;box-shadow:0 0 0 3px rgba(255,59,48,.18)}
@@ -290,6 +291,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 .ai-prop{font-size:12px;margin-top:8px;padding:8px 10px;border:1px solid #d1d1d6;border-radius:10px;background:#fafafa}
 .ai-bar{height:6px;background:#e5e5ea;border-radius:4px;margin-top:8px;overflow:hidden}.ai-bar>div{height:100%;background:#007aff;transition:width .3s}
 .flag-ai{font-size:12px;color:#8a4b00;background:#fff1d6;border-radius:8px;padding:4px 8px;margin:4px 0}
+.ai-prop summary{cursor:pointer}
 .ai-prop ul{margin:4px 0 0 16px;padding:0}
 .ai-prop .ai-sub{font-weight:600;margin-top:6px}
 .std-bar select{font-size:13px;padding:3px 6px;border-radius:6px;border:1px solid #c7c7cc}
@@ -531,7 +533,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers, OD values, fit results, dilutions and standard concentrations (no sample names) to Anthropic, with your own key and after you tick the consent box. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.87.0 &nbsp;·&nbsp; 30/11/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.88.0 &nbsp;·&nbsp; 30/11/2026</div>
 
 <script>
 'use strict';
@@ -693,7 +695,8 @@ function storeGet(k)    { return storeOp('readonly',  st => st.get(k)); }
 function aiSessionPart(r) {
   return {aiReasons: Object.fromEntries(r.aiReasons || []), aiNotes: Object.fromEntries(r.aiNotes || []),
           aiFlags: Object.fromEntries(r.aiFlags || []), aiAcc: Object.fromEntries([...(r.aiAcc || [])].map(p => [p, 1])), aiRun: r.aiRun || null,
-          aiDone: Object.fromEntries([...(r.aiDone || [])].map(p => [p, 1]))};
+          aiDone: Object.fromEntries([...(r.aiDone || [])].map(p => [p, 1])),
+          aiReports: Object.fromEntries(r.aiReports || [])};
 }
 function saveSession() {
   const r = review;
@@ -736,7 +739,7 @@ function remapSession(sess, files) {
   for (const [d, src] of Object.entries(sess.stdFrom || {})) if (map[d] != null && map[src] != null) stdFrom[map[d]] = map[src];
   const byPlate = o => Object.fromEntries(Object.entries(o || {}).filter(([i]) => map[i] != null).map(([i, v]) => [map[i], v]));
   const byKey = o => Object.fromEntries(Object.entries(o || {}).map(([k, v]) => [key(k), v]).filter(([k]) => k != null));
-  return {...sess, aiReasons: byKey(sess.aiReasons), aiNotes: byPlate(sess.aiNotes), aiFlags: byPlate(sess.aiFlags), aiAcc: byPlate(sess.aiAcc), aiDone: byPlate(sess.aiDone),
+  return {...sess, aiReasons: byKey(sess.aiReasons), aiNotes: byPlate(sess.aiNotes), aiFlags: byPlate(sess.aiFlags), aiAcc: byPlate(sess.aiAcc), aiDone: byPlate(sess.aiDone), aiReports: byPlate(sess.aiReports),
     excl: keys(sess.excl), ignored: keys(sess.ignored), warnIgnored: keys(sess.warnIgnored), hidden: keys(sess.hidden), stdFrom,
     accepted: (sess.accepted || []).map(i => map[i]).filter(n => n != null),
     kept: Object.keys(map).length, lost: sess.files.length - Object.keys(map).length};
@@ -3764,7 +3767,7 @@ function renderReview(animate) {
   const sec = document.getElementById('chartsSection');
   if (!sec || !review) return;
   const keep = document.getElementById('reviewSideScroll'), top = keep ? keep.scrollTop : 0;
-  sec.innerHTML = `<div id="reviewSide"><button id="aiOpenBtn" class="btn btn-primary process-btn" data-ai="open" ${aiAllDone() ? 'disabled' : ''}>${aiOpenLabel()}</button><div id="reviewSideScroll">`
+  sec.innerHTML = `<div id="reviewSide"><button id="aiOpenBtn" class="btn btn-primary process-btn${aiAllDone() ? ' done' : ''}" data-ai="open">${aiOpenLabel()}</button><div id="reviewSideScroll">`
     + `<div id="reviewRunInfo" class="run-info">${runInfoHtml}</div>`
     + `<div id="reviewHeader" class="card">${reviewHeaderHtml()}</div>`
     + `<div id="reviewImpact" class="card imp-card">${impactCardHtml()}</div>`
@@ -4276,7 +4279,7 @@ const HIST_MAX = 100;
 function histSnap(r) {
   const set = x => [...(x || [])].sort(), map = x => [...(x || [])].sort((a, b) => String(a[0]).localeCompare(String(b[0])));
   const data = {excl: set(r.excl), ignored: set(r.ignored), warnIgnored: set(r.warnIgnored), accepted: set(r.accepted), aiAcc: set(r.aiAcc), aiDone: set(r.aiDone),
-    aiReasons: map(r.aiReasons), aiNotes: map(r.aiNotes), aiFlags: map(r.aiFlags), aiRun: r.aiRun || null,
+    aiReasons: map(r.aiReasons), aiReports: map(r.aiReports), aiNotes: map(r.aiNotes), aiFlags: map(r.aiFlags), aiRun: r.aiRun || null,
     stdFrom: {...(r.stdFrom || {})}, odLimits: {...(r.odLimits || {})}, fit: structuredClone(fitConfig)};
   return {data, sig: JSON.stringify(data), sugImpact: r.sugImpact, fitSource: r.meta.fitSource, runInfo: runInfoHtml};
 }
@@ -4317,7 +4320,7 @@ async function histApply(dir) {
   h.cur = to;
   const d = to.data;
   for (const k of ['excl', 'ignored', 'warnIgnored', 'accepted', 'aiAcc', 'aiDone']) r[k] = new Set(d[k]);
-  for (const k of ['aiReasons', 'aiNotes', 'aiFlags']) r[k] = new Map(d[k]);
+  for (const k of ['aiReasons', 'aiReports', 'aiNotes', 'aiFlags']) r[k] = new Map(d[k]);
   r.aiRun = d.aiRun; r.stdFrom = {...d.stdFrom}; r.odLimits = {...d.odLimits};
   if (JSON.stringify(d.fit) !== JSON.stringify(from.data.fit)) {
     fitConfig = structuredClone(d.fit); r.meta.fit = fitConfig; r.meta.fitSource = to.fitSource; runInfoHtml = to.runInfo;
@@ -4652,6 +4655,7 @@ async function runProcessing(saved, autoAI) {
               files, aiReasons: new Map(Object.entries(saved && saved.aiReasons || {})), aiNotes: new Map(Object.entries(saved && saved.aiNotes || {}).map(([i, v]) => [+i, v])),
               aiFlags: new Map(Object.entries(saved && saved.aiFlags || {}).map(([i, v]) => [+i, v])), aiRun: saved && saved.aiRun || null, aiAcc: new Set(Object.keys(saved && saved.aiAcc || {}).map(Number)),
               aiDone: new Set(Object.keys(saved && saved.aiDone || {}).map(Number)),
+              aiReports: new Map(Object.entries(saved && saved.aiReports || {}).map(([i, v]) => [+i, v])),
               view: 'all', cur: null, limit: FLAG.BATCH, flagCache: null, stdFrom: saved && saved.stdFrom || {},
               ready: new Set(), done: new Set(), nextRel: 0, seen: new Set(), fresh: null, fitting: false, shown: false, restoring: !!saved};
     // Open the review right away: every plate is a grey tile until its fit is done.
@@ -4800,7 +4804,7 @@ const AI_KEY_STORE = 'elisaApiKey';
 const aiState = (() => {
   let k = '';
   try { k = localStorage.getItem(AI_KEY_STORE) || ''; } catch (e) {}
-  return {key: k, remember: !!k, model: AI_MODELS[0].id, consent: false, busy: false, msg: null, proposal: null, skipAccepted: true, thorough: false, bulk: null};
+  return {key: k, remember: !!k, model: AI_MODELS[0].id, consent: false, busy: false, msg: null, lastPlate: null, skipAccepted: true, thorough: false, bulk: null};
 })();
 const AI_SYSTEM = `You review one 96-well ELISA plate for a lab analysis tool. Your job is to decide which individual readings are technical outliers and should be excluded from curve fitting, so the scientist has less manual work.
 
@@ -4973,13 +4977,14 @@ async function aiReviewPlate(p, signal) {
   const canAccept = out.decision === 'accept' && !unreviewed.length && !undecided && !plateFlags(pc).noStd;
   const op = {review, p, excl: excl.map(x => x.key).filter(k => !review.excl.has(k)), ign: ign.map(x => x.key).filter(k => review.suggested.has(k)),
               reasons: Object.fromEntries(excl.map(x => [x.key, 1])), note: notes, model: data.model || aiState.model, accept: canAccept, needs: out.decision === 'needs_human' ? (notes || 'Claude could not decide.') : ''};
-  const proposal = {p, decision: out.decision, notes, excl, ign, undecided, reviews, unreviewed, skipped, accepted: op.accept, usage: data.usage || null, secs: (performance.now() - t0) / 1000, model: data.model || aiState.model};
+  const proposal = {decision: out.decision, notes, excl, ign, undecided, reviews, unreviewed, skipped, accepted: op.accept, usage: data.usage || null, secs: (performance.now() - t0) / 1000, model: data.model || aiState.model};
+  op.report = proposal;
   return {op, proposal, chars: text.length};
 }
 // A new analysis or a new review starts clean: no old message or report, no run in progress.
 function aiReset() {
   if (aiState.bulk && aiState.bulk.ctrl) aiState.bulk.ctrl.abort();
-  aiState.bulk = null; aiState.busy = false; aiState.proposal = null; aiState.msg = null; aiState.progressOnly = false;
+  aiState.bulk = null; aiState.busy = false; aiState.lastPlate = null; aiState.msg = null; aiState.progressOnly = false;
   aiRefresh();
 }
 async function aiAsk() {
@@ -4987,10 +4992,10 @@ async function aiAsk() {
   if (p == null) return aiSet('No plate is shown yet.', 'err');
   if (!aiState.key.trim()) return aiSet('Enter an API key first.', 'err');
   if (!aiState.consent) return aiSet('Tick the box that allows sending this plate\'s data first.', 'err');
-  aiState.busy = true; aiState.proposal = null; aiSet(`Asking Claude about plate ${p + 1}…`, 'info');
+  aiState.busy = true; aiState.lastPlate = null; aiSet(`Asking Claude about plate ${p + 1}…`, 'info');
   try {
     const {op, proposal} = await aiReviewPlate(p);
-    aiState.proposal = proposal;
+    aiState.lastPlate = p;
     aiState.busy = false;
     aiApplyOp(op);
     aiSet(`Claude's decisions for plate ${p + 1} are applied: ${op.excl.length} exclusion${op.excl.length === 1 ? '' : 's'}, ${op.ign.length} suggestion${op.ign.length === 1 ? '' : 's'} ignored${op.accept ? ', plate accepted' : ''}${op.needs ? ', flagged for you' : ''}. Use Undo if you disagree. (${proposal.secs.toFixed(1)} s${proposal.usage ? `, ${proposal.usage.input_tokens} tokens in / ${proposal.usage.output_tokens} out` : ''})`, 'ok');
@@ -5004,13 +5009,13 @@ async function aiAll(auto) {   // auto: started by processing, consent and cost 
   if (!r || !r.analysis || r.fitting) return aiSet('Wait until all plates are fitted.', 'err');
   if (!aiState.key.trim()) return aiSet('Enter an API key first.', 'err');
   if (!auto && !aiState.consent) return aiSet('Tick the box that allows sending the plate data first.', 'err');
-  const plates = [...Array(r.numPlates).keys()].filter(p => r.analysis.plateCharts[p] && !(aiState.skipAccepted && r.accepted.has(p)));
+  const plates = [...Array(r.numPlates).keys()].filter(p => r.analysis.plateCharts[p] && !(aiState.skipAccepted && r.accepted.has(p) && !r.aiAcc.has(p)));
   if (!plates.length) return aiSet('Nothing to review: every plate is accepted already (or untick "Skip plates I already accepted").', 'info');
   const chars = plates.reduce((a, p) => a + JSON.stringify(aiPlatePayload(p)).length, 0), est = aiEstimate(plates.length, chars / plates.length);
   if (!auto && !(await uiConfirm(`Review ${plates.length} plate${plates.length === 1 ? '' : 's'} with ${aiModel().label}?\n\nEstimated cost: about $${est.usd.toFixed(2)} (based on prices as of November 2026, not updated automatically).\n\nOD values, fit results, dilutions and standard concentrations of these plates are sent to the Anthropic API (no sample names). Claude's decisions are applied right away${', and plates it marks clean are marked as accepted by Claude (you still confirm them)'}; Undo reverts the whole run.`, 'Start review'))) return;
   const ctrl = new AbortController(), children = [], failed = [];
   const stats = {excl: 0, ign: 0, accepted: 0, needs: 0};
-  aiState.busy = true; aiState.proposal = null;
+  aiState.busy = true; aiState.lastPlate = null;
   aiState.bulk = {total: plates.length, done: 0, active: new Set(), ctrl};
   aiSet(null);
   let next = 0, fatal = '';
@@ -5051,6 +5056,10 @@ function aiApplyOp(op) {
   if (op.note) (r.aiNotes || (r.aiNotes = new Map())).set(op.p, op.note);
   if (op.model) r.aiRun = {model: op.model, date: new Date().toISOString().slice(0, 10)};
   (r.aiDone || (r.aiDone = new Set())).add(op.p);
+  if (op.report) (r.aiReports || (r.aiReports = new Map())).set(op.p, op.report);
+  // A later run replaces what an earlier one said about this plate.
+  if (r.aiNotes) r.aiNotes.delete(op.p);
+  if (r.aiFlags) r.aiFlags.delete(op.p);
   r.accepted.delete(op.p); r.aiAcc.delete(op.p);
   if (op.accept) { r.accepted.add(op.p); r.aiAcc.add(op.p); }
   if (op.needs) (r.aiFlags || (r.aiFlags = new Map())).set(op.p, op.needs);
@@ -5080,11 +5089,11 @@ function aiAllDone() {
 }
 function aiOpenLabel() {
   const b = aiState.bulk;
-  return b ? `Claude is reviewing… ${b.done}/${b.total}` : aiAllDone() ? 'Reviewed by Claude' : 'Review with Claude';
+  return b ? `Claude is reviewing… ${b.done}/${b.total}` : aiAllDone() ? 'Reviewed by Claude · results' : 'Review with Claude';
 }
 function aiSyncOpenButton() {
   const bt = document.getElementById('aiOpenBtn'); if (!bt) return;
-  bt.textContent = aiOpenLabel(); bt.disabled = aiAllDone();
+  bt.textContent = aiOpenLabel(); bt.classList.toggle('done', aiAllDone());
 }
 function aiRefresh() {
   const el = document.getElementById('reviewAI'); if (el && aiState.open) el.innerHTML = aiState.progressOnly ? aiProgressHtml() : aiCardHtml();
@@ -5130,21 +5139,31 @@ function aiProgressHtml() {
   return `<div class="ai-head"><b>Review with Claude</b><button class="btn btn-secondary btn-sm" data-ai="close">${aiState.bulk ? 'Hide' : 'Close'}</button></div>
     <div class="ai-body">${aiBarHtml()}${msg}</div>`;
 }
+// What Claude said about each plate it reviewed (kept with the session; undone runs drop out). `s.lastPlate`, the
+// plate asked about on its own, starts unfolded.
+function aiResultsHtml() {
+  const r = review, esc = escapeXml;
+  if (!r || !r.aiDone || !r.aiDone.size) return '';
+  const list = (head, items) => items.length ? `<div class="ai-sub">${head} (${items.length})</div><ul>${items.join('')}</ul>` : '';
+  const point = x => `<li><b>${esc(x.label)}</b> (OD ${x.od.toFixed(3)})</li>`;
+  const plates = [...r.aiDone].sort((a, b) => a - b).map(p => {
+    const pr = r.aiReports && r.aiReports.get(p), note = pr ? pr.notes : (r.aiNotes && r.aiNotes.get(p)) || '';
+    const verdict = !pr ? 'reviewed' : pr.decision === 'accept' ? 'accept' : 'needs your look';
+    const counts = pr ? ` · ${pr.excl.length} excluded, ${pr.ign.length} ignored` : '';
+    const body = !pr ? '<div class="adv-note">No detailed report was saved for this plate.</div>'
+      : (pr.excl.length ? list('Exclude', pr.excl.map(point)) : '<div>No readings to exclude.</div>')
+        + list('Ignore suggestion, keep the point', pr.ign.map(point))
+        + list('Poor-fit curves checked', pr.reviews.map(x => `<li><b>${esc(x.series)}</b> (${esc(x.problems.join(', '))}) — ${x.verdict === 'changed' ? 'changed' : 'no change'}: ${esc(x.justification)}</li>`))
+        + (pr.unreviewed.length ? `<div class="adv-note" style="color:#c0392b">Claude gave no justification for: ${esc(pr.unreviewed.join(', '))}. Look at ${pr.unreviewed.length > 1 ? 'these curves' : 'this curve'} yourself or ask again.</div>` : '')
+        + (pr.undecided ? `<div class="adv-note">${pr.undecided} suggested point(s) got no decision and stay suggested for you.</div>` : '')
+        + (pr.skipped ? `<div class="adv-note">${pr.skipped} suggestion(s) were ignored (unknown or already excluded point).</div>` : '');
+    return `<details class="ai-prop" ${aiState.lastPlate === p || r.aiDone.size === 1 ? 'open' : ''}><summary><b>Plate ${p + 1}: ${verdict}${pr && pr.accepted ? ' (plate accepted)' : ''}</b>${counts}${note ? ' — ' + esc(note) : ''}</summary>${body}</details>`;
+  });
+  return `<div class="ai-sub" style="margin-top:12px;font-size:12px">Claude's results (${plates.length} plate${plates.length === 1 ? '' : 's'})</div>${plates.join('')}`;
+}
 function aiCardHtml() {
   const s = aiState, esc = escapeXml, p = aiCurrentPlate();
   const msg = s.msg ? `<div class="ai-msg ${s.msg.kind}">${esc(s.msg.text)}</div>` : '';
-  let prop = '';
-  if (s.proposal) {
-    const pr = s.proposal;
-    prop = `<div class="ai-prop"><b>Plate ${pr.p + 1}: Claude says ${pr.decision === 'accept' ? 'accept' : 'needs your look'}${pr.accepted ? ' (plate accepted)' : ''}.</b> ${esc(pr.notes)}`
-      + (pr.excl.length ? `<div class="ai-sub">Exclude (${pr.excl.length})</div><ul>${pr.excl.map(x => `<li><b>${esc(x.label)}</b> (OD ${x.od.toFixed(3)})</li>`).join('')}</ul>` : '<div>No readings to exclude.</div>')
-      + (pr.ign.length ? `<div class="ai-sub">Ignore suggestion, keep the point (${pr.ign.length})</div><ul>${pr.ign.map(x => `<li><b>${esc(x.label)}</b> (OD ${x.od.toFixed(3)})</li>`).join('')}</ul>` : '')
-      + (pr.reviews.length ? `<div class="ai-sub">Poor-fit curves checked (${pr.reviews.length})</div><ul>${pr.reviews.map(x => `<li><b>${esc(x.series)}</b> (${esc(x.problems.join(', '))}) — ${x.verdict === 'changed' ? 'changed' : 'no change'}: ${esc(x.justification)}</li>`).join('')}</ul>` : '')
-      + (pr.unreviewed.length ? `<div class="adv-note" style="color:#c0392b">Claude gave no justification for: ${esc(pr.unreviewed.join(', '))}. Look at ${pr.unreviewed.length > 1 ? 'these curves' : 'this curve'} yourself or ask again.</div>` : '')
-      + (pr.undecided ? `<div class="adv-note">${pr.undecided} suggested point(s) got no decision and stay suggested for you.</div>` : '')
-      + (pr.skipped ? `<div class="adv-note">${pr.skipped} suggestion(s) were ignored (unknown or already excluded point).</div>` : '')
-      + `<div class="adv-btns"><button class="btn btn-secondary btn-sm" data-ai="dismiss">Hide this report</button></div></div>`;
-  }
   const ready = !!s.key.trim() && s.consent;
   const setupOpen = !s.key.trim() || !!s.settingsOpen;
   const hint = !s.key.trim() ? 'Add your API key under “Connection & settings” to start.' : (!s.consent ? 'Tick the consent box to start.' : '');
@@ -5162,7 +5181,7 @@ function aiCardHtml() {
       </div>
       ${hint ? `<div class="adv-note">${hint}</div>` : ''}
       ${aiBarHtml()}
-      ${msg}${prop}
+      ${msg}${aiResultsHtml()}
     </div>`;
 }
 document.addEventListener('toggle', e => { if (e.target.matches && e.target.matches('[data-aiset]')) aiState.settingsOpen = e.target.open; }, true);
@@ -5178,9 +5197,8 @@ document.addEventListener('click', e => {
     case 'cancel': if (aiState.bulk) aiState.bulk.ctrl.abort(); break;
     case 'undo': aiHist('undo'); break;
     case 'redo': aiHist('redo'); break;
-    case 'dismiss': aiState.proposal = null; aiRefresh(); break;
     case 'forget':
-      aiState.key = ''; aiState.remember = false; aiState.consent = false; aiState.proposal = null; aiState.msg = null;
+      aiState.key = ''; aiState.remember = false; aiState.consent = false; aiState.msg = null;
       try { localStorage.removeItem(AI_KEY_STORE); } catch (err) {}
       document.getElementById('autoAiConsent').checked = false;
       aiRefresh(); updateProcessBtn(); break;

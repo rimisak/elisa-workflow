@@ -342,8 +342,11 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 .tour-banner{display:flex;align-items:center;gap:12px;background:#e5f0ff;border:1px solid #b3d4ff;color:#0a3d80;border-radius:10px;padding:10px 14px;font-size:13px;margin-bottom:16px}
 .tour-banner-text{flex:1}
 .tour-banner-x{background:none;border:none;font-size:20px;line-height:1;color:#0a3d80;cursor:pointer}
-.toolbar-actions{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:14px}
-.toolbar-actions .process-btn{flex:1 1 auto;width:auto;padding-left:14px;padding-right:14px;white-space:nowrap}
+.toolbar-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:8px;margin-bottom:10px}
+.btn-link{background:none;color:#0062cc}
+.btn-link:hover{text-decoration:underline}
+.btn-soft{background:#e3efff;color:#0058b8}
+.btn-soft:hover{background:#d0e4ff}
 .tour-shield{position:fixed;inset:0;z-index:9000}
 .tour-shield.dim{background:rgba(0,0,0,.55)}
 .tour-hole{position:fixed;z-index:9001;border-radius:10px;box-shadow:0 0 0 9999px rgba(0,0,0,.55),0 0 0 3px #007aff;pointer-events:none}
@@ -385,10 +388,10 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 </div>
 
 <div class="toolbar-actions">
-    <button class="btn btn-secondary process-btn" onclick="startTour()" title="Walk through a full analysis with sample data">▶ Guided tour</button>
-    <button class="btn btn-secondary process-btn" onclick="loadSampleData()" title="Fill both upload slots with 15 synthetic example plates and a metadata workbook">Load sample data</button>
-    <button class="btn btn-primary process-btn" onclick="createTemplate()" title="Download a blank metadata workbook (sample names, dilutions, fit settings) to fill in">Download metadata template</button>
-    <button class="btn btn-black process-btn" id="newAnalysisBtn" onclick="newAnalysis()" title="Clear both files and the current analysis, then start over" disabled>New analysis</button>
+    <button class="btn btn-sm btn-link" onclick="startTour()" title="Walk through a full analysis with sample data">▶ Guided tour</button>
+    <button class="btn btn-sm btn-link" onclick="loadSampleData()" title="Fill both upload slots with 15 synthetic example plates and a metadata workbook">Load sample data</button>
+    <button class="btn btn-sm btn-soft" onclick="createTemplate()" title="Download a blank metadata workbook (sample names, dilutions, fit settings) to fill in">Download metadata template</button>
+    <button class="btn btn-sm btn-secondary" id="newAnalysisBtn" onclick="newAnalysis()" title="Clear both files and the current analysis, then start over" disabled>New analysis</button>
 </div>
 
 <div class="sec open" id="secUpload">
@@ -538,7 +541,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers, OD values, fit results, dilutions and standard concentrations (no sample names) to Anthropic, with your own key and after you tick the consent box. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.91.0 &nbsp;·&nbsp; 30/11/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.91.1 &nbsp;·&nbsp; 30/11/2026</div>
 
 <script>
 'use strict';

@@ -477,7 +477,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <!-- Process -->
 <div class="card">
-  <label class="auto-consent" id="autoAiConsentRow" style="display:none"><input type="checkbox" id="autoAiConsent" autocomplete="off"><span class="option-title">I agree to send OD values, fit results and sample names to the Anthropic API.</span></label>
+  <label class="auto-consent" id="autoAiConsentRow" style="display:none"><input type="checkbox" id="autoAiConsent" autocomplete="off"><span class="option-text"><span class="option-title">I agree to send OD values, fit results and sample names to the Anthropic API.</span><span class="option-sub" id="autoAiPrice" style="display:block"></span></span></label>
   <button class="btn btn-primary process-btn" id="processBtn" onclick="startProcessing()" disabled>Process and start review</button>
   <div class="status-row" id="statusRow">
     <span id="statusText">Load CSV files and a metadata file to begin.</span>
@@ -530,7 +530,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers and sample names to Anthropic, with your own key and after you tick the consent box. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.84.1 &nbsp;·&nbsp; 30/11/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.84.2 &nbsp;·&nbsp; 30/11/2026</div>
 
 <script>
 'use strict';
@@ -783,12 +783,6 @@ function autoAiMissing() {
   if (!document.getElementById('autoAiConsent').checked) return 'Automatic Claude review: tick the consent box.';
   return '';
 }
-function autoAiNoteText() {
-  const n = csvFiles.length;
-  if (!n) return `Reviews every plate with ${aiModel().label}.`;
-  const usd = aiEstimate(n, 6000).usd;
-  return `${n} plate${n === 1 ? '' : 's'} with ${aiModel().label}: about $${usd < 0.01 ? usd.toFixed(4) : usd.toFixed(3)}, billed to your API key.`;
-}
 // Draws the panel; the settings start collapsed every time the option is switched on.
 function autoAiRender() {
   const on = document.getElementById('autoAiChk').checked, el = document.getElementById('autoAiPanel');
@@ -796,15 +790,15 @@ function autoAiRender() {
   document.getElementById('autoAiConsentRow').style.display = on ? 'flex' : 'none';
   if (!on) { el.innerHTML = ''; document.getElementById('autoAiConsent').checked = false; return; }
   const d = el.querySelector('details'), msg = aiState.msg;
-  el.innerHTML = `<div class="ai-body"><div class="adv-note" id="autoAiNote"></div>${aiSettingsHtml(!!(d && d.open), '')}`
+  el.innerHTML = `<div class="ai-body">${aiSettingsHtml(!!(d && d.open), '')}`
     + `${msg ? `<div class="ai-msg ${msg.kind}">${escapeXml(msg.text)}</div>` : ''}</div>`;
   autoAiSync();
 }
 // Updates texts and buttons in place (a re-render between mouse-down and click would swallow the click).
 function autoAiSync() {
-  const el = document.getElementById('autoAiPanel'), note = document.getElementById('autoAiNote');
-  if (!note) return;
-  note.textContent = autoAiNoteText();
+  const el = document.getElementById('autoAiPanel');
+  if (!el.firstChild) return;
+  document.getElementById('autoAiPrice').textContent = aiPriceNote(csvFiles.length);
   el.querySelector('summary').textContent = 'Connection & settings' + (aiState.key.trim() ? ' · key set' : '');
   el.querySelector('[data-ai="forget"]').disabled = !aiState.key;
 }
@@ -4872,6 +4866,12 @@ function aiPoorFits(pc, fl) {
   if (stdBad.length) out.push({name: 'standard', is_standard: true, problems: stdBad});
   return out;
 }
+// Price note under both consent texts (dialog and processing option).
+function aiPriceNote(nPlates) {
+  const money = n => { const usd = aiEstimate(n, 6000).usd; return '$' + usd.toFixed(usd < 0.01 ? 4 : 3); };
+  return `Price with ${aiModel().label.replace(/ \(.*\)$/, '')}: about ${money(1)} per plate`
+    + (nPlates > 1 ? `, ${money(nPlates)} for all ${nPlates} plates` : '') + ', billed to your API key.';
+}
 function aiEstimate(nPlates, payloadChars) {
   const m = aiModel(), inTok = (AI_SYSTEM.length + (payloadChars || 6000)) / 4 * nPlates, outTok = 1000 * nPlates;
   return {inTok: Math.round(inTok), outTok, usd: (inTok * m.inp + outTok * m.out) / 1e6};
@@ -5099,7 +5099,6 @@ function aiSettingsHtml(open, attr) {
 }
 function aiCardHtml() {
   const s = aiState, esc = escapeXml, p = aiCurrentPlate();
-  const est = aiEstimate(1, 6000), m = aiModel();
   const msg = s.msg ? `<div class="ai-msg ${s.msg.kind}">${esc(s.msg.text)}</div>` : '';
   let prop = '';
   if (s.proposal) {
@@ -5114,14 +5113,13 @@ function aiCardHtml() {
       + `<div class="adv-btns"><button class="btn btn-secondary btn-sm" data-ai="dismiss">Hide this report</button></div></div>`;
   }
   const ready = !!s.key.trim() && s.consent;
-  const cost = est.usd < 0.01 ? est.usd.toFixed(4) : est.usd.toFixed(3);
   const setupOpen = s.settingsOpen != null ? s.settingsOpen : !s.key.trim();
   const hint = !s.key.trim() ? 'Add your API key under “Connection & settings” to start.' : (!s.consent ? 'Tick the consent box to start.' : '');
   return `<div class="ai-head"><b>Review with Claude</b><button class="btn btn-secondary btn-sm" data-ai="close">Close</button></div>
     <div class="ai-body">
-      <div class="adv-note" style="margin-top:6px">Claude checks the suggested outliers and poor fits and applies its decisions straight away (Undo reverts them). It accepts clean plates, which you still have to confirm. About $${cost} per plate with ${esc(m.label)}.</div>
+      <div class="adv-note" style="margin-top:6px">Claude checks the suggested outliers and poor fits and applies its decisions straight away (Undo reverts them). It accepts clean plates, which you still have to confirm.</div>
       ${aiSettingsHtml(setupOpen, 'data-aiset')}
-      <label class="ai-check ai-consent"><input type="checkbox" data-aifield="consent" ${s.consent ? 'checked' : ''}> I agree to send OD values, fit results and sample names to the Anthropic API.</label>
+      <label class="ai-check ai-consent"><input type="checkbox" data-aifield="consent" ${s.consent ? 'checked' : ''}> <span>I agree to send OD values, fit results and sample names to the Anthropic API.<span class="adv-note" style="display:block">${esc(aiPriceNote(review ? review.numPlates : 0))}</span></span></label>
       <div class="adv-btns">
         <button class="btn btn-black" data-ai="ask" ${s.busy || p == null || !ready ? 'disabled' : ''}>Review plate ${p == null ? '' : p + 1}</button>
         <button class="btn btn-black" data-ai="all" ${s.busy || p == null || review.fitting || !ready ? 'disabled' : ''}>Review all plates</button>

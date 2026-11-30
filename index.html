@@ -536,7 +536,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers, OD values, fit results, dilutions and standard concentrations (no sample names) to Anthropic, with your own key and after you tick the consent box. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.90.0 &nbsp;·&nbsp; 30/11/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.90.1 &nbsp;·&nbsp; 30/11/2026</div>
 
 <script>
 'use strict';
@@ -3476,7 +3476,7 @@ function resultsTableHtml(p) {
   return `<table class="res-table"><thead><tr><th></th>${cols.map(x => `<th${x.inv ? ' title="Dilution order inverted"' : ''}>${x.inv ? '⇅ ' : ''}${escapeXml(x.name)}</th>`).join('')}</tr></thead><tbody>
     <tr><th>ED50</th>${cols.map(x => td(x.ed, eds, x.hiEd)).join('')}</tr>
     ${anyEdw ? `<tr class="warn-row"><th>ED50 warning</th>${cols.map(x => `<td title="${escapeXml(x.edw.map(w => w.full).join('. '))}">${x.edw.length ? '⚠ ' + escapeXml(x.edw.map(w => w.short).join(', ')) : ''}</td>`).join('')}</tr>` : ''}
-    <tr><th>Conc. (${escapeXml((review && review.meta && review.meta.outUnit) || 'µg/mL')})</th>${cols.map(x => td(x.con, cons, x.hiCon)).join('')}</tr>${anyWarn ? `<tr class="warn-row"><th>Conc. warning</th>${cols.map(x => `<td title="${escapeXml(x.warn)}">${x.warn ? '⚠ ' + escapeXml(x.warn.startsWith('Below') ? 'below range' : 'above range') : ''}</td>`).join('')}</tr>` : ''}</tbody></table>${anyWarn ? '<div class="res-note">⚠ = outside the standard curve\'s reliable range (5–95 % of its span, or every reading above its ceiling); hover for the bound. The concentration shown is not reliable.</div>' : ''}${anyEdw ? '<div class="res-note">ED50 ⚠ = the ED50 should not be trusted; hover for the reason.</div>' : ''}`;
+    <tr><th>Conc. (${escapeXml((review && review.meta && review.meta.outUnit) || 'µg/mL')})</th>${cols.map(x => td(x.con, cons, x.hiCon)).join('')}</tr>${anyWarn ? `<tr class="warn-row"><th>Conc. warning</th>${cols.map(x => `<td title="${escapeXml(x.warn)}">${x.warn ? '⚠ ' + escapeXml(x.warn.startsWith('Below') ? 'below range' : 'above range') : ''}</td>`).join('')}</tr>` : ''}</tbody></table>${anyWarn ? '<div class="res-note">⚠ = outside the standard curve\'s reliable range (5–95 % of its span, or every reading above its ceiling); hover for the bound. The concentration shown is not reliable.</div>' : ''}`;
 }
 
 // Samples whose curve fit is poor right now: failed fit, R² below FLAG.MIN_R2, or ED50/slope at a fit bound.

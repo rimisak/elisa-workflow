@@ -533,7 +533,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers, OD values, fit results, dilutions and standard concentrations (no sample names) to Anthropic, with your own key and after you tick the consent box. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.88.0 &nbsp;·&nbsp; 30/11/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.88.1 &nbsp;·&nbsp; 30/11/2026</div>
 
 <script>
 'use strict';
@@ -5150,14 +5150,17 @@ function aiResultsHtml() {
     const pr = r.aiReports && r.aiReports.get(p), note = pr ? pr.notes : (r.aiNotes && r.aiNotes.get(p)) || '';
     const verdict = !pr ? 'reviewed' : pr.decision === 'accept' ? 'accept' : 'needs your look';
     const counts = pr ? ` · ${pr.excl.length} excluded, ${pr.ign.length} ignored` : '';
-    const body = !pr ? '<div class="adv-note">No detailed report was saved for this plate.</div>'
-      : (pr.excl.length ? list('Exclude', pr.excl.map(point)) : '<div>No readings to exclude.</div>')
+    // Empty for a plate with nothing to list, and for one reviewed before reports were saved (only its note is left).
+    const body = !pr ? ''
+      : list('Exclude', pr.excl.map(point))
         + list('Ignore suggestion, keep the point', pr.ign.map(point))
         + list('Poor-fit curves checked', pr.reviews.map(x => `<li><b>${esc(x.series)}</b> (${esc(x.problems.join(', '))}) — ${x.verdict === 'changed' ? 'changed' : 'no change'}: ${esc(x.justification)}</li>`))
         + (pr.unreviewed.length ? `<div class="adv-note" style="color:#c0392b">Claude gave no justification for: ${esc(pr.unreviewed.join(', '))}. Look at ${pr.unreviewed.length > 1 ? 'these curves' : 'this curve'} yourself or ask again.</div>` : '')
         + (pr.undecided ? `<div class="adv-note">${pr.undecided} suggested point(s) got no decision and stay suggested for you.</div>` : '')
         + (pr.skipped ? `<div class="adv-note">${pr.skipped} suggestion(s) were ignored (unknown or already excluded point).</div>` : '');
-    return `<details class="ai-prop" ${aiState.lastPlate === p || r.aiDone.size === 1 ? 'open' : ''}><summary><b>Plate ${p + 1}: ${verdict}${pr && pr.accepted ? ' (plate accepted)' : ''}</b>${counts}${note ? ' — ' + esc(note) : ''}</summary>${body}</details>`;
+    const head = `<b>Plate ${p + 1}: ${verdict}${pr && pr.accepted ? ' (plate accepted)' : ''}</b>${counts}${note ? ' — ' + esc(note) : ''}`;
+    if (!body) return `<div class="ai-prop">${head}</div>`;
+    return `<details class="ai-prop" ${aiState.lastPlate === p || r.aiDone.size === 1 ? 'open' : ''}><summary>${head}</summary>${body}</details>`;
   });
   return `<div class="ai-sub" style="margin-top:12px;font-size:12px">Claude's results (${plates.length} plate${plates.length === 1 ? '' : 's'})</div>${plates.join('')}`;
 }

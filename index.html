@@ -531,7 +531,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers, OD values, fit results, dilutions and standard concentrations (no sample names) to Anthropic, with your own key and after you tick the consent box. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.86.0 &nbsp;·&nbsp; 30/11/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.87.0 &nbsp;·&nbsp; 30/11/2026</div>
 
 <script>
 'use strict';
@@ -4767,7 +4767,7 @@ async function runProcessing(saved, autoAI) {
     setSection('secProcessing', false);
     if (!wasShown) setSection('secReview', true);
     log('Review the graphs, exclude outliers if needed, accept each plate, then download.', 'success');
-    if (autoAI) { aiOpenDialog(true); aiAll(true); }   // not awaited: the dialog shows progress and can cancel
+    if (autoAI) { aiOpenDialog(true, true); aiAll(true); }   // not awaited: the dialog shows progress and can cancel
   } catch (err) {
     if (err !== CANCELLED) {
       logError(err, stage);
@@ -4979,7 +4979,7 @@ async function aiReviewPlate(p, signal) {
 // A new analysis or a new review starts clean: no old message or report, no run in progress.
 function aiReset() {
   if (aiState.bulk && aiState.bulk.ctrl) aiState.bulk.ctrl.abort();
-  aiState.bulk = null; aiState.busy = false; aiState.proposal = null; aiState.msg = null;
+  aiState.bulk = null; aiState.busy = false; aiState.proposal = null; aiState.msg = null; aiState.progressOnly = false;
   aiRefresh();
 }
 async function aiAsk() {
@@ -5087,12 +5087,14 @@ function aiSyncOpenButton() {
   bt.textContent = aiOpenLabel(); bt.disabled = aiAllDone();
 }
 function aiRefresh() {
-  const el = document.getElementById('reviewAI'); if (el && aiState.open) el.innerHTML = aiCardHtml();
+  const el = document.getElementById('reviewAI'); if (el && aiState.open) el.innerHTML = aiState.progressOnly ? aiProgressHtml() : aiCardHtml();
   aiSyncOpenButton();
   if (document.getElementById('autoAiChk').checked) autoAiRender();
 }
-function aiOpenDialog(open) {
+function aiOpenDialog(open, progressOnly) {
   aiState.open = open;
+  // Reopened while the automatic run is still going, the dialog shows its progress again.
+  if (open) aiState.progressOnly = !!progressOnly || !!(aiState.bulk && aiState.progressOnly);
   document.getElementById('aiModal').classList.toggle('open', open);
   if (open) aiRefresh();
 }
@@ -5114,6 +5116,19 @@ function aiSettingsHtml(open, attr) {
         </div>
         <div class="adv-note">Prices as of November 2026, not updated automatically.</div>
       </details>`;
+}
+// Progress bar and Cancel button of a run over several plates ('' when none is running).
+function aiBarHtml() {
+  const b = aiState.bulk;
+  if (!b) return '';
+  const active = [...b.active].sort((x, y) => x - y);
+  return `<div class="ai-bar"><div style="width:${Math.round(b.done / b.total * 100)}%"></div></div><div class="adv-note">Reviewed ${b.done} of ${b.total}${active.length ? ` · asking about plate${active.length > 1 ? 's' : ''} ${active.join(', ')}` : ''}.</div><div class="adv-btns"><button class="btn btn-secondary btn-sm" data-ai="cancel">Cancel</button></div>`;
+}
+// The automatic review after processing: only its progress and result, no settings.
+function aiProgressHtml() {
+  const msg = aiState.msg ? `<div class="ai-msg ${aiState.msg.kind}">${escapeXml(aiState.msg.text)}</div>` : '';
+  return `<div class="ai-head"><b>Review with Claude</b><button class="btn btn-secondary btn-sm" data-ai="close">${aiState.bulk ? 'Hide' : 'Close'}</button></div>
+    <div class="ai-body">${aiBarHtml()}${msg}</div>`;
 }
 function aiCardHtml() {
   const s = aiState, esc = escapeXml, p = aiCurrentPlate();
@@ -5146,7 +5161,7 @@ function aiCardHtml() {
         <button class="btn btn-secondary btn-sm" data-ai="redo" ${histCan('redo') && !s.busy ? '' : 'disabled'} title="Redo what you undid">↷ Redo</button>
       </div>
       ${hint ? `<div class="adv-note">${hint}</div>` : ''}
-      ${s.bulk ? `<div class="ai-bar"><div style="width:${Math.round(s.bulk.done / s.bulk.total * 100)}%"></div></div><div class="adv-note">Reviewed ${s.bulk.done} of ${s.bulk.total}${s.bulk.active.size ? ` · asking about plate${s.bulk.active.size > 1 ? 's' : ''} ${[...s.bulk.active].sort((a, b) => a - b).join(', ')}` : ''}.</div><div class="adv-btns"><button class="btn btn-secondary btn-sm" data-ai="cancel">Cancel</button></div>` : ''}
+      ${aiBarHtml()}
       ${msg}${prop}
     </div>`;
 }

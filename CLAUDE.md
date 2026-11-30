@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Working rules for every change
 
-- **Update the footer on every change.** The page footer in `index.html` (`.page-footer`, near the end of the markup) reads `Kasimir Reich · v<version> · <DD/MM/YYYY>`. Set the date to today's date and bump the version in the same edit. Version scheme: `MAJOR.MINOR.PATCH` — patch for fixes and tweaks, minor for new features, major for breaking changes to the workflow or output layout. Current: v1.91.2
+- **Update the footer on every change.** The page footer in `index.html` (`.page-footer`, near the end of the markup) reads `Kasimir Reich · v<version> · <DD/MM/YYYY>`. Set the date to today's date and bump the version in the same edit. Version scheme: `MAJOR.MINOR.PATCH` — patch for fixes and tweaks, minor for new features, major for breaking changes to the workflow or output layout. Current: v1.92.0
 - **Commit after each edit.** When a change is finished, commit it straight away (small, focused commits; message explains the why). Don't let edits pile up uncommitted.
 
 ## What this is
@@ -122,10 +122,10 @@ Blue "Review with Claude" button (`#aiOpenBtn`, top of the review's right column
 
 ## Guided tour
 
-A blue banner above the toolbar (dismissed state in `localStorage` key `elisaTourDismissed`) and the "▶ Guided tour" button in the row above the Upload section call `startTour`. The tour (`TOUR_STEPS`, "GUIDED TOUR" block at the end of the script) loads the sample data, runs processing and walks through upload, options, review (plates, curves, outliers, sensitivity, advanced, accept) and download. A step has `view` (`setup`/`review`/`download`, applied by `tourShowView`), an optional async `enter`, a `target` (selector or function, re-resolved every 120 ms because the review re-renders) and `pos`. The tour elements carry class `tour-ui`, which `body.rv-lock` must not hide. A capture-phase keydown listener keeps the review shortcuts from firing behind it. When adding review UI that the tour points at, keep the selectors in `TOUR_STEPS` valid.
+A blue banner above the toolbar (dismissed state in `localStorage` key `elisaTourDismissed`) and the "▶ Guided tour" link under the app title call `startTour`. The tour (`TOUR_STEPS`, "GUIDED TOUR" block at the end of the script) loads the sample data, runs processing and walks through upload, options, review (plates, curves, outliers, sensitivity, advanced, accept) and download. A step has `view` (`setup`/`review`/`download`, applied by `tourShowView`), an optional async `enter`, a `target` (selector or function, re-resolved every 120 ms because the review re-renders) and `pos`. The tour elements carry class `tour-ui`, which `body.rv-lock` must not hide. A capture-phase keydown listener keeps the review shortcuts from firing behind it. When adding review UI that the tour points at, keep the selectors in `TOUR_STEPS` valid.
 
 ## Example data
 
-**Load sample data** (in the button row above the Upload section, `loadSampleData`) fills both slots with 15 synthetic plates (`SAMPLE_PLATE_IDS`, `buildSamplePlate`: clean 4PL curves plus a few % noise, each plate with exactly one issue named by its ID in the file name and Names row; values are OD×1000, 96×450 nm then 96×570 nm) and a metadata workbook built by `buildTemplateWorkbook` (blank · sample 1–10 · standard).
+**Load sample data** (a text link under the app title, `loadSampleData`) fills both slots with 15 synthetic plates (`SAMPLE_PLATE_IDS`, `buildSamplePlate`: clean 4PL curves plus a few % noise, each plate with exactly one issue named by its ID in the file name and Names row; values are OD×1000, 96×450 nm then 96×570 nm) and a metadata workbook built by `buildTemplateWorkbook` (blank · sample 1–10 · standard).
 
 The `Example/` run (8 plates, metadata, output workbook) was removed from the repo; bring your own BMG CSVs plus a metadata workbook (use "Create a template file") to exercise the pipeline end-to-end.

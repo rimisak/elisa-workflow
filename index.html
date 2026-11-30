@@ -320,6 +320,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 .legend-btn.off{color:#6c6c70}
 .legend-all{display:inline-flex;gap:6px;margin-left:auto}
 .plate-charts-block>.row-bar{margin-top:10px}
+.plate-adv{margin-top:10px;background:#fff;border-radius:10px;border:1px solid #e5e5ea}
 .row-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:8px;font-size:12px;color:#636366}
 .rowbtn{border:1px solid #c7c7cc;border-radius:6px;min-width:28px;padding:2px 8px;font-size:12px;font-weight:600;cursor:pointer;background:#fff}
 .rowbtn.on{border-color:#6c6c70;background:#f2f2f7;color:#636366;text-decoration:line-through}
@@ -535,7 +536,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers, OD values, fit results, dilutions and standard concentrations (no sample names) to Anthropic, with your own key and after you tick the consent box. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.89.1 &nbsp;·&nbsp; 30/11/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.90.0 &nbsp;·&nbsp; 30/11/2026</div>
 
 <script>
 'use strict';
@@ -705,7 +706,7 @@ function saveSession() {
   if (!r || r.stale) return;
   histCommit();
   storeSet('session', {
-    excl: [...r.excl], inv: [...(r.inv || [])], ignored: [...(r.ignored || [])], warnIgnored: [...(r.warnIgnored || [])], odLimits: r.odLimits || {}, accepted: [...r.accepted], hidden: [...r.hidden], stdFrom: r.stdFrom || {}, ...aiSessionPart(r),
+    excl: [...r.excl], inv: [...(r.inv || [])], plateFit: r.plateFit || {}, ignored: [...(r.ignored || [])], warnIgnored: [...(r.warnIgnored || [])], odLimits: r.odLimits || {}, accepted: [...r.accepted], hidden: [...r.hidden], stdFrom: r.stdFrom || {}, ...aiSessionPart(r),
     files: r.files,
     opts: {
       subtractBg: document.getElementById('subtractBgChk').checked,
@@ -742,7 +743,7 @@ function remapSession(sess, files) {
   const byPlate = o => Object.fromEntries(Object.entries(o || {}).filter(([i]) => map[i] != null).map(([i, v]) => [map[i], v]));
   const byKey = o => Object.fromEntries(Object.entries(o || {}).map(([k, v]) => [key(k), v]).filter(([k]) => k != null));
   return {...sess, aiReasons: byKey(sess.aiReasons), aiNotes: byPlate(sess.aiNotes), aiFlags: byPlate(sess.aiFlags), aiAcc: byPlate(sess.aiAcc), aiDone: byPlate(sess.aiDone), aiReports: byPlate(sess.aiReports),
-    excl: keys(sess.excl), inv: keys(sess.inv), ignored: keys(sess.ignored), warnIgnored: keys(sess.warnIgnored), hidden: keys(sess.hidden), stdFrom,
+    excl: keys(sess.excl), inv: keys(sess.inv), plateFit: byPlate(sess.plateFit), ignored: keys(sess.ignored), warnIgnored: keys(sess.warnIgnored), hidden: keys(sess.hidden), stdFrom,
     accepted: (sess.accepted || []).map(i => map[i]).filter(n => n != null),
     kept: Object.keys(map).length, lost: sess.files.length - Object.keys(map).length};
 }
@@ -2680,7 +2681,9 @@ function* plateEntryGen(grid, p, meta, fc, excl, logFn, stdOverride) {
     const row = inverted ? 7 - q.i : q.i, key = exKey(p, col, row);   // q.i = dilution step, row = the well's row
     return {...q, row, key, excluded: excl.has(key), suggested: false};
   };
-  const fcp = plateBounds(series, fc);   // this plate's bottom/top bounds (see plateBounds)
+  // This plate's bounds: the user's own for this plate (marker "plate|fit|{json}" in `excl`), else see plateBounds.
+  const own = [...excl].find(k => k.startsWith(p + '|fit|'));
+  const fcp = own ? {...fc, ...JSON.parse(own.slice(own.indexOf('{'))), plateBounds: true, own: true} : plateBounds(series, fc);
   logFn(`  Plate ${p+1}: fitting EC50...`);
   const {row: ec50Row, fits: ec50Fits} = yield* ec50Gen(series, seriesSA, fcp);
   logFn(`  Plate ${p+1}: calculating concentrations...`);
@@ -2920,9 +2923,9 @@ function buildProtocolSheet(meta, plateFits, plateCharts, fit) {
   data.push(bnd('Hill (standard)', std.lower[3], std.p0[3], std.upper[3]));
   data.push([{v:'Standard curve uses the mirrored (negative) Hill range so it rises with concentration.', t:'s', s:{font:{sz:9}}}]);
   if (plateCharts.some(pc => pc && pc.fc)) {
-    data.push([{v:'Bottom and Top bounds are set per plate (blank wells and plate signal); the table above is the fallback for plates without a usable blank and for any value you set yourself.', t:'s', s:{font:{sz:9}}}]);
-    data.push(['Plate','Bottom lower','Bottom upper','Top lower','Top upper'].map(v=>({v,t:'s',s:boldS})));
-    plateCharts.forEach((pc, i) => { if (pc && pc.fc) data.push([{v:plateLabel(i), t:'s', s:lblS}, {v:r4(pc.fc.lower[0]), t:'n'}, {v:r4(pc.fc.upper[0]), t:'n'}, {v:r4(pc.fc.lower[1]), t:'n'}, {v:r4(pc.fc.upper[1]), t:'n'}]); });
+    data.push([{v:'Bounds that differ per plate (blank wells and plate signal, or values set for one plate) are listed below; the table above applies to the rest.', t:'s', s:{font:{sz:9}}}]);
+    data.push(['Plate','Bottom lower','Bottom upper','Top lower','Top upper','ED50 lower','ED50 upper','Hill lower','Hill upper','Set for this plate'].map(v=>({v,t:'s',s:boldS})));
+    plateCharts.forEach((pc, i) => { if (pc && pc.fc) data.push([{v:plateLabel(i), t:'s', s:lblS}, {v:r4(pc.fc.lower[0]), t:'n'}, {v:r4(pc.fc.upper[0]), t:'n'}, {v:r4(pc.fc.lower[1]), t:'n'}, {v:r4(pc.fc.upper[1]), t:'n'}, {v:r4(pc.fc.lower[2]), t:'n'}, {v:r4(pc.fc.upper[2]), t:'n'}, {v:r4(pc.fc.lower[3]), t:'n'}, {v:r4(pc.fc.upper[3]), t:'n'}, {v: pc.fc.own ? 'yes' : '', t:'s'}]); });
   }
   data.push([{v:'Lowest reported ED50', t:'s', s:lblS}, {v: Number.isFinite(fit.minED50) ? fit.minED50 : 'none (fitted value reported)', t: Number.isFinite(fit.minED50) ? 'n' : 's'}]);
   data.push([{v:`Lowest reported concentration (${meta.outUnit || meta.unit})`, t:'s', s:lblS}, {v: Number.isFinite(fit.minCon) ? fit.minCon : 'none (fitted value reported)', t: Number.isFinite(fit.minCon) ? 'n' : 's'}]);
@@ -3313,18 +3316,26 @@ function pointLabel(key) {
   return null;
 }
 
-// What the fits get: the excluded wells plus a "plate|col|inv" marker per inverted column, so plate caches,
-// workers and refits need no extra argument.
+// What the fits get: the excluded wells plus a "plate|col|inv" marker per inverted column and a "plate|fit|{json}"
+// marker per plate with its own bounds, so plate caches, workers and refits need no extra argument.
 function fitExcl(r) {
-  return r.inv && r.inv.size ? new Set([...r.excl, ...[...r.inv].map(k => k + '|inv')]) : r.excl;
+  const extra = [...(r.inv || [])].map(k => k + '|inv')
+    .concat(Object.entries(r.plateFit || {}).map(([p, v]) => `${p}|fit|${JSON.stringify(v)}`));
+  return extra.length ? new Set([...r.excl, ...extra]) : r.excl;
 }
-// Recomputes the outlier suggestions of one sample column (after its dilution order changed). A new map, so
-// undo snapshots keep the old one.
+// Recomputes the outlier suggestions of one sample column (its dilution order changed) or, without `col`, of a
+// whole plate (its fit bounds changed). A new map, so undo snapshots keep the old one.
 function refreshSuggestions(p, col) {
-  const r = review, m = new Map([...(r.sugImpact || [])].filter(([k]) => !k.startsWith(`${p}|${col}|`)));
-  const pc = r.analysis.plateCharts[p], smp = pc && pc.samples.find(q => q.col === col);
-  if (smp && r.meta.detectOutliers !== false)
-    for (const q of suggestOutliers(smp.points, smp.params, pc.fc || fitConfig, false, pc.std.range && pc.std.range.ok ? pc.std.range.highOD : 1.5)) m.set(q.key, q.impact);
+  const r = review, prefix = col == null ? `${p}|` : `${p}|${col}|`;
+  const m = new Map([...(r.sugImpact || [])].filter(([k]) => !k.startsWith(prefix)));
+  const pc = r.analysis.plateCharts[p];
+  if (pc && r.meta.detectOutliers !== false) {
+    const fc = pc.fc || fitConfig, ceil = pc.std.range && pc.std.range.ok ? pc.std.range.highOD : 1.5;
+    const series = pc.samples.filter(q => col == null || q.col === col).map(q => [q, false]);
+    if (col == null && !r.meta.universalStd) series.push([pc.std, true]);
+    for (const [q, isStd] of series)
+      for (const x of suggestOutliers(q.points, q.params, isStd ? stdFitConfig(fc) : fc, isStd, ceil)) m.set(x.key, x.impact);
+  }
   r.sugImpact = m;
   refilterSuggested();
 }
@@ -3590,6 +3601,7 @@ function plateBlockHtml(pc) {
     ${invertBarHtml(pc)}
     <div class="chip-secs">${chips}</div>
     <div class="res-wrap">${resultsTableHtml(p)}</div>
+    ${plateAdvHtml(pc)}
   </div>`;
 }
 
@@ -3742,23 +3754,88 @@ document.addEventListener('input', e => {
 // Run parameters shown above the review header (filled in by runProcessing).
 let runInfoHtml = '';
 
+// A typed number with a decimal point or comma ("0,01"); NaN when empty or unreadable. Number inputs reject the
+// comma in some browsers and hand over an empty value, so the settings use text fields.
+function fitNum(text) {
+  const t = String(text).trim().replace(',', '.');
+  return t === '' ? NaN : Number(t);
+}
+// Why a set of 4PL bounds cannot be used ('' = fine).
+function fitBoundsError(fc) {
+  for (let i = 0; i < 4; i++) {
+    const [lo, p0, hi] = [fc.lower[i], fc.p0[i], fc.upper[i]];
+    if (![lo, p0, hi].every(Number.isFinite)) return 'Every field needs a number.';
+    if (!(lo <= p0 && p0 <= hi)) return 'Each row needs lower ≤ initial ≤ upper.';
+  }
+  return fc.lower[3] <= 0 ? 'Hill must be positive.' : '';
+}
+// ── One plate's own fit settings (under its results table). They replace both the run-wide values and the
+// automatic bottom / top bounds for that plate only.
+function plateAdvHtml(pc) {
+  const p = pc.plateIndex, r = review, own = !!r.plateFit[p], use = pc.fc || fitConfig;
+  const show = v => +v.toFixed(6);
+  const row = (name, i) => `<tr><td>${name}</td>` + ['lower', 'p0', 'upper'].map(k =>
+    `<td><input type="text" inputmode="decimal" aria-label="${name} ${k === 'p0' ? 'initial' : k}" data-pfield="${k}|${i}" value="${show(use[k][i])}"></td>`).join('') + '</tr>';
+  const err = r.plateFitErr && r.plateFitErr.p === p ? r.plateFitErr.text : '';
+  return `<details class="adv-fit plate-adv" data-padv="${p}" ${r.plateAdvOpen.has(p) ? 'open' : ''}><summary>Advanced: curve-fit settings for this plate${own ? ' · own values' : ''}</summary>
+    <table><tr><th></th><th>Lower</th><th>Initial</th><th>Upper</th></tr>${['Bottom', 'Top', 'ED50', 'Hill (slope)'].map(row).join('')}</table>
+    <div class="adv-note">${own ? 'This plate is fitted with your values above.' : 'Shown: the values this plate is fitted with now.'} Applying changes this plate only.</div>
+    <div class="adv-btns"><button class="btn btn-secondary btn-sm" data-pfit="apply|${p}">Apply to this plate</button>
+    <button class="btn btn-secondary btn-sm" data-pfit="reset|${p}" ${own ? '' : 'disabled'}>Back to automatic</button></div>
+    ${err ? `<div class="adv-err">${escapeXml(err)}</div>` : ''}
+  </details>`;
+}
+function setPlateFit(p, values) {   // values = {lower, p0, upper}, or null for automatic
+  const r = review;
+  if (values) r.plateFit[p] = values; else delete r.plateFit[p];
+  r.plateFitErr = null;
+  r.accepted.delete(p); r.aiAcc.delete(p);
+  r.out = null; r.prepFailed = false; r.blobTok = (r.blobTok || 0) + 1;
+  reanalyze();
+  refreshSuggestions(p);
+  refreshReview(p);
+}
+function applyPlateFit(p) {
+  const r = review, pc = r.analysis.plateCharts[p], use = pc.fc || fitConfig;
+  if (r.busy) return;
+  const v = {lower: [], p0: [], upper: []};
+  let changed = false;
+  document.querySelectorAll(`#plateBlock${p} [data-pfield]`).forEach(inp => {
+    const [k, i] = inp.dataset.pfield.split('|'), n = fitNum(inp.value), same = n === +use[k][i].toFixed(6);
+    v[k][+i] = same ? use[k][i] : n; changed = changed || !same;
+  });
+  const err = fitBoundsError(v);
+  if (err) {   // keep what was typed, just add the reason
+    const box = document.querySelector(`#plateBlock${p} .plate-adv`);
+    let el = box.querySelector('.adv-err');
+    if (!el) { el = document.createElement('div'); el.className = 'adv-err'; box.appendChild(el); }
+    el.textContent = err;
+    return;
+  }
+  if (changed) setPlateFit(p, v);
+}
+document.addEventListener('toggle', e => {
+  const d = e.target;
+  if (review && d.matches && d.matches('[data-padv]')) { if (d.open) review.plateAdvOpen.add(+d.dataset.padv); else review.plateAdvOpen.delete(+d.dataset.padv); }
+}, true);
+
 // Advanced: manual 4PL bounds / starting values. Applying refits every plate against the new settings.
 function advFitHtml(err) {
   const names = ['Bottom', 'Top', 'ED50', 'Hill (slope)'];
   const row = (i) => `<tr><td>${names[i]}</td>` + ['lower', 'p0', 'upper'].map(k =>
-    `<td><input type="number" step="any" data-fit="${k}|${i}" value="${fitConfig[k][i]}"></td>`).join('') + '</tr>';
+    `<td><input type="text" inputmode="decimal" data-fit="${k}|${i}" value="${fitConfig[k][i]}"></td>`).join('') + '</tr>';
   return `<summary>Advanced: curve-fit settings</summary>
     <table><tr><th></th><th>Lower</th><th>Initial</th><th>Upper</th></tr>${[0, 1, 2, 3].map(row).join('')}</table>
     <label class="adv-note" style="display:block"><input type="checkbox" data-databounds ${fitConfig.dataBounds === false ? '' : 'checked'}> Set <b>Bottom</b> and <b>Top</b> for each plate from its own blanks and signal (the rows above are the fallback, and any value you change here is used for every plate).</label>
     <div class="adv-lim"><b>Lowest reported values (all plates)</b><br>
-      <label>Min. ED50 <input type="number" step="any" min="0" data-clamp="minED50" placeholder="auto" value="${Number.isFinite(fitConfig.minED50) ? fitConfig.minED50 : ''}"></label>
-      <label>Min. concentration <input type="number" step="any" min="0" data-clamp="minCon" placeholder="auto" value="${Number.isFinite(fitConfig.minCon) ? fitConfig.minCon : ''}"></label>
+      <label>Min. ED50 <input type="text" inputmode="decimal" data-clamp="minED50" placeholder="auto" value="${Number.isFinite(fitConfig.minED50) ? fitConfig.minED50 : ''}"></label>
+      <label>Min. concentration <input type="text" inputmode="decimal" data-clamp="minCon" placeholder="auto" value="${Number.isFinite(fitConfig.minCon) ? fitConfig.minCon : ''}"></label>
       <div class="adv-note">Anything lower is reported as this value. Empty = no minimum: the fitted value is reported as it is, and values outside the tested dilutions or the standard's reliable range are marked in the warning rows. Applied together with the fit bounds below (refits all plates).</div></div>
     <div class="adv-btns"><button class="btn btn-secondary btn-sm" data-act="applyFit">Apply &amp; refit all plates</button>
     <button class="btn btn-secondary btn-sm" data-act="resetFit">Reset</button></div>
     <div class="adv-lim"><b>Reliable range of the standard curve (all plates)</b><br>
-      <label>Floor OD <input type="number" step="any" data-lim="floor" placeholder="auto" value="${review && review.odLimits && Number.isFinite(review.odLimits.floor) ? review.odLimits.floor : ''}"></label>
-      <label>Ceiling OD <input type="number" step="any" data-lim="ceiling" placeholder="auto" value="${review && review.odLimits && Number.isFinite(review.odLimits.ceiling) ? review.odLimits.ceiling : ''}"></label>
+      <label>Floor OD <input type="text" inputmode="decimal" data-lim="floor" placeholder="auto" value="${review && review.odLimits && Number.isFinite(review.odLimits.floor) ? review.odLimits.floor : ''}"></label>
+      <label>Ceiling OD <input type="text" inputmode="decimal" data-lim="ceiling" placeholder="auto" value="${review && review.odLimits && Number.isFinite(review.odLimits.ceiling) ? review.odLimits.ceiling : ''}"></label>
       <button class="btn btn-secondary btn-sm" data-act="applyLimits">Apply</button> <button class="btn btn-secondary btn-sm" data-act="resetLimits">Auto</button>
       <div class="adv-note">Each sample is read off at its least-diluted reading inside this window; at or below the floor (above the ceiling) it gets a &lt; (&gt;) warning. Empty = automatic: 5 % / 95 % of each plate's fitted standard span. Applying refits all plates.</div></div>
     ${err ? `<div class="adv-err">${escapeXml(err)}</div>` : ''}
@@ -3792,12 +3869,8 @@ async function applyFitSettings(fc) {
   const r = review;
   if (!r || waitForFitting()) return;
   const adv = document.getElementById('reviewAdv');
-  for (let i = 0; i < 4; i++) {
-    const [lo, p0, hi] = [fc.lower[i], fc.p0[i], fc.upper[i]];
-    if (![lo, p0, hi].every(Number.isFinite)) return adv.innerHTML = advFitHtml('Every field needs a number.');
-    if (!(lo <= p0 && p0 <= hi)) return adv.innerHTML = advFitHtml('Each row needs lower ≤ initial ≤ upper.');
-  }
-  if (fc.lower[3] <= 0) return adv.innerHTML = advFitHtml('Hill must be positive.');
+  const bad = fitBoundsError(fc);
+  if (bad) return adv.innerHTML = advFitHtml(bad);
   for (const k of ['minED50', 'minCon']) if (fc[k] != null && !(Number.isFinite(fc[k]) && fc[k] >= 0)) return adv.innerHTML = advFitHtml('The lowest reported values must be empty or a number ≥ 0.');
   fitConfig = fc; r.meta.fit = fc; r.meta.fitSource = 'manual override (Review)'; syncOdLimits();
   runInfoHtml = runInfoHtml.replace(/(<h4>Curve-fit settings<\/h4><div>)[^<]*/, '$1manual override (Review)');
@@ -4197,6 +4270,12 @@ document.addEventListener('click', e => {
     excludeSuggestedInPlate(p);
     return;
   }
+  const pf2 = e.target.closest('[data-pfit]');
+  if (pf2) {
+    const [what, n] = pf2.dataset.pfit.split('|');
+    if (what === 'apply') applyPlateFit(+n); else setPlateFit(+n, null);
+    return;
+  }
   const iv = e.target.closest('[data-invert]');
   if (iv) { toggleInvert(iv.dataset.invert); return; }
   const rb = e.target.closest('[data-row]');
@@ -4246,7 +4325,7 @@ document.addEventListener('click', e => {
       if (!review) break;
       const fc = act.dataset.act === 'resetFit' ? JSON.parse(JSON.stringify(review.meta.fitDefault || DEFAULT_FIT)) : JSON.parse(JSON.stringify(fitConfig));
       if (act.dataset.act === 'applyFit')
-        document.querySelectorAll('#reviewAdv input[data-fit]').forEach(inp => { const [k, i] = inp.dataset.fit.split('|'); fc[k][+i] = inp.value === '' ? NaN : Number(inp.value); });
+        document.querySelectorAll('#reviewAdv input[data-fit]').forEach(inp => { const [k, i] = inp.dataset.fit.split('|'); fc[k][+i] = fitNum(inp.value); });
       if (act.dataset.act === 'applyFit') {
         // A bottom/top row the user edited is used as typed for every plate; untouched rows keep the per-plate bounds.
         fc.userSet = (fitConfig.userSet || [false, false, false, false]).slice();
@@ -4255,13 +4334,13 @@ document.addEventListener('click', e => {
         fc.dataBounds = cb ? cb.checked : true;
       }
       if (act.dataset.act === 'applyFit')
-        document.querySelectorAll('#reviewAdv input[data-clamp]').forEach(inp => { fc[inp.dataset.clamp] = inp.value === '' ? null : Number(inp.value); });
+        document.querySelectorAll('#reviewAdv input[data-clamp]').forEach(inp => { fc[inp.dataset.clamp] = inp.value.trim() === '' ? null : fitNum(inp.value); });
       else { delete fc.minED50; delete fc.minCon; }
       applyFitSettings(fc); break;
     }
     case 'applyLimits': case 'resetLimits': {
       if (!review) break;
-      const num = k => { const el = document.querySelector(`#reviewAdv input[data-lim="${k}"]`); return el && el.value !== '' && Number.isFinite(Number(el.value)) ? Number(el.value) : null; };
+      const num = k => { const el = document.querySelector(`#reviewAdv input[data-lim="${k}"]`); return el && Number.isFinite(fitNum(el.value)) ? fitNum(el.value) : null; };
       const lim = act.dataset.act === 'resetLimits' ? {floor: null, ceiling: null} : {floor: num('floor'), ceiling: num('ceiling')};
       if (lim.floor != null && lim.ceiling != null && lim.floor >= lim.ceiling) { document.getElementById('reviewAdv').innerHTML = advFitHtml('The floor must be below the ceiling.'); break; }
       if (waitForFitting()) break;
@@ -4321,7 +4400,7 @@ function stepCurve(dir) {
 const HIST_MAX = 100;
 function histSnap(r) {
   const set = x => [...(x || [])].sort(), map = x => [...(x || [])].sort((a, b) => String(a[0]).localeCompare(String(b[0])));
-  const data = {excl: set(r.excl), inv: set(r.inv), ignored: set(r.ignored), warnIgnored: set(r.warnIgnored), accepted: set(r.accepted), aiAcc: set(r.aiAcc), aiDone: set(r.aiDone),
+  const data = {excl: set(r.excl), inv: set(r.inv), plateFit: structuredClone(r.plateFit || {}), ignored: set(r.ignored), warnIgnored: set(r.warnIgnored), accepted: set(r.accepted), aiAcc: set(r.aiAcc), aiDone: set(r.aiDone),
     aiReasons: map(r.aiReasons), aiReports: map(r.aiReports), aiNotes: map(r.aiNotes), aiFlags: map(r.aiFlags), aiRun: r.aiRun || null,
     stdFrom: {...(r.stdFrom || {})}, odLimits: {...(r.odLimits || {})}, fit: structuredClone(fitConfig)};
   return {data, sig: JSON.stringify(data), sugImpact: r.sugImpact, fitSource: r.meta.fitSource, runInfo: runInfoHtml};
@@ -4352,6 +4431,8 @@ function histPlates(a, b) {
   const out = new Set();
   const diff = (x, y) => { const X = new Set(x.map(String)), Y = new Set(y.map(String)); return [...X].filter(k => !Y.has(k)).concat([...Y].filter(k => !X.has(k))); };
   for (const k of ['excl', 'inv', 'ignored', 'warnIgnored', 'accepted', 'aiAcc']) diff(a[k], b[k]).forEach(v => out.add(parseInt(v, 10)));
+  const fits = o => Object.entries(o).map(([k, v]) => `${k}|${JSON.stringify(v)}`);
+  diff(fits(a.plateFit), fits(b.plateFit)).forEach(v => out.add(parseInt(v, 10)));
   diff(Object.entries(a.stdFrom), Object.entries(b.stdFrom)).forEach(v => out.add(parseInt(v, 10)));
   return [...out];
 }
@@ -4369,7 +4450,8 @@ async function histApply(dir) {
     fitConfig = structuredClone(d.fit); r.meta.fit = fitConfig; r.meta.fitSource = to.fitSource; runInfoHtml = to.runInfo;
     r.sugImpact = to.sugImpact; r.cache.clear();
   }
-  if (String(d.inv) !== String(from.data.inv)) r.sugImpact = to.sugImpact;
+  r.plateFit = structuredClone(d.plateFit);
+  if (String(d.inv) !== String(from.data.inv) || JSON.stringify(d.plateFit) !== JSON.stringify(from.data.plateFit)) r.sugImpact = to.sugImpact;
   syncOdLimits();
   r.flagCache = null; r.undo = null; r.out = null; r.prepFailed = false; r.blobTok = (r.blobTok || 0) + 1;
   r.busy = true; histSync();
@@ -4516,7 +4598,7 @@ function buildSessionSheet() {
     app: 'elisa', v: 1,
     csv: csvFiles, meta: {name: metaName, b64: bytesToB64(metaBytes)},
     plate384: document.getElementById('plate384Chk').checked,
-    sess: {excl: [...r.excl], inv: [...(r.inv || [])], ignored: [...(r.ignored || [])], warnIgnored: [...(r.warnIgnored || [])], odLimits: r.odLimits || {}, accepted: [...r.accepted], hidden: [...r.hidden], stdFrom: r.stdFrom || {}, ...aiSessionPart(r), files: r.files,
+    sess: {excl: [...r.excl], inv: [...(r.inv || [])], plateFit: r.plateFit || {}, ignored: [...(r.ignored || [])], warnIgnored: [...(r.warnIgnored || [])], odLimits: r.odLimits || {}, accepted: [...r.accepted], hidden: [...r.hidden], stdFrom: r.stdFrom || {}, ...aiSessionPart(r), files: r.files,
            opts: {subtractBg: document.getElementById('subtractBgChk').checked,
                   detectOutliers: document.getElementById('detectChk').checked, minImpact: Math.round(OUTLIER.MIN_IMPACT * 100),
                   outputName: document.getElementById('outputName').value}},
@@ -4694,7 +4776,7 @@ async function runProcessing(saved, autoAI) {
     }
     aiReset();
     review = {grid, numPlates, meta, outputName,
-              excl: new Set(saved && saved.excl || []), inv: new Set(saved && saved.inv || []), ignored: new Set(saved && saved.ignored || []), warnIgnored: new Set(saved && saved.warnIgnored || []), odLimits: saved && saved.odLimits && (Number.isFinite(saved.odLimits.floor) || Number.isFinite(saved.odLimits.ceiling)) ? saved.odLimits : (meta.odLimits || {}), suggested: new Set(), sugImpact: new Map(), hidden: new Set(saved && saved.hidden || []),
+              excl: new Set(saved && saved.excl || []), inv: new Set(saved && saved.inv || []), plateFit: {...(saved && saved.plateFit || {})}, plateAdvOpen: new Set(), ignored: new Set(saved && saved.ignored || []), warnIgnored: new Set(saved && saved.warnIgnored || []), odLimits: saved && saved.odLimits && (Number.isFinite(saved.odLimits.floor) || Number.isFinite(saved.odLimits.ceiling)) ? saved.odLimits : (meta.odLimits || {}), suggested: new Set(), sugImpact: new Map(), hidden: new Set(saved && saved.hidden || []),
               accepted: new Set(saved && saved.accepted || []), analysis: null, cache: new Map(),
               files, aiReasons: new Map(Object.entries(saved && saved.aiReasons || {})), aiNotes: new Map(Object.entries(saved && saved.aiNotes || {}).map(([i, v]) => [+i, v])),
               aiFlags: new Map(Object.entries(saved && saved.aiFlags || {}).map(([i, v]) => [+i, v])), aiRun: saved && saved.aiRun || null, aiAcc: new Set(Object.keys(saved && saved.aiAcc || {}).map(Number)),

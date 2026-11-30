@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Working rules for every change
 
-- **Update the footer on every change.** The page footer in `index.html` (`.page-footer`, near the end of the markup) reads `Kasimir Reich · v<version> · <DD/MM/YYYY>`. Set the date to today's date and bump the version in the same edit. Version scheme: `MAJOR.MINOR.PATCH` — patch for fixes and tweaks, minor for new features, major for breaking changes to the workflow or output layout. Current: v1.89.1
+- **Update the footer on every change.** The page footer in `index.html` (`.page-footer`, near the end of the markup) reads `Kasimir Reich · v<version> · <DD/MM/YYYY>`. Set the date to today's date and bump the version in the same edit. Version scheme: `MAJOR.MINOR.PATCH` — patch for fixes and tweaks, minor for new features, major for breaking changes to the workflow or output layout. Current: v1.90.0
 - **Commit after each edit.** When a change is finished, commit it straight away (small, focused commits; message explains the why). Don't let edits pile up uncommitted.
 
 ## What this is
@@ -97,6 +97,10 @@ The old hard clamps (ED50 ≥ 10, concentration ≥ 0.01) are now optional setti
 ## Inverted samples (pipetted the wrong way round)
 
 `review.inv` holds `"plate|col"` keys (buttons under the row buttons, both below the graphs and their legend; `invertBarHtml`/`toggleInvert`; samples only). The fits receive them as `"plate|col|inv"` markers merged into the exclusion set (`fitExcl(r)`: **pass that, not `r.excl`, to anything that fits or builds the data sheet**). `getSeries` reverses such a column, so the array index stays the dilution step; a point's `i` is that step and `row` its well row, and exclusion keys stay by row. `refreshSuggestions` rescreens the column. Raw values in the output are unchanged; the Protocol sheet names the sample "(dilution order inverted)" and the Excluded Points sheet uses the true dilution. Saved in `saveSession`, `buildSessionSheet`, `remapSession` and the undo snapshots. Claude can ask for it (`invert` in `AI_SCHEMA`); its `dose_index` counts dilution steps, and a plate where it inverted something is flagged for the user instead of accepted.
+
+## One plate's own fit settings
+
+A collapsed card under each results table (`plateAdvHtml`, `applyPlateFit`, `setPlateFit`) shows the bounds that plate is fitted with and can replace them: `review.plateFit[p] = {lower, p0, upper}`, which wins over the run-wide Advanced card and `plateBounds` for that plate. It reaches the fits as a `"p|fit|{json}"` marker added by `fitExcl` (read in `plateEntryGen`; the plate's `plateChart.fc` then carries `own: true`). Saved in the session, workbook and undo snapshots. All fit-setting fields are text inputs read with `fitNum` (decimal comma or point).
 
 ## Ignoring suggested outliers
 

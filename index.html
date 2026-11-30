@@ -191,6 +191,7 @@ h1{font-size:20px;font-weight:600;letter-spacing:-.3px}
 .ai-modal{display:none;position:fixed;inset:0;z-index:900;background:rgba(0,0,0,.4);align-items:center;justify-content:center;padding:20px}
 .ai-modal.open{display:flex}
 .ai-modal #reviewAI{width:min(560px,100%);max-height:88vh;overflow-y:auto;margin:0}
+.auto-consent{margin-top:10px;background:#fff7e6;border:1px solid #ffd99a;border-radius:10px;padding:10px 12px}
 .ai-head{display:flex;justify-content:space-between;align-items:center;gap:10px}
 .ai-head b{font-size:14px}
 .ai-set{margin-top:8px;border:1px solid #e5e5ea;border-radius:8px;padding:6px 10px}.ai-set summary{cursor:pointer;font-size:12px;font-weight:600}.ai-body .ai-check{display:flex;gap:6px;align-items:flex-start;font-size:12px;margin-top:8px}.ai-body .ai-check input{width:auto;margin-top:2px}.ai-body .ai-consent{background:#fff7e6;border:1px solid #ffd99a;border-radius:8px;padding:6px 8px}.ai-body .ai-set label{display:block;font-size:12px;margin-top:8px}.ai-body .ai-set label.ai-check{display:flex}.ai-body .ai-set label input[type=password],.ai-body .ai-set label select{display:block;width:100%;box-sizing:border-box;margin-top:3px;font-size:12px;padding:4px 6px;border:1px solid #c7c7cc;border-radius:6px}
@@ -457,11 +458,34 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
       <span class="slider"></span>
     </label>
   </div>
+  <div class="option-row" style="margin-top:14px;border-top:1px solid #f0f0f0;padding-top:14px">
+    <span class="option-text">
+      <span class="option-title" id="autoAiTitle">Review all plates with Claude automatically</span>
+      <span class="option-sub">Right after processing, Claude checks every plate and applies its decisions (Undo reverts them). Uses your own Anthropic API key.</span>
+    </span>
+    <label class="switch">
+      <input type="checkbox" id="autoAiChk" autocomplete="off" aria-labelledby="autoAiTitle">
+      <span class="slider"></span>
+    </label>
+  </div>
+  <div id="autoAiBox" style="display:none">
+    <div id="autoAiPanel" class="adv-fit"></div>
+    <div class="option-row auto-consent">
+      <span class="option-text">
+        <span class="option-title" id="autoAiConsentTitle">I understand that this data is sent to Anthropic</span>
+        <span class="option-sub">OD values, fit results and sample names of every plate go to the Anthropic API. Needed each time you process.</span>
+      </span>
+      <label class="switch">
+        <input type="checkbox" id="autoAiConsent" autocomplete="off" aria-labelledby="autoAiConsentTitle">
+        <span class="slider"></span>
+      </label>
+    </div>
+  </div>
 </div>
 
 <!-- Process -->
 <div class="card">
-  <button class="btn btn-primary process-btn" id="processBtn" onclick="runProcessing()" disabled>Process and start review</button>
+  <button class="btn btn-primary process-btn" id="processBtn" onclick="startProcessing()" disabled>Process and start review</button>
   <div class="status-row" id="statusRow">
     <span id="statusText">Load CSV files and a metadata file to begin.</span>
   </div>
@@ -513,7 +537,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers and sample names to Anthropic, with your own key and after you tick the consent box. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.82.1 &nbsp;·&nbsp; 30/11/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.83.0 &nbsp;·&nbsp; 30/11/2026</div>
 
 <script>
 'use strict';
@@ -751,10 +775,59 @@ function updateProcessBtn() {
   const ok = csvFiles.length > 0 && metaBytes !== null;
   if (!(review && review.analysis))
     setBadge('badgeUpload', ok ? `✓ ${csvFiles.length} CSV + metadata` : (csvFiles.length || metaBytes ? 'Waiting for the other file' : 'Waiting for files'), ok ? 'done' : 'idle');
-  document.getElementById('processBtn').disabled = !ok;
-  document.getElementById('statusText').textContent = ok
-    ? `Ready: ${csvFiles.length} CSV file(s) + metadata loaded.`
-    : 'Load CSV files and a metadata file to begin.';
+  const btn = document.getElementById('processBtn'), blocked = autoAiMissing();
+  btn.disabled = !ok || !!blocked || btn.textContent === 'Processing...';
+  document.getElementById('statusText').textContent = !ok ? 'Load CSV files and a metadata file to begin.'
+    : blocked || `Ready: ${csvFiles.length} CSV file(s) + metadata loaded.`;
+  autoAiSync();
+}
+// ── Automatic Claude review (processing option). Off by default and never saved; the consent is asked for every run.
+// What still stops processing while the option is on ('' = nothing).
+function autoAiMissing() {
+  if (!document.getElementById('autoAiChk').checked) return '';
+  if (!aiState.key.trim()) return 'Automatic Claude review: add your API key under “Connection & settings”.';
+  if (!document.getElementById('autoAiConsent').checked) return 'Automatic Claude review: confirm that the data is sent to Anthropic.';
+  return '';
+}
+function autoAiNoteText() {
+  const n = csvFiles.length;
+  if (!n) return `Reviews every plate with ${aiModel().label}.`;
+  const usd = aiEstimate(n, 6000).usd;
+  return `${n} plate${n === 1 ? '' : 's'} with ${aiModel().label}: about $${usd < 0.01 ? usd.toFixed(4) : usd.toFixed(3)}, billed to your API key.`;
+}
+// Draws the panel; the settings start collapsed every time the option is switched on.
+function autoAiRender() {
+  const on = document.getElementById('autoAiChk').checked, el = document.getElementById('autoAiPanel');
+  document.getElementById('autoAiBox').style.display = on ? 'block' : 'none';
+  if (!on) { el.innerHTML = ''; document.getElementById('autoAiConsent').checked = false; return; }
+  const d = el.querySelector('details'), msg = aiState.msg;
+  el.innerHTML = `<div class="ai-body"><div class="adv-note" id="autoAiNote"></div>${aiSettingsHtml(!!(d && d.open), '')}`
+    + `${msg ? `<div class="ai-msg ${msg.kind}">${escapeXml(msg.text)}</div>` : ''}</div>`;
+  autoAiSync();
+}
+// Updates texts and buttons in place (a re-render between mouse-down and click would swallow the click).
+function autoAiSync() {
+  const el = document.getElementById('autoAiPanel'), note = document.getElementById('autoAiNote');
+  if (!note) return;
+  note.textContent = autoAiNoteText();
+  el.querySelector('summary').textContent = 'Connection & settings' + (aiState.key.trim() ? ' · key set' : '');
+  el.querySelector('[data-ai="forget"]').disabled = !aiState.key;
+}
+function autoAiOff() {
+  document.getElementById('autoAiChk').checked = false;
+  autoAiRender();
+}
+document.addEventListener('change', e => {
+  if (e.target.id !== 'autoAiChk' && e.target.id !== 'autoAiConsent') return;
+  if (e.target.id === 'autoAiChk') { aiState.msg = null; autoAiRender(); }
+  updateProcessBtn();
+});
+// The Process button. Restored sessions and the guided tour call runProcessing directly, so they never send anything.
+async function startProcessing() {
+  if (autoAiMissing()) return updateProcessBtn();
+  const auto = document.getElementById('autoAiChk').checked;
+  document.getElementById('autoAiConsent').checked = false;
+  await runProcessing(undefined, auto);
 }
 
 function onDragOver(e, id) {
@@ -975,6 +1048,7 @@ async function newAnalysis(skipConfirm) {
       !(await uiConfirm('Start a new analysis? This clears both files and the current analysis, including any exclusions.', 'Start new analysis'))) return;
   runGen++;
   aiReset();
+  autoAiOff();
   document.getElementById('outputName').value = defaultOutputName();
   dropSession();
   review = null;
@@ -4474,7 +4548,7 @@ function downloadResults() {
 }
 
 let runGen = 0;   // bumped by newAnalysis() so an in-flight run can tell it was cancelled
-async function runProcessing(saved) {
+async function runProcessing(saved, autoAI) {
   const gen = ++runGen;
   const btn = document.getElementById('processBtn');
   btn.disabled = true;
@@ -4690,6 +4764,7 @@ async function runProcessing(saved) {
     setSection('secProcessing', false);
     if (!wasShown) setSection('secReview', true);
     log('Review the graphs, exclude outliers if needed, accept each plate, then download.', 'success');
+    if (autoAI) { aiOpenDialog(true); aiAll(true); }   // not awaited: the dialog shows progress and can cancel
   } catch (err) {
     if (err !== CANCELLED) {
       logError(err, stage);
@@ -4909,15 +4984,15 @@ async function aiAsk() {
   aiState.busy = false; aiRefresh();
 }
 // All plates: a queue of three requests at a time. Every answer is applied as it arrives; the whole run is one Undo step.
-async function aiAll() {
+async function aiAll(auto) {   // auto: started by processing, consent and cost were shown there
   const r = review;
   if (!r || !r.analysis || r.fitting) return aiSet('Wait until all plates are fitted.', 'err');
   if (!aiState.key.trim()) return aiSet('Enter an API key first.', 'err');
-  if (!aiState.consent) return aiSet('Tick the box that allows sending the plate data first.', 'err');
+  if (!auto && !aiState.consent) return aiSet('Tick the box that allows sending the plate data first.', 'err');
   const plates = [...Array(r.numPlates).keys()].filter(p => r.analysis.plateCharts[p] && !(aiState.skipAccepted && r.accepted.has(p)));
   if (!plates.length) return aiSet('Nothing to review: every plate is accepted already (or untick "Skip plates I already accepted").', 'info');
   const chars = plates.reduce((a, p) => a + JSON.stringify(aiPlatePayload(p)).length, 0), est = aiEstimate(plates.length, chars / plates.length);
-  if (!(await uiConfirm(`Review ${plates.length} plate${plates.length === 1 ? '' : 's'} with ${aiModel().label}?\n\nEstimated cost: about $${est.usd.toFixed(2)} (based on prices as of November 2026, not updated automatically).\n\nOD values, fit results and sample names of these plates are sent to the Anthropic API. Claude's decisions are applied right away${', and plates it marks clean are marked as accepted by Claude (you still confirm them)'}; Undo reverts the whole run.`, 'Start review'))) return;
+  if (!auto && !(await uiConfirm(`Review ${plates.length} plate${plates.length === 1 ? '' : 's'} with ${aiModel().label}?\n\nEstimated cost: about $${est.usd.toFixed(2)} (based on prices as of November 2026, not updated automatically).\n\nOD values, fit results and sample names of these plates are sent to the Anthropic API. Claude's decisions are applied right away${', and plates it marks clean are marked as accepted by Claude (you still confirm them)'}; Undo reverts the whole run.`, 'Start review'))) return;
   const ctrl = new AbortController(), children = [], failed = [];
   const stats = {excl: 0, ign: 0, accepted: 0, needs: 0};
   aiState.busy = true; aiState.proposal = null;
@@ -4947,10 +5022,11 @@ async function aiAll() {
   await Promise.all([worker(), worker(), worker(), worker()]);
   const cancelled = ctrl.signal.aborted && !fatal;
   aiState.bulk = null; aiState.busy = false;
+  histCommit();   // the whole run is one step, available as soon as the dialog redraws
   const summary = `${cancelled ? 'Cancelled. ' : ''}Claude reviewed ${children.length} of ${plates.length} plate${plates.length === 1 ? '' : 's'}: ${stats.excl} exclusion${stats.excl === 1 ? '' : 's'}, ${stats.ign} suggestion${stats.ign === 1 ? '' : 's'} ignored, ${stats.accepted} plate${stats.accepted === 1 ? '' : 's'} accepted, ${stats.needs} flagged for you.`
     + (fatal ? ` Stopped: ${fatal}` : '') + (failed.length ? ` Failed: ${failed.join(' | ')}` : '') + (children.length ? ' Undo reverts the whole run.' : '');
   aiSet(summary, failed.length || fatal ? 'err' : 'ok');
-  if (children.length) { renderReview(); }   // saves the run as one Undo step
+  if (children.length) { renderReview(); }
 }
 // Claude's decisions are applied at once; the shared review history (histApply) undoes and redoes them.
 function aiApplyOp(op) {
@@ -4987,6 +5063,7 @@ function aiOpenLabel() {
 function aiRefresh() {
   const el = document.getElementById('reviewAI'); if (el && aiState.open) el.innerHTML = aiCardHtml();
   const bt = document.getElementById('aiOpenBtn'); if (bt) bt.textContent = aiOpenLabel();
+  if (document.getElementById('autoAiChk').checked) autoAiRender();
 }
 function aiOpenDialog(open) {
   aiState.open = open;
@@ -4995,6 +5072,23 @@ function aiOpenDialog(open) {
 }
 document.addEventListener('mousedown', e => { if (e.target.id === 'aiModal') aiOpenDialog(false); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && aiState.open) aiOpenDialog(false); });
+// Connection & settings, shared by the dialog and the processing option.
+function aiSettingsHtml(open, attr) {
+  const s = aiState, esc = escapeXml;
+  return `<details class="ai-set" ${attr} ${open ? 'open' : ''}><summary>Connection &amp; settings${s.key.trim() ? ' · key set' : ''}</summary>
+        <label>API key <input type="password" autocomplete="off" spellcheck="false" data-aifield="key" value="${esc(s.key)}" placeholder="sk-ant-…"></label>
+        <div class="adv-note">No key yet? <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">Create one in the Claude Console</a>. API usage is billed separately from a claude.ai subscription.</div>
+        <label class="ai-check"><input type="checkbox" data-aifield="remember" ${s.remember ? 'checked' : ''}> Remember the key on this device (anyone using this browser profile could read it; it is never saved in the session or workbook)</label>
+        <label>Model <select data-aifield="model">${AI_MODELS.map(x => `<option value="${x.id}" ${x.id === s.model ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select></label>
+        <label class="ai-check"><input type="checkbox" data-aifield="thorough" ${s.thorough ? 'checked' : ''}> Thorough mode (slower, a little dearer, may catch subtler outliers)</label>
+        <label class="ai-check"><input type="checkbox" data-aifield="skipAccepted" ${s.skipAccepted ? 'checked' : ''}> Skip plates I already accepted when reviewing all plates</label>
+        <div class="adv-btns">
+          <button class="btn btn-secondary btn-sm" data-ai="test" ${s.busy ? 'disabled' : ''}>Test connection</button>
+          <button class="btn btn-secondary btn-sm" data-ai="forget" ${s.key ? '' : 'disabled'}>Forget key</button>
+        </div>
+        <div class="adv-note">Prices as of November 2026, not updated automatically.</div>
+      </details>`;
+}
 function aiCardHtml() {
   const s = aiState, esc = escapeXml, p = aiCurrentPlate();
   const est = aiEstimate(1, 6000), m = aiModel();
@@ -5018,19 +5112,7 @@ function aiCardHtml() {
   return `<div class="ai-head"><b>Review with Claude</b><button class="btn btn-secondary btn-sm" data-ai="close">Close</button></div>
     <div class="ai-body">
       <div class="adv-note" style="margin-top:6px">Claude checks the suggested outliers and poor fits and applies its decisions straight away (Undo reverts them). It never accepts a plate for you. About $${cost} per plate with ${esc(m.label)}.</div>
-      <details class="ai-set" data-aiset ${setupOpen ? 'open' : ''}><summary>Connection &amp; settings${s.key.trim() ? ' · key set' : ''}</summary>
-        <label>API key <input type="password" autocomplete="off" spellcheck="false" data-aifield="key" value="${esc(s.key)}" placeholder="sk-ant-…"></label>
-        <div class="adv-note">No key yet? <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">Create one in the Claude Console</a>. API usage is billed separately from a claude.ai subscription.</div>
-        <label class="ai-check"><input type="checkbox" data-aifield="remember" ${s.remember ? 'checked' : ''}> Remember the key on this device (anyone using this browser profile could read it; it is never saved in the session or workbook)</label>
-        <label>Model <select data-aifield="model">${AI_MODELS.map(x => `<option value="${x.id}" ${x.id === s.model ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select></label>
-        <label class="ai-check"><input type="checkbox" data-aifield="thorough" ${s.thorough ? 'checked' : ''}> Thorough mode (slower, a little dearer, may catch subtler outliers)</label>
-        <label class="ai-check"><input type="checkbox" data-aifield="skipAccepted" ${s.skipAccepted ? 'checked' : ''}> Skip plates I already accepted when reviewing all plates</label>
-        <div class="adv-btns">
-          <button class="btn btn-secondary btn-sm" data-ai="test" ${s.busy ? 'disabled' : ''}>Test connection</button>
-          <button class="btn btn-secondary btn-sm" data-ai="forget" ${s.key ? '' : 'disabled'}>Forget key</button>
-        </div>
-        <div class="adv-note">Prices as of November 2026, not updated automatically.</div>
-      </details>
+      ${aiSettingsHtml(setupOpen, 'data-aiset')}
       <label class="ai-check ai-consent"><input type="checkbox" data-aifield="consent" ${s.consent ? 'checked' : ''}> I agree to send OD values, fit results and sample names to the Anthropic API.</label>
       <div class="adv-btns">
         <button class="btn btn-black" data-ai="ask" ${s.busy || p == null || !ready ? 'disabled' : ''}>Review plate ${p == null ? '' : p + 1}</button>
@@ -5061,7 +5143,8 @@ document.addEventListener('click', e => {
     case 'forget':
       aiState.key = ''; aiState.remember = false; aiState.consent = false; aiState.proposal = null; aiState.msg = null;
       try { localStorage.removeItem(AI_KEY_STORE); } catch (err) {}
-      aiRefresh(); break;
+      document.getElementById('autoAiConsent').checked = false;
+      aiRefresh(); updateProcessBtn(); break;
   }
 });
 document.addEventListener('change', e => {
@@ -5078,7 +5161,9 @@ document.addEventListener('change', e => {
     if (aiState.remember && aiState.key.trim()) localStorage.setItem(AI_KEY_STORE, aiState.key.trim());
     else localStorage.removeItem(AI_KEY_STORE);
   } catch (err) {}
+  if (f.closest('#autoAiPanel')) return updateProcessBtn();
   if (k === 'model' || k === 'consent' || k === 'key') aiRefresh(); else aiSyncButtons();
+  if (k === 'key') updateProcessBtn();
 });
 
 // ─── GUIDED TOUR ──────────────────────────────────────────────────────────────
@@ -5138,7 +5223,7 @@ const TOUR_STEPS = [
   {view: 'setup', target: tourCard('metaZone'), title: '1 · Metadata workbook',
    body: '<p>Holds the sample names for every plate, the standard and sample dilution series, and optional fit bounds.</p><p><b>Download Metadata Template File</b> builds a matching blank workbook for your own plates.</p>'},
   {view: 'setup', target: tourCard('subtractBgChk'), title: '2 · Analysis options',
-   body: '<p><b>Background subtraction</b> replaces each well by signal − reference read (here 450 − 570 nm) before anything is fitted.</p><p><b>Detect outliers</b> adds suggestions for points to exclude; nothing is removed until you decide.</p>'},
+   body: '<p><b>Review with Claude automatically</b> (off by default) has Claude check every plate right after processing, with your API key.</p><p><b>Background subtraction</b> replaces each well by signal − reference read (here 450 − 570 nm) before anything is fitted.</p><p><b>Detect outliers</b> adds suggestions for points to exclude; nothing is removed until you decide.</p>'},
   {view: 'setup', target: '#processBtn', title: '2 · Process',
    body: '<p>Fits a four-parameter logistic (4PL) curve to the standard and to every sample dilution series, then reads each sample\'s concentration off the standard curve.</p><p>Next presses the button for you.</p>',
    next: 'Run processing'},

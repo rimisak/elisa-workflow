@@ -644,7 +644,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers, OD values, fit results, dilutions and standard concentrations (no sample names) to Anthropic, with your own key and after you tick the consent box. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.94.0 &nbsp;·&nbsp; 01/12/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.95.0 &nbsp;·&nbsp; 01/12/2026</div>
 
 <script>
 'use strict';
@@ -2958,12 +2958,17 @@ function buildCondfmtRanges(numPlates) {
 }
 
 // ─── JSZip: INJECT CONDITIONAL FORMATTING INTO XLSX XML ───────────────────────
-async function injectConditionalFormatting(xlsxArray, condfmt) {
+async function injectConditionalFormatting(xlsxArray, condfmt, extra) {
   const zip = await JSZip.loadAsync(new Uint8Array(xlsxArray));
-  const sheetPath = 'xl/worksheets/sheet1.xml';
+  if (!zip.file('xl/worksheets/sheet1.xml')) return xlsxArray;  // safety fallback
+  await injectCfIntoSheet(zip, 'xl/worksheets/sheet1.xml', condfmt);
+  for (const [path, spec] of Object.entries(extra || {})) if (zip.file(path)) await injectCfIntoSheet(zip, path, spec);
+  // Must use 'uint8array' — plain Array passed to new Blob() gets stringified,
+  // tripling the file size and corrupting every byte.
+  return await zip.generateAsync({type:'uint8array', compression:'DEFLATE'});
+}
+async function injectCfIntoSheet(zip, sheetPath, condfmt) {
   const sheetFile = zip.file(sheetPath);
-  if (!sheetFile) return xlsxArray;  // safety fallback
-
   let xml = await sheetFile.async('string');
 
   // Build <conditionalFormatting> elements from spec
@@ -2986,10 +2991,6 @@ async function injectConditionalFormatting(xlsxArray, condfmt) {
   for (const a of anchors) { if (xml.includes(a)) { anchor = a; break; } }
   xml = xml.replace(anchor, cfXml + anchor);
   zip.file(sheetPath, xml);
-
-  // Must use 'uint8array' — plain Array passed to new Blob() gets stringified,
-  // tripling the file size and corrupting every byte.
-  return await zip.generateAsync({type:'uint8array', compression:'DEFLATE'});
 }
 
 // ─── PROTOCOL PARAMETERS SHEET ────────────────────────────────────────────────
@@ -4640,6 +4641,7 @@ function plateLabel(p) {
 }
 
 // One row per sample column: ID1-3, sample name, ED50 and interpolated concentration.
+let resultsCondfmt = [];
 function buildResultsTableSheet() {
   const r = review, {ec50Rows, conRows} = r.analysis;
   const hs = { font: { bold: true }, fill: { patternType: 'solid', fgColor: { rgb: 'FFDCE6F1' } } };
@@ -4661,6 +4663,10 @@ function buildResultsTableSheet() {
     }
   }
   const ws = aoaToSheet(data);
+  // Colour scales on the ED50 and concentration columns (same green-yellow-red scale as the Processed Data sheet).
+  const ec = XLSX.utils.encode_col(3 + (has384 ? 1 : 0) + 1), cc = XLSX.utils.encode_col(3 + (has384 ? 1 : 0) + 2);
+  const GYR = {cfvo:[{type:'percentile',val:'1'},{type:'percentile',val:'50'},{type:'percentile',val:'99'}], colors:['FF63BE7B','FFFFEB84','FFF8696B']};
+  resultsCondfmt = data.length > 2 ? [{ref:`${ec}2:${ec}${data.length}`, ...GYR}, {ref:`${cc}2:${cc}${data.length}`, ...GYR}] : [];
   ws['!cols'] = [{ wch: 8 }, { wch: 12 }, { wch: 28 }, ...(has384 ? [{ wch: 9 }] : []), { wch: 16 }, { wch: 10 }, { wch: 20 }, { wch: 14 }, { wch: 46 }, { wch: 60 }];
   return ws;
 }
@@ -4760,7 +4766,7 @@ async function buildResultsBytes() {
   wb.Workbook = wb.Workbook || {};
   wb.Workbook.Sheets = wb.SheetNames.map(n => ({Hidden: n === SESSION_SHEET ? 2 : 0}));  // very hidden
   let buf = XLSX.write(wb, {bookType:'xlsx', type:'array'});
-  return await injectConditionalFormatting(buf, condfmt);
+  return await injectConditionalFormatting(buf, condfmt, {'xl/worksheets/sheet2.xml': resultsCondfmt});
 }
 
 async function prepareDownload() {

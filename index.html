@@ -644,7 +644,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers, OD values, fit results, dilutions and standard concentrations (no sample names) to Anthropic, with your own key and after you tick the consent box. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.95.0 &nbsp;·&nbsp; 01/12/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.95.1 &nbsp;·&nbsp; 01/12/2026</div>
 
 <script>
 'use strict';
@@ -4633,10 +4633,17 @@ function plateIdValue(grid, p, n) {
   return '';
 }
 
+// File a plate was read from; stands in for ID1 when the CSV carries no IDs at all.
+function plateFileName(p) {
+  const f = review && review.files && review.files[p];
+  return f && f.name ? String(f.name).replace(/\.(csv|txt|xlsx?)$/i, '') : '';
+}
+
 // "Plate 3: ID1, ID2, ID3" — plate number plus whichever of the ID1-3 fields the plate carries.
 function plateLabel(p) {
   const g = review && review.grid;
-  const ids = g ? [1, 2, 3].map(n => plateIdValue(g, p, n)).filter(Boolean) : [];
+  let ids = g ? [1, 2, 3].map(n => plateIdValue(g, p, n)).filter(Boolean) : [];
+  if (!ids.length) ids = [plateFileName(p)].filter(Boolean);
   return `Plate ${p + 1}` + (ids.length ? ': ' + ids.join(', ') : '');
 }
 
@@ -4652,6 +4659,7 @@ function buildResultsTableSheet() {
     .map(h => ({ v: h, t: 's', s: hs }))];
   for (let p = 0; p < r.numPlates; p++) {
     const ids = [1, 2, 3].map(n => plateIdValue(r.grid, p, n));
+    if (!ids.some(Boolean)) ids[0] = plateFileName(p);  // no IDs in the CSV: use the file name
     if (has384) ids.push(subLetter(p) || '');
     for (let c = 1; c <= 12; c++) {
       const name = String(r.grid[7][p * 14 + c] ?? '').trim();

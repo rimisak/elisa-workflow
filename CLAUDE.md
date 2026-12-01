@@ -4,12 +4,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Working rules for every change
 
-- **Update the footer on every change.** The page footer in `index.html` (`.page-footer`, near the end of the markup) reads `Kasimir Reich · v<version> · <DD/MM/YYYY>`. Set the date to today's date and bump the version in the same edit. Version scheme: `MAJOR.MINOR.PATCH` — patch for fixes and tweaks, minor for new features, major for breaking changes to the workflow or output layout. Current: v1.93.1
+- **Update the footer on every change.** The page footer in `index.html` (`.page-footer`, near the end of the markup) reads `Kasimir Reich · v<version> · <DD/MM/YYYY>`. Set the date to today's date and bump the version in the same edit. Version scheme: `MAJOR.MINOR.PATCH` — patch for fixes and tweaks, minor for new features, major for breaking changes to the workflow or output layout. Current: v1.94.0
 - **Commit after each edit.** When a change is finished, commit it straight away (small, focused commits; message explains the why). Don't let edits pile up uncommitted.
 
 ## What this is
 
 A single-file, client-side ELISA analysis tool. The entire application is `index.html` — markup, CSS, and JS in one file with no framework, no build step, and no backend. It takes BMG Omega plate-reader CSV exports plus a metadata spreadsheet, fits standard/sample curves, and produces a styled `.xlsx` workbook (downloaded in-browser) plus on-page SVG charts.
+
+The app font is Jost (SIL OFL), embedded as base64 woff2 `@font-face` rules (`Jost Embedded`, latin + latin-ext, variable weight) in their own `<style>` block with the licence text; form controls inherit it.
 
 Two runtime dependencies, inlined in `<script>` tags at the top of `index.html` (minified; no network needed, so the file works offline and can be downloaded and opened on its own — there is no service worker, manifest or `vendor/` folder):
 - `xlsx-js-style` — read/write XLSX with cell styling.

@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Working rules for every change
 
-- **Update the footer on every change.** The page footer in `index.html` (`.page-footer`, near the end of the markup) reads `Kasimir Reich · v<version> · <DD/MM/YYYY>`. Set the date to today's date and bump the version in the same edit. Version scheme: `MAJOR.MINOR.PATCH` — patch for fixes and tweaks, minor for new features, major for breaking changes to the workflow or output layout. Current: v1.102.5
+- **Update the footer on every change.** The page footer in `index.html` (`.page-footer`, near the end of the markup) reads `Kasimir Reich · v<version> · <DD/MM/YYYY>`. Set the date to today's date and bump the version in the same edit. Version scheme: `MAJOR.MINOR.PATCH` — patch for fixes and tweaks, minor for new features, major for breaking changes to the workflow or output layout. Current: v1.102.6
 - **Commit after each edit.** When a change is finished, commit it straight away (small, focused commits; message explains the why). Don't let edits pile up uncommitted.
 
 ## What this is
@@ -161,4 +161,4 @@ The notes block at the top of the plate map is laid out for reading (v1.100.1): 
 
 **384 files stay whole until cut (v1.102.1):** a 384-well CSV dropped before any metadata is one `csvFiles` entry (`raw384: true`, original text; Process stays disabled). Adding a plate map or Names workbook re-reads `lastPlateFiles` (`resplitPlates`) and cuts then. The file list shows one row per dropped file ("384-well plate → n batches for fitting"), not one per piece.
 
-**Blank template (v1.102.2):** with no metadata loaded, `plateMapFromCurrent` writes 384-well plates (one block per plate, rows A–P and columns 1–24 like the real plate: 22 samples + blank + standard; one plate per loaded file, two without files). Only a loaded 96-well file keeps the 12-column layout.
+**Blank template (v1.102.2):** with no metadata loaded, `plateMapFromCurrent` writes 384-well plates (one block per plate, rows A–P and columns 1–24 like the real plate: 22 samples + blank + standard per half, sample names numbered on continuously 1–44; one plate per loaded file, two without files). Only a loaded 96-well file keeps the 12-column layout.

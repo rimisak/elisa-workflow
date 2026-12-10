@@ -578,7 +578,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
   <div class="option-row" style="margin-top:14px;border-top:1px solid #f0f0f0;padding-top:14px">
     <span class="option-text">
       <span class="option-title" id="autoAiTitle">Review all plates with Claude automatically</span>
-      <span class="option-sub">Right after processing, Claude checks every plate and applies its decisions (Undo reverts them). Uses your own Anthropic API key.</span>
+      <span class="option-sub">Right after processing, Claude checks every plate and applies its decisions (Undo reverts them). Uses your own Anthropic API key. No key? Skip this option: once the review opens, “Review with Claude” offers a copy-and-paste route, where you hand each plate’s prompt to any Claude chat yourself and paste the reply back.</span>
     </span>
     <label class="switch">
       <input type="checkbox" id="autoAiChk" autocomplete="off" aria-labelledby="autoAiTitle">
@@ -645,7 +645,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers, OD values, fit results, dilutions and standard concentrations (no sample names) to Anthropic, with your own key and after you tick the consent box. <b>Convert the metadata with Claude</b> (offered for a workbook the app cannot read) sends that workbook's text, <i>including sample names</i>, and the plate file names, again with your own key and its own consent box. Both can also run without a key: you copy the prompt yourself and paste the reply back, and the app sends nothing. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.98.0 &nbsp;·&nbsp; 10/12/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.98.1 &nbsp;·&nbsp; 10/12/2026</div>
 
 <script>
 'use strict';

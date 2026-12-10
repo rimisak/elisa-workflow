@@ -27,7 +27,7 @@ function grab(name) {
   }
   return appJs.slice(i, k + 1);
 }
-const names = ['TEMPLATE_YELLOW', 'MAP_SHEETS', 'MAP_ROWS', 'SUB_LETTERS', 'mapSheetOf', 'mapOpts', 'mapName', 'parseDose', 'parseWell', 'parsePlateMap', 'sameLadder', 'fmtDose',
+const names = ['NOTE_COLS', 'TEMPLATE_YELLOW', 'MAP_SHEETS', 'MAP_ROWS', 'SUB_LETTERS', 'mapSheetOf', 'mapOpts', 'mapName', 'parseDose', 'parseWell', 'parsePlateMap', 'sameLadder', 'fmtDose',
   'regionSeries', 'planRegion', 'compileMap', 'pairMapPlates', 'buildSubBlocks', 'isIdentitySub', 'compileFiles',
   'SUBPLATES', 'subplateOf384', 'split384Text', 'mapAoa', 'mapWorkbook', 'mapBlocksFromNames', 'buildMapFromRecipe', 'MAP_NOTES',
   'detectReader', 'splitReaderLine', 'readerNumber', 'pickDelimiter', 'blockWavelength', 'parseReaderText', 'readerToCanonicalText', 'normalizePlateText', 'parse384Blocks'];

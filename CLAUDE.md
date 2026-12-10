@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Working rules for every change
 
-- **Update the footer on every change.** The page footer in `index.html` (`.page-footer`, near the end of the markup) reads `Kasimir Reich · v<version> · <DD/MM/YYYY>`. Set the date to today's date and bump the version in the same edit. Version scheme: `MAJOR.MINOR.PATCH` — patch for fixes and tweaks, minor for new features, major for breaking changes to the workflow or output layout. Current: v1.100.0
+- **Update the footer on every change.** The page footer in `index.html` (`.page-footer`, near the end of the markup) reads `Kasimir Reich · v<version> · <DD/MM/YYYY>`. Set the date to today's date and bump the version in the same edit. Version scheme: `MAJOR.MINOR.PATCH` — patch for fixes and tweaks, minor for new features, major for breaking changes to the workflow or output layout. Current: v1.100.1
 - **Commit after each edit.** When a change is finished, commit it straight away (small, focused commits; message explains the why). Don't let edits pile up uncommitted.
 
 ## What this is
@@ -153,3 +153,4 @@ The metadata slot is called "Plate map" throughout the UI (card label, drop zone
 The plate-map template (`plateMapFromCurrent` with no metadata loaded) starts with the "How to read this sheet" notes (`MAP_NOTES`, now above the unit row and the blocks) and marks every input cell yellow (`TEMPLATE_YELLOW`: the unit and every well of every block; `mapAoa` records them in `aoa.input`, `mapWorkbook(..., yellow)` paints them). Filled-in exports and AI conversions are written without the colour.
 
 **Plate map sheet layout (v1.100.0):** the written plate map has two sheet columns per plate column — "name" and "dose" (a number, so dilutions copy and paste as a block) — with the column number merged across the pair (`mapAoa` returns `aoa.merges`, `mapWorkbook` applies them; sub-header row `name | dose`). `parsePlateMap` reads that (detected by the sub-header row) and still reads the older one-column `name@dose` layout, so earlier files keep working. Both columns of every well are yellow in the template.
+The notes block at the top of the plate map is laid out for reading (v1.100.1): a bold heading, numbered lines merged across columns A–L (`NOTE_COLS`), wrapped on a light band with row heights estimated from the text length.

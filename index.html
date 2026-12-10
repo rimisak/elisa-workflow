@@ -643,7 +643,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers, OD values, fit results, dilutions and standard concentrations (no sample names) to Anthropic, with your own key and after you tick the consent box. <b>Convert to a plate map with Claude</b> (offered for a workbook the app cannot read) sends that workbook's text, <i>including sample names</i>, and the plate file names, again with your own key and its own consent box. Both can also run without a key: you copy the prompt yourself and paste the reply back, and the app sends nothing. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.100.0 &nbsp;·&nbsp; 10/12/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.100.1 &nbsp;·&nbsp; 10/12/2026</div>
 
 <script>
 'use strict';
@@ -2140,18 +2140,20 @@ function mapInfoHtml(meta) {
 // plate row), cells: string[rows][cols]}] plus the explanatory notes under them.
 const MAP_NOTES = [
   'How to read this sheet',
-  'Yellow cells are the ones you fill in: the standard unit and every name and dose cell of every plate. Anything else is explanation.',
-  'One block per plate region: a row "Plate 1" (column B may hold the plate file\'s name) with the plate rows A, B, C … below it. Every plate column has two sheet columns, the well\'s name and its dose; the column number is merged above them.',
-  'Every well has a name and a dose, e.g. S1 and 50 (sample S1, dilution 1:50) or standard and 2000 (standard, 2000 in the unit above). Wells with the same name form one series of 8 doses; the doses decide the order, so a series may run in any direction. The dose column copies and pastes as a whole (a block of 8 doses per series).',
-  'Name the standard "standard" and empty wells "blank" (water, buffer and empty work too). Leave unused wells empty.',
-  'All sample series share one dilution series and all standard series another (a constant factor per step). Wells with the same name and dose (replicates) are averaged.',
-  'A plate is cut into 96-well plates of at most 11 samples + the standard (standard copied into each). Use several blocks for one plate ("Plate 1 top", "Plate 1 bottom") when its parts have their own standard or are different assays; names are only compared inside a block.'
+  '1.  Fill the yellow cells: the standard unit and, for every well, a name and a dose.',
+  '2.  Each plate region is one block, titled "Plate 1" or "Plate 1 top" (column B of the title row may hold the plate file\'s name). Every plate column has two sheet columns, name and dose, under one merged column number.',
+  '3.  Dose = dilution factor for samples (50 means 1:50), concentration for the standard (in the unit above). Wells with the same name form one series of 8 doses; the doses set the order, so a series may run in any direction. The dose column copies and pastes as a whole.',
+  '4.  Call the standard "standard" and empty wells "blank" (water and buffer work too; no dose needed). Leave unused wells empty.',
+  '5.  All sample series share one dilution series and all standard series another (a constant factor per step). Wells with the same name and dose are replicates and are averaged.',
+  '6.  A plate is cut into 96-well plates of at most 11 samples + the standard (copied into each). Use several blocks for one plate ("Plate 1 top", "Plate 1 bottom") when its parts have their own standard or are different assays; names are only compared inside a block.'
 ];
 // Rows: the "How to read this sheet" notes first, then the standard unit, then one block per plate region. aoa.input lists
 // the [row, col] of every cell the user fills in (the unit and every well), for the yellow marking of a template.
+// The notes are merged across columns A-L, wrapped.
+const NOTE_COLS = 12;
 function mapAoa(unit, blocks, notes = MAP_NOTES) {
   const aoa = [], input = [], merges = [];
-  if (notes && notes.length) { notes.forEach(t => aoa.push([t])); aoa.push([]); }
+  if (notes && notes.length) { notes.forEach((t, k) => { merges.push({s: {r: k, c: 0}, e: {r: k, c: NOTE_COLS - 1}}); aoa.push([t]); }); aoa.notes = notes.length; aoa.push([]); }
   aoa.push(['Standard unit', unit || 'ng/mL']); input.push([aoa.length - 1, 1]);
   aoa.push([]);
   for (const b of blocks) {
@@ -2185,8 +2187,17 @@ function mapWorkbook(aoa, ncols, yellow) {
     for (const [r, c] of aoa.input || []) { const a = XLSX.utils.encode_cell({r, c}); if (!ws[a]) ws[a] = {t: 's', v: ''}; ws[a].s = st; }
     const ref = XLSX.utils.decode_range(ws['!ref']); aoa.input.forEach(([r, c]) => { ref.e.r = Math.max(ref.e.r, r); ref.e.c = Math.max(ref.e.c, c); }); ws['!ref'] = XLSX.utils.encode_range(ref);
   }
-  const first = aoa.length && aoa[0][0] === 'How to read this sheet' ? ws[XLSX.utils.encode_cell({r: 0, c: 0})] : null;
-  if (first) first.s = {font: {bold: true}};
+  // Notes: a bold heading, then wrapped lines on a light band, rows tall enough for their text.
+  if (aoa.notes) {
+    const w = ws['!cols'].slice(0, NOTE_COLS).reduce((a, c) => a + c.wch, 0), rowsH = [];
+    for (let r = 0; r < aoa.notes; r++) {
+      const a = XLSX.utils.encode_cell({r, c: 0}), txt = String(aoa[r][0] || '');
+      ws[a].s = r === 0 ? {font: {bold: true, sz: 14}, alignment: {vertical: 'center'}} : {fill: {patternType: 'solid', fgColor: {rgb: 'F2F2F7'}}, alignment: {wrapText: true, vertical: 'top'}};
+      for (let c = 1; c < NOTE_COLS; c++) { const b = XLSX.utils.encode_cell({r, c}); if (!ws[b]) ws[b] = {t: 's', v: ''}; if (r) ws[b].s = ws[a].s; }
+      rowsH.push({hpt: r === 0 ? 24 : 15 * Math.max(1, Math.ceil(txt.length / (w * 0.95))) + 6});
+    }
+    ws['!rows'] = rowsH;
+  }
   XLSX.utils.book_append_sheet(wb, ws, 'Plate map');
   return wb;
 }

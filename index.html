@@ -493,7 +493,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
   </div>
   <div class="toolbar-actions">
     <button class="btn btn-black" id="newAnalysisBtn" onclick="newAnalysis()" title="Clear both files and the current analysis, then start over" disabled>New analysis</button>
-    <button class="btn btn-primary" onclick="createTemplate()" title="Download a blank metadata workbook (sample names, dilutions, fit settings) to fill in">Download metadata template</button>
+    <button class="btn btn-primary" onclick="downloadPlateMap()" title="Download a blank plate-map workbook (a label in every well: sample id + dilution) to fill in">Download plate-map template</button>
   </div>
 </div>
 
@@ -528,13 +528,12 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
     <div class="drop-zone meta-drop-zone" id="metaZone" onclick="browseMeta()" ondragover="onDragOver(event,'metaZone')" ondragleave="onDragLeave('metaZone')" ondrop="onDropMeta(event)">
       <div class="drop-zone-icon">📋</div>
       <div class="drop-zone-text" id="metaZoneText">Drop MetaData.xlsx here or click to browse</div>
-      <div class="drop-zone-sub">Contains sample names and dilution parameters. Call your standard column <b>standard</b> and empty wells <b>blank</b>. Odd plate layout? Use a <b>plate-map</b> workbook instead (every well labelled <i>name@dose</i>): download one below and edit it.</div>
+      <div class="drop-zone-sub">Contains sample names and dilution parameters. Call your standard column <b>standard</b> and empty wells <b>blank</b>. Use a <b>plate-map</b> workbook (every well labelled <i>name@dose</i>): download the template below and edit it. A workbook with a Names and a Dilutions sheet works too.</div>
     </div>
   </div>
   <div style="margin-top:8px;display:flex;gap:8px;align-items:center;justify-content:space-between">
     <div class="num-plates-row">
-      <button class="btn btn-secondary btn-sm" onclick="createTemplate()">Download Metadata Template File</button>
-      <button class="btn btn-secondary btn-sm" onclick="downloadPlateMap()" title="The same metadata as a picture of the plate(s) with a label in every well (sample id + dilution): edit it to describe any plate layout">Download as plate-map file</button>
+      <button class="btn btn-secondary btn-sm" onclick="downloadPlateMap()" title="A picture of the plate(s) with a label in every well (sample id + dilution): edit it to describe any plate layout">Download plate-map template</button>
     </div>
     <button class="btn btn-secondary btn-sm" onclick="clearMeta()">Clear</button>
   </div>
@@ -645,7 +644,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers, OD values, fit results, dilutions and standard concentrations (no sample names) to Anthropic, with your own key and after you tick the consent box. <b>Convert the metadata with Claude</b> (offered for a workbook the app cannot read) sends that workbook's text, <i>including sample names</i>, and the plate file names, again with your own key and its own consent box. Both can also run without a key: you copy the prompt yourself and paste the reply back, and the app sends nothing. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.98.2 &nbsp;·&nbsp; 10/12/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.99.0 &nbsp;·&nbsp; 10/12/2026</div>
 
 <script>
 'use strict';
@@ -1254,9 +1253,9 @@ function logError(err, stage) {
   if (/no 96-well plate data|no 384-well plate data|384-well plate/.test(raw))
     hints.push('The CSV is not a plate export this tool can read. Export the plate as a grid (header row 1…12, rows A–H) from the reader software, and check the 384-well checkbox matches the plate format.');
   else if (/all fits failed|insufficient|No data/.test(raw))
-    hints.push('A curve could not be fitted. Likely causes: wells left empty or not pipetted, a flat curve (no OD change over the dilution series), the Dilutions values in the metadata not matching the plate, or fit bounds on the Settings sheet that exclude the data.');
+    hints.push('A curve could not be fitted. Likely causes: wells left empty or not pipetted, a flat curve (no OD change over the dilution series), the Dilutions values in the metadata not matching the plate, or fit bounds set in the review that exclude the data.');
   else if (/Cannot read prop|undefined|null|is not iterable|reading '/.test(raw) && /metadata/i.test(stage))
-    hints.push('The metadata workbook does not match the expected layout. It needs the sheets Names (header "Plate" in A1, one row per plate) and Dilutions (values in B2/B3 and B6/B7). Use "Download Metadata Template File" and copy your values into it.');
+    hints.push('The metadata workbook does not match the expected layout. It needs either a plate-map sheet (every well labelled name@dose) or the sheets Names (header "Plate" in A1, one row per plate) and Dilutions (values in B2/B3 and B6/B7). Use "Download plate-map template" and fill it in.');
   else if (/Cannot read prop|undefined|null|is not iterable|reading '/.test(raw))
     hints.push('An input file is missing data this step expects. Check that the CSVs are complete exports (both the 450 nm and the reference-wavelength block) and that the metadata has one Names row per plate (' + (csvFiles ? csvFiles.length : '?') + ' plate(s) loaded).');
   else if (/worker|Worker/.test(raw))
@@ -1307,7 +1306,7 @@ function downloadData(data, filename) {
   if (!useDataUrl) setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 
-// ─── CREATE METADATA TEMPLATE ─────────────────────────────────────────────────
+// ─── NAMES-STYLE METADATA WORKBOOK (sample data) ─────────────────────────────────────────────────
 // Blank plate-reader CSV in the layout the app reads: 29 lines — two free-text metadata lines, an ID
 // row, a 450 nm block (rows A–H × columns 1–12) and a 570 nm block 12 lines below. Wells are left empty.
 function createCsvTemplate() {
@@ -1333,44 +1332,6 @@ function createCsvTemplate() {
 
 // Fill of the cells the template asks you to fill in. Not a sample colour: parseMetadata ignores exactly this value.
 const TEMPLATE_YELLOW = 'FFF3B0';
-function createTemplate() {
-  // One Names row per loaded CSV file, labelled with the file name (6 rows "plate N" when none are loaded yet).
-  const label = csvFiles.length ? (p => csvFiles[p].name) : undefined;
-  downloadData(XLSX.write(buildTemplateWorkbook(csvFiles.length || 6, label), {bookType:'xlsx', type:'array'}), 'MetaData.xlsx');
-}
-// The optional "Advanced (optional)" sheet (4PL bounds, universal standard, reliable range): shared by the names template and the plate-map template.
-function buildAdvancedSheet() {
-  // Advanced sheet: 4PL fit bounds and starting values, left empty (empty row = automatic)
-  const setData = [['Parameter', 'Lower Bound', 'Initial Guess', 'Upper Bound']];
-  FIT_PARAMS.forEach(name => setData.push([
-    name === 'ic50' ? 'IC50' : name[0].toUpperCase() + name.slice(1), '', '', '']));
-  setData.push([]);
-  setData.push(['Curve-fit settings for the 4PL (optional). Empty = automatic (Bottom and Top follow each plate\'s data); to set a parameter, fill all three cells of its row.']);
-  setData.push(['Hill: enter positive values (sample curves fall with dilution); the standard curve uses the mirrored negative range automatically.']);
-  setData.push([]);
-  setData.push(['Universal Standard Curve (optional)', 'Value']);
-  ['Bottom', 'Top', 'IC50 (ng/mL)', 'Hill'].forEach(n => setData.push([n, '']));
-  setData.push([]);
-  setData.push(['Fill all four values to interpolate every plate against this one standard curve; leave them empty to fit each plate\'s own standard.']);
-  setData.push([]);
-  setData.push(['Reliable range and lowest reported values (optional)', 'Value']);
-  ['Floor OD', 'Ceiling OD', 'Min. ED50', 'Min. concentration'].forEach(n => setData.push([n, '']));
-  setData.push([]);
-  setData.push(['Empty = automatic.']);
-  setData.push(['Floor/ceiling OD: a sample at or below the floor (above the ceiling) is marked < (>); automatic is 5 % / 95 % of each plate\'s standard span.']);
-  setData.push(['Min. ED50 / concentration: lower values are reported as this number; empty = no minimum.']);
-  const wsSet = XLSX.utils.aoa_to_sheet(setData);
-  wsSet['!cols'] = [{wch:34},{wch:14},{wch:14},{wch:14}];
-  const opt = {fill:{patternType:'solid', fgColor:{rgb:'E5E5EA'}}, font:{bold:true, color:{rgb:'6E6E73'}}};
-  const mark = (ws, addr, st) => { if (ws[addr]) ws[addr].s = st; };
-  mark(wsSet, 'A1', opt); mark(wsSet, 'B1', opt); mark(wsSet, 'C1', opt); mark(wsSet, 'D1', opt);
-  mark(wsSet, 'A10', opt); mark(wsSet, 'B10', opt); mark(wsSet, 'A18', opt); mark(wsSet, 'B18', opt);
-  // Optional input cells in orange (the 4PL bounds and the values below; all start empty).
-  const optIn = {fill:{patternType:'solid', fgColor:{rgb:'FFD199'}}, font:{bold:true}};
-  ['B2','C2','D2','B3','C3','D3','B4','C4','D4','B5','C5','D5','B11','B12','B13','B14','B19','B20','B21','B22'].forEach(a => { if (!wsSet[a]) wsSet[a] = {t:'s', v:''}; wsSet[a].s = optIn; });
-
-  return wsSet;
-}
 function buildTemplateWorkbook(numPlates, plateLabel = p => `plate ${p+1}`) {
   const wb = XLSX.utils.book_new();
   // Header row labels the 12 physical plate columns; data rows are pre-filled
@@ -1398,8 +1359,6 @@ function buildTemplateWorkbook(numPlates, plateLabel = p => `plate ${p+1}`) {
   const wsDil = XLSX.utils.aoa_to_sheet(dilData);
   wsDil['!cols'] = [{wch:42},{wch:12}];
   XLSX.utils.book_append_sheet(wb, wsDil, 'Dilutions');
-
-  XLSX.utils.book_append_sheet(wb, buildAdvancedSheet(), ADV_SHEET);
 
   // Required cells in yellow, optional blocks in grey. The yellow on the Names cells is only a marker: a name
   // cell's fill is read as the sample colour, except exactly this yellow (TEMPLATE_YELLOW, see parseMetadata).
@@ -2269,7 +2228,6 @@ function mapWorkbook(aoa, ncols) {
   const wb = XLSX.utils.book_new(), ws = XLSX.utils.aoa_to_sheet(aoa);
   ws['!cols'] = [{wch: 16}, ...Array(ncols || 24).fill({wch: 17})];
   XLSX.utils.book_append_sheet(wb, ws, 'Plate map');
-  XLSX.utils.book_append_sheet(wb, buildAdvancedSheet(), ADV_SHEET);   // optional 4PL bounds etc., same as in the names template
   return wb;
 }
 const mapBytes = wb => new Uint8Array(XLSX.write(wb, {bookType: 'xlsx', type: 'array'}));
@@ -2583,71 +2541,17 @@ function subtractBackground(grid, numPlates) {
 }
 
 // ─── METADATA PARSING ─────────────────────────────────────────────────────────
-// "Settings" sheet: rows Bottom / Top / IC50 / Hill, columns Lower Bound / Initial Guess / Upper Bound.
-// Missing sheet, row or unusable numbers fall back to DEFAULT_FIT (per parameter).
+// The 4PL bounds start from DEFAULT_FIT; they can be changed in the review ("Advanced fit settings").
 const FIT_PARAMS = ['bottom', 'top', 'ic50', 'hill'];
-const ADV_SHEET = 'Advanced (optional)';
-function parseFitSettings(wb) {
+function defaultFitSettings() {
   const fit = JSON.parse(JSON.stringify(DEFAULT_FIT));
-  const warnings = [];
-  const fromSheet = [false, false, false, false];   // which parameters the user set explicitly
-  const sheet = wb.Sheets[ADV_SHEET] || wb.Sheets['Settings'];   // "Settings" is the pre-1.47 name
-  fit.userSet = fromSheet.slice();
-  if (!sheet) return {fit, fromSheet, fitSource: 'defaults (no Advanced sheet)', fitWarnings: warnings};
-  const rows = XLSX.utils.sheet_to_json(sheet, {header:1});
-  let used = 0;
-  FIT_PARAMS.forEach((name, i) => {
-    const row = rows.find(r => r && String(r[0] == null ? '' : r[0]).trim().toLowerCase() === name);
-    if (!row) { warnings.push(`${name}: row missing, using default`); return; }
-    if ([row[1], row[2], row[3]].every(v => v === '' || v == null)) return;   // left empty: default
-    let [lo, p0, hi] = [row[1], row[2], row[3]].map(v => (v === '' || v == null) ? NaN : Number(v));
-    if (![lo, p0, hi].every(isFinite)) { warnings.push(`${name}: needs three numbers, using default`); return; }
-    if (name === 'hill') { lo = Math.abs(lo); p0 = Math.abs(p0); hi = Math.abs(hi); }  // sign is handled per curve type
-    if (lo > hi) [lo, hi] = [hi, lo];
-    fit.lower[i] = lo; fit.p0[i] = Math.min(Math.max(p0, lo), hi); fit.upper[i] = hi;
-    used++;
-    // values equal to the built-in defaults (older templates shipped with them) count as not set by the user
-    fromSheet[i] = !(lo === DEFAULT_FIT.lower[i] && p0 === DEFAULT_FIT.p0[i] && hi === DEFAULT_FIT.upper[i]);
-  });
-  // Optional lowest-reported values and OD floor/ceiling (label in column A, value in column B; empty = automatic).
-  const opt = label => {
-    const r = rows.find(x => x && String(x[0] == null ? '' : x[0]).trim().toLowerCase() === label);
-    if (!r || r[1] === '' || r[1] == null) return null;
-    const v = Number(r[1]);
-    if (!Number.isFinite(v) || v < 0) { warnings.push(`${label}: needs a number ≥ 0, ignored`); return null; }
-    return v;
-  };
-  const minED50 = opt('min. ed50'), minCon = opt('min. concentration'), floor = opt('floor od'), ceiling = opt('ceiling od');
-  if (minED50 != null) fit.minED50 = minED50;
-  if (minCon != null) fit.minCon = minCon;
-  let odLimits = {floor, ceiling};
-  if (floor != null && ceiling != null && floor >= ceiling) { warnings.push('floor OD must be below the ceiling OD, both ignored'); odLimits = {floor: null, ceiling: null}; }
-  fit.userSet = fromSheet.slice();
-  return {fit, fromSheet, fitSource: used ? 'Advanced sheet' : 'defaults', fitWarnings: warnings,
-          universalStd: parseUniversalStd(rows, warnings), odLimits};
-}
-
-// Optional "Universal Standard Curve" block on the Advanced sheet: a header row, then Bottom/Top/IC50/Hill
-// with the value in column B. All four numbers → every plate interpolates against this one curve.
-function parseUniversalStd(rows, warnings) {
-  const h = rows.findIndex(r => r && /^universal standard/i.test(String(r[0] == null ? '' : r[0]).trim()));
-  if (h < 0) return null;
-  const vals = [];
-  for (let k = 1; k <= 4; k++) {
-    const r = rows[h + k] || [];
-    const v = (r[1] === '' || r[1] == null) ? NaN : Number(r[1]);
-    vals.push(v);
-  }
-  if (vals.every(v => isNaN(v))) return null;                       // block left empty: per-plate standards
-  if (!vals.every(isFinite)) { warnings.push('universal standard curve: needs all four values, ignored'); return null; }
-  if (vals[2] <= 0) { warnings.push('universal standard curve: IC50 must be positive, ignored'); return null; }
-  vals[3] = -Math.abs(vals[3]);                                      // standard curves rise with concentration
-  return vals;
+  fit.userSet = [false, false, false, false];
+  return {fit, fromSheet: [false, false, false, false], fitSource: 'defaults', fitWarnings: [], universalStd: null, odLimits: {floor: null, ceiling: null}};
 }
 
 // The built-in bounds (bottom pinned near 0.03, top 1.9-3.5) were tuned on one assay. On a run whose
 // signal is far below that range they force a wrong top and ED50, so when the highest reading of the
-// run is under ADAPT_MAX_OD the parameters the user did not set on the Advanced sheet are rescaled to the
+// run is under ADAPT_MAX_OD the parameters the user did not set are rescaled to the
 // observed range. (Curves are often extrapolated to a top above the data, so the original defaults stay
 // for anything at or above that level.) Returns a note, or '' if nothing changed.
 const ADAPT_MAX_OD = 1.5;
@@ -2738,7 +2642,7 @@ function parseMetadata(bytes) {
     })
   );
 
-  const {fit, fromSheet, fitSource, fitWarnings, universalStd, odLimits} = parseFitSettings(wb);
+  const {fit, fromSheet, fitSource, fitWarnings, universalStd, odLimits} = defaultFitSettings();
   return {names, colors, seriesST, seriesSA, stdStart, stdDil, sampleStart, sampleDil, unit, conDiv, outUnit, fit, fromSheet, fitSource, fitWarnings, universalStd, odLimits, map};
 }
 // parseMetadata for the run: a plate-map workbook carries no Names rows, they come from how the plate files were split
@@ -3390,7 +3294,7 @@ function aoaToSheet(data) {
 // Everything fitted for one plate (cacheable): rows for the sheet plus chart geometry.
 // A generator so the first run can report progress; buildDataSheet drains it synchronously.
 // Per-plate bottom/top bounds. The built-in bounds (bottom pinned at 0.03, top 1.9-3.5) were tuned on one assay; here
-// each plate gets its own, unless the user set that parameter on the Advanced sheet or in the review (fc.userSet) or
+// each plate gets its own, unless the user set that parameter in the review (fc.userSet) or
 // switched it off (fc.dataBounds === false):
 //  - bottom: the plate's blank wells (median +- 3 robust SD, at least +-0.01 OD, a little more room upward for
 //    non-specific binding). Skipped, keeping the plate-wide bound, when there are fewer than 4 blank readings, the
@@ -3675,7 +3579,7 @@ function buildProtocolSheet(meta, plateFits, plateCharts, fit) {
   data[10]= [{v:'Dilution Series', t:'s', s:lblS},
              ...seriesSA.map(v=>({v:Math.round(v*100)/100, t:'n'}))];
   data[11]= [];
-  // Bounds used by the fits (source: Advanced sheet of the metadata workbook, or the built-in defaults)
+  // Bounds used by the fits (the built-in defaults, or what was set in the review)
   const std = stdFitConfig(fit);
   data[12]= [{v:'Fit Bounds Used (4PL)', t:'s', s:hdrS}, {v:`Source: ${meta.fitSource}`, t:'s'}];
   data[13]= ['Parameter','Lower Bound','Initial Guess','Upper Bound'].map(v=>({v,t:'s',s:boldS}));
@@ -3695,7 +3599,7 @@ function buildProtocolSheet(meta, plateFits, plateCharts, fit) {
 
   if (meta.universalStd) {
     const [bottom, top, ic50, hill] = meta.universalStd;
-    data.push([{v:'Universal Standard Curve (4PL), from the Advanced sheet, used for all plates', t:'s', s:hdrS}]);
+    data.push([{v:'Universal Standard Curve (4PL), used for all plates', t:'s', s:hdrS}]);
     data.push(['','Bottom','Top',`IC50 (${meta.unit})`,'Hill'].map(v=>({v,t:'s',s:boldS})));
     data.push([{v:'All plates', t:'s', s:lblS}, {v:r4(bottom), t:'n'}, {v:r4(top), t:'n'}, {v:r4(ic50), t:'n'}, {v:r4(hill), t:'n'}]);
   } else {
@@ -5531,7 +5435,7 @@ async function runProcessing(saved, autoAI) {
     if (ri) ri.innerHTML = runInfoHtml;
     log(`  Curve-fit settings: ${meta.fitSource}.`);
     for (const w of meta.fitWarnings) log(`  Settings: ${w}`, 'warn');
-    if (meta.universalStd) log('  Universal standard curve from the Advanced sheet is used for all plates.');
+    if (meta.universalStd) log('  Universal standard curve is used for all plates.');
 
     // Names must be on the grid before series are keyed by sample name.
     for (let p = 0; p < numPlates; p++) {
@@ -6297,7 +6201,7 @@ const TOUR_STEPS = [
   {view: 'setup', enter: () => { const d = document.querySelector('#pattern384 details'); if (d) d.open = true; }, target: '#pattern384', title: '1 · Plate Layout example',
    body: '<p>Shows how a plate is expected to be laid out: a <b>blank</b> column, the <b>samples</b> and the <b>standard</b>, each column a dilution series from row A (strongest) down to row H.</p><p>Switch to <b>384-well</b> to see how one 384-well plate is split into four 96-well subplates (A–D). Open or close this block as you like; the app remembers your choice.</p>'},
   {view: 'setup', target: tourCard('metaZone'), title: '1 · Metadata workbook',
-   body: '<p>Holds the sample names for every plate, the standard and sample dilution series, and optional fit bounds.</p><p><b>Download Metadata Template File</b> builds a matching blank workbook for your own plates.</p>'},
+   body: '<p>Holds the sample names for every plate, and the standard and sample dilution series.</p><p><b>Download plate-map template</b> gives you a blank workbook with a label in every well, which you edit for your own plates. Workbooks with a Names and a Dilutions sheet can still be dropped here.</p>'},
   {view: 'setup', target: tourCard('subtractBgChk'), title: '2 · Analysis options',
    body: '<p><b>Review with Claude automatically</b> (off by default) has Claude check every plate right after processing, with your API key.</p><p><b>Background subtraction</b> replaces each well by signal − reference read (here 450 − 570 nm) before anything is fitted.</p><p><b>Detect outliers</b> adds suggestions for points to exclude; nothing is removed until you decide.</p>'},
   {view: 'setup', target: '#processBtn', title: '2 · Process',
@@ -6322,7 +6226,7 @@ const TOUR_STEPS = [
   {view: 'review', target: '#aiOpenBtn', pos: 'left', title: '3 · Claude auto-review (optional)',
    body: '<p>The blue button opens a dialog. With your own Anthropic API key, Claude can review the plate (or all plates): it decides on every suggested outlier, justifies every poor-fit curve and can accept clean plates. Nothing is sent until you tick the consent box, and only numbers (OD values, fit results, dilutions, standard concentrations) leave your computer, no sample names. Everything it does can be undone, and the points it excluded are marked in the <i>Excluded Points</i> sheet.</p><p>This tour never calls the API.</p>'},
   {view: 'review', target: '#reviewAdv', pos: 'left', title: '3 · Advanced fit settings',
-   body: '<p>Lower, initial and upper bounds of the 4PL parameters. Applying them refits every plate and clears the accepted plates. The defaults, or the <i>Advanced (optional)</i> sheet in the metadata, are usually enough.</p>'},
+   body: '<p>Lower, initial and upper bounds of the 4PL parameters. Applying them refits every plate and clears the accepted plates. The defaults are usually enough.</p>'},
   {view: 'review', target: '#reviewActions', pos: 'left', title: '3 · Accept plates',
    body: '<p>When a plate looks right, accept it and move on. <kbd>A</kbd> accepts, <kbd>←</kbd> <kbd>→</kbd> step through plates and <kbd>↑</kbd> <kbd>↓</kbd> walk the curves one at a time.</p><p>Download unlocks once every plate is accepted. Next accepts all of them for the tour.</p>',
    next: 'Accept all plates'},

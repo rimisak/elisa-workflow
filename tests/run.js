@@ -44,14 +44,14 @@ for (const tr of [[0.03, 2.8, 300, 1], [0.03, 2.2, 40, 0.8], [0.02, 1.2, 300, 1]
   check(near(f[2], tr[2], 0.03), `ED50 recovered for truth ${JSON.stringify(tr)} -> ${f[2].toFixed(1)}`);
 }
 
-// 2. adaptFitDefaults only acts on low-signal runs and respects the Advanced sheet.
+// 2. adaptFitDefaults only acts on low-signal runs and respects bounds the user set.
 {
   const mk = scale => { const g = Array.from({length: 29}, () => Array(14).fill('')); curve(0.03, 2.8, 300, 1).forEach((v, i) => { for (let c = 1; c <= 12; c++) g[9 + i][c] = v * scale; }); return g; };
   const run = (scale, set) => { const m = {fit: clone(api.DEFAULT_FIT), fromSheet: set}; return [api.adaptFitDefaults(m, mk(scale), 1), m.fit]; };
   check(run(1, [0, 0, 0, 0])[0] === '', 'strong signal keeps the built-in bounds');
   check(run(0.3, [0, 0, 0, 0])[0] !== '', 'weak signal adapts the bounds');
   const [note, fit] = run(0.3, [0, 1, 0, 0]);
-  check(fit.lower[1] === api.DEFAULT_FIT.lower[1] && note !== '', 'a top bound set on the Advanced sheet is not touched');
+  check(fit.lower[1] === api.DEFAULT_FIT.lower[1] && note !== '', 'a top bound set by the user is not touched');
 }
 
 // 3. The standard well reads back its own starting concentration for any standard dilution factor, even when

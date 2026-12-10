@@ -647,7 +647,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers, OD values, fit results, dilutions and standard concentrations (no sample names) to Anthropic, with your own key and after you tick the consent box. <b>Convert to a plate map with Claude</b> (offered for a workbook the app cannot read) sends that workbook's text, <i>including sample names</i>, and the plate file names, again with your own key and its own consent box. Both can also run without a key: you copy the prompt yourself and paste the reply back, and the app sends nothing. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.102.0 &nbsp;·&nbsp; 10/12/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.102.1 &nbsp;·&nbsp; 10/12/2026</div>
 
 <script>
 'use strict';
@@ -884,7 +884,7 @@ function updateNewAnalysisBtn() {
 }
 function updateProcessBtn() {
   updateNewAnalysisBtn();
-  const ok = csvFiles.length > 0 && metaBytes !== null;
+  const ok = csvFiles.length > 0 && metaBytes !== null && !csvFiles.some(f => f.raw384);
   if (!(review && review.analysis))
     setBadge('badgeUpload', ok ? `✓ ${csvFiles.length} CSV + plate map` : (csvFiles.length || metaBytes ? 'Waiting for the other file' : 'Waiting for files'), ok ? 'done' : 'idle');
   const btn = document.getElementById('processBtn'), blocked = autoAiMissing();
@@ -1020,6 +1020,11 @@ async function loadCSVFiles(files, force) {  // force: true/false from the 384 t
         pending.push({name: f.name, text, is384});
         continue;
       }
+      if (is384 && !metaBytes) {   // nothing says yet how to cut it: keep the 384-well plate as one file
+        any384 = true;
+        results.push({ name: f.name, text, reader: '384-well', warnings: [], raw384: true });
+        continue;
+      }
       if (is384) {
         any384 = true;
         for (const s of split384Text(text, f.name)) results.push({ name: s.name, text: s.text, reader: s.reader, warnings: s.warnings });
@@ -1073,7 +1078,14 @@ function showCSVState() {
   zone.classList.add('has-files');
   document.getElementById('csvZoneText').textContent = `${csvFiles.length} file(s) loaded`;
   const list = document.getElementById('csvFileList');
-  list.innerHTML = csvFiles.map(f => `<div class="file-item">${escapeXml(f.name)}${f.reader && f.reader !== 'BMG LABTECH' && !f.reader.startsWith('384-well') ? ` <span style="color:#b26a00">· ${escapeXml(f.reader)} (experimental)</span>` : ''}${(f.warnings || []).map(w => `<div style="color:#b26a00;font-size:11px">⚠ ${escapeXml(w)}</div>`).join('')}</div>`).join('');
+  const rows = [], seen = new Map();
+  for (const f of csvFiles) {   // pieces cut from one 384-well file share one row
+    const key = f.src || (/ · Subplate [A-Z]$/.test(f.name) ? f.name.replace(/ · Subplate [A-Z]$/, '') : null);
+    if (key === null) { rows.push({f, name: f.name, n: 0, raw: !!f.raw384}); continue; }
+    if (!seen.has(key)) { const r = {f, name: key, n: 0, cut: true}; seen.set(key, r); rows.push(r); }
+    seen.get(key).n++;
+  }
+  list.innerHTML = rows.map(r => { const f = r.f; return `<div class="file-item">${escapeXml(r.name)}${r.raw ? ' <span style="color:#6c6c70">· 384-well plate, cut once the plate map is added</span>' : r.cut ? ` <span style="color:#6c6c70">· 384-well plate → ${r.n} batch${r.n === 1 ? '' : 'es'} for fitting</span>` : ''}${!r.cut && !r.raw && f.reader && f.reader !== 'BMG LABTECH' && !f.reader.startsWith('384-well') ? ` <span style="color:#b26a00">· ${escapeXml(f.reader)} (experimental)</span>` : ''}${(f.warnings || []).map(w => `<div style="color:#b26a00;font-size:11px">⚠ ${escapeXml(w)}</div>`).join('')}</div>`; }).join('');
   updateProcessBtn();
   updateMetaInfo();
 }

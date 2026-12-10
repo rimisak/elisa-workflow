@@ -645,7 +645,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers, OD values, fit results, dilutions and standard concentrations (no sample names) to Anthropic, with your own key and after you tick the consent box. <b>Convert the metadata with Claude</b> (offered for a workbook the app cannot read) sends that workbook's text, <i>including sample names</i>, and the plate file names, again with your own key and its own consent box. Both can also run without a key: you copy the prompt yourself and paste the reply back, and the app sends nothing. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.97.0 &nbsp;·&nbsp; 10/12/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.98.0 &nbsp;·&nbsp; 10/12/2026</div>
 
 <script>
 'use strict';
@@ -5910,10 +5910,39 @@ async function copyText(text) {
 async function aiManCopy() {
   const p = aiCurrentPlate();
   if (p == null) return aiSet('No plate is shown yet.', 'err');
+  return aiManPrep(p);
+}
+async function aiManPrep(p, lead) {
   const payload = aiPlatePayload(p), prompt = manualPrompt(AI_SYSTEM, AI_SCHEMA, JSON.stringify(payload));
   aiState.manual = {p, payload, prompt};
   const ok = await copyText(prompt);
-  aiSet(ok ? `The prompt for plate ${p + 1} is on your clipboard (${Math.round(prompt.length / 1000)} k characters). Paste it into a Claude chat, then paste the reply below.` : 'Your browser did not allow copying: select the prompt in the box below, copy it by hand and paste it into a Claude chat.', ok ? 'ok' : 'err');
+  if (aiState.bulk) { aiState.bulk.active = new Set([p + 1]); }
+  aiSet((lead || '') + (ok ? `The prompt for plate ${p + 1} is on your clipboard (${Math.round(prompt.length / 1000)} k characters). Paste it into a Claude chat, then paste the reply below.` : 'Your browser did not allow copying: select the prompt in the box below, copy it by hand and paste it into a Claude chat.'), ok ? 'ok' : 'err');
+}
+// All plates by hand: the plates one after another (each Apply copies the next prompt); the whole run is one Undo step.
+function aiManAll() {
+  const r = review;
+  if (!r || !r.analysis || r.fitting) return aiSet('Wait until all plates are fitted.', 'err');
+  const plates = [...Array(r.numPlates).keys()].filter(p => r.analysis.plateCharts[p] && !(aiState.skipAccepted && r.accepted.has(p) && !r.aiAcc.has(p)));
+  if (!plates.length) return aiSet('Nothing to review: every plate is accepted already (or untick "Skip plates I already accepted").', 'info');
+  aiState.manQ = {plates, i: 0, done: 0, stats: {excl: 0, ign: 0, acc: 0}};
+  aiState.bulk = {total: plates.length, done: 0, active: new Set(), ctrl: {abort: () => aiManFinish(true)}};
+  aiState.lastPlate = null; aiState.manualText = '';
+  aiManPrep(plates[0], `Plate 1 of ${plates.length}. `);
+}
+function aiManNext(applied) {
+  const q = aiState.manQ; if (!q) return false;
+  q.i++; aiState.bulk.done = q.i; aiState.manual = null; aiState.manualText = '';
+  if (q.i >= q.plates.length) { aiManFinish(false); return true; }
+  aiManPrep(q.plates[q.i], `${applied ? 'Applied. ' : 'Skipped. '}Plate ${q.i + 1} of ${q.plates.length}. `);
+  return true;
+}
+function aiManFinish(stopped) {
+  const q = aiState.manQ; if (!q) return;
+  aiState.manQ = null; aiState.bulk = null; aiState.manual = null; aiState.manualText = '';
+  histCommit();
+  aiSet(`${stopped ? 'Stopped. ' : ''}Pasted answers applied to ${q.done} of ${q.plates.length} plate${q.plates.length === 1 ? '' : 's'}: ${q.stats.excl} exclusion${q.stats.excl === 1 ? '' : 's'}, ${q.stats.ign} suggestion${q.stats.ign === 1 ? '' : 's'} ignored, ${q.stats.acc} accepted by Claude.${q.done ? ' Undo reverts the whole run.' : ''}`, 'ok');
+  if (q.done) renderReview();
 }
 function aiManApply() {
   const m = aiState.manual, text = aiState.manualText || '';
@@ -5925,14 +5954,18 @@ function aiManApply() {
     const {op, proposal} = aiInterpret(m.p, m.payload, out, {model: 'pasted answer'}, performance.now(), 0);
     aiState.lastPlate = m.p; aiState.manual = null; aiState.manualText = '';
     aiApplyOp(op);
+    const q = aiState.manQ;
+    if (q) { q.done++; q.stats.excl += op.excl.length; q.stats.ign += op.ign.length; q.stats.acc += op.accept ? 1 : 0; aiManNext(true); return; }
     aiSet(`The pasted decisions for plate ${m.p + 1} are applied: ${op.excl.length} exclusion${op.excl.length === 1 ? '' : 's'}, ${op.ign.length} suggestion${op.ign.length === 1 ? '' : 's'} ignored${op.invert.length ? `, ${op.invert.length} inverted` : ''}${op.accept ? ', plate accepted' : ''}${op.needs ? ', flagged for you' : ''}. Use Undo if you disagree.`, 'ok');
   } catch (e) { aiSet(e.message, 'err'); }
 }
 function aiManualHtml() {
   const s = aiState, m = s.manual, esc = escapeXml, p = aiCurrentPlate();
   return `<details class="ai-set" data-aiman ${!s.key.trim() || m ? 'open' : ''}><summary>No API key? Copy &amp; paste instead</summary>
-    <div class="adv-note">The app sends nothing: you copy the prompt for one plate (OD values, fit results, dilutions, standard concentrations; no sample names), paste it into any Claude chat, and paste the JSON reply back. Plate by plate.</div>
-    <div class="adv-btns"><button class="btn btn-secondary btn-sm" data-ai="manCopy" ${s.busy || p == null ? 'disabled' : ''}>Copy prompt for plate ${p == null ? '' : p + 1}</button></div>
+    <div class="adv-note">The app sends nothing: you copy the prompt for one plate (OD values, fit results, dilutions, standard concentrations; no sample names), paste it into any Claude chat, and paste the JSON reply back. One plate at a time, or all plates in a row.</div>
+    <div class="adv-btns"><button class="btn btn-secondary btn-sm" data-ai="manCopy" ${s.busy || p == null || s.manQ ? 'disabled' : ''}>Copy prompt for plate ${p == null ? '' : p + 1}</button>
+    <button class="btn btn-secondary btn-sm" data-ai="manAll" ${s.busy || p == null || review.fitting || s.manQ ? 'disabled' : ''}>Copy &amp; paste all plates, one after another</button>
+    ${s.manQ ? '<button class="btn btn-secondary btn-sm" data-ai="manSkip">Skip this plate</button>' : ''}</div>
     ${m && s.msg && s.msg.kind === 'err' && /did not allow copying/.test(s.msg.text) ? `<textarea readonly rows="6" style="width:100%;font-size:12px">${esc(m.prompt)}</textarea>` : ''}
     ${m ? `<label>Claude's reply for plate ${m.p + 1} <textarea data-aifield="manAnswer" rows="6" style="width:100%;font-size:12px" placeholder="Paste the JSON reply here">${esc(s.manualText || '')}</textarea></label>
     <div class="adv-btns"><button class="btn btn-sm" data-ai="manApply">Apply pasted answer</button></div>` : ''}
@@ -6152,6 +6185,8 @@ document.addEventListener('click', e => {
     case 'open': aiOpenDialog(true); break;
     case 'manCopy': aiManCopy(); break;
     case 'manApply': aiManApply(); break;
+    case 'manAll': aiManAll(); break;
+    case 'manSkip': aiManNext(false); break;
     case 'convGo': convRun(); break;
     case 'convCopy': convCopy(); break;
     case 'convApply': convApplyPasted(); break;

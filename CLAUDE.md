@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Working rules for every change
 
-- **Update the footer on every change.** The page footer in `index.html` (`.page-footer`, near the end of the markup) reads `Kasimir Reich · v<version> · <DD/MM/YYYY>`. Set the date to today's date and bump the version in the same edit. Version scheme: `MAJOR.MINOR.PATCH` — patch for fixes and tweaks, minor for new features, major for breaking changes to the workflow or output layout. Current: v1.96.0
+- **Update the footer on every change.** The page footer in `index.html` (`.page-footer`, near the end of the markup) reads `Kasimir Reich · v<version> · <DD/MM/YYYY>`. Set the date to today's date and bump the version in the same edit. Version scheme: `MAJOR.MINOR.PATCH` — patch for fixes and tweaks, minor for new features, major for breaking changes to the workflow or output layout. Current: v1.97.0
 - **Commit after each edit.** When a change is finished, commit it straight away (small, focused commits; message explains the why). Don't let edits pile up uncommitted.
 
 ## What this is
@@ -142,3 +142,7 @@ A blue banner above the toolbar (dismissed state in `localStorage` key `elisaTou
 **Load sample data** (a text link under the app title, `loadSampleData`) fills both slots with 15 synthetic plates (`SAMPLE_PLATE_IDS`, `buildSamplePlate`: clean 4PL curves plus a few % noise, each plate with exactly one issue named by its ID in the file name and Names row; values are OD×1000, 96×450 nm then 96×570 nm) and a metadata workbook built by `buildTemplateWorkbook` (blank · sample 1–10 · standard).
 
 The `Example/` run (8 plates, metadata, output workbook) was removed from the repo; bring your own BMG CSVs plus a metadata workbook (use "Create a template file") to exercise the pipeline end-to-end.
+
+## AI without an API key (v1.97.0)
+
+Both AI features have a "No API key? Copy & paste instead" card. `manualPrompt(system, schema, user)` builds the whole prompt (system text + "reply with one JSON object following this schema" + data); `copyText` puts it on the clipboard (textarea fallback when the browser refuses); `parseAnswerJson` strips code fences and takes the outermost `{…}`. Review: `aiManCopy` / `aiManApply` work one plate at a time (`aiState.manual` keeps the payload the prompt was built from, so Claude's `S1…` aliases map back); the answer goes through the same `aiInterpret` (split out of `aiReviewPlate`) and `aiApplyOp` as an API answer, so Undo, reports and flags behave the same. "Review all plates" and the automatic review still need a key. Conversion: `convCopy` / `convApplyPasted` feed `convHandle` (shared with `convRun`). No consent box in manual mode: the app sends nothing, the user pastes the prompt themselves.

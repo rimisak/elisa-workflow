@@ -644,8 +644,8 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 </div>
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
-<div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers, OD values, fit results, dilutions and standard concentrations (no sample names) to Anthropic, with your own key and after you tick the consent box. <b>Convert the metadata with Claude</b> (offered for a workbook the app cannot read) sends that workbook's text, <i>including sample names</i>, and the plate file names, again with your own key and its own consent box. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.96.0 &nbsp;·&nbsp; 10/12/2026</div>
+<div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers, OD values, fit results, dilutions and standard concentrations (no sample names) to Anthropic, with your own key and after you tick the consent box. <b>Convert the metadata with Claude</b> (offered for a workbook the app cannot read) sends that workbook's text, <i>including sample names</i>, and the plate file names, again with your own key and its own consent box. Both can also run without a key: you copy the prompt yourself and paste the reply back, and the app sends nothing. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.97.0 &nbsp;·&nbsp; 10/12/2026</div>
 
 <script>
 'use strict';
@@ -2424,10 +2424,16 @@ function convHtml() {
   } else {
     const f = convFiles();
     body = `<div class="adv-note">${esc(c.name)} cannot be used as it is: ${esc(c.reason)}. Claude can read its layout and build a plate-map file from it (you can download the result and reuse it).</div>
-      ${aiSettingsHtml(!s.key.trim(), 'data-aiset')}
+      ${aiSettingsHtml(!s.key.trim() && !c.manualOpen, 'data-aiset')}
       <label class="ai-check"><input type="checkbox" data-aifield="convConsent" ${c.consent ? 'checked' : ''}> I agree that the <b>text of this workbook, including sample names and dates</b>, and the plate file names (${f.names.length} file${f.names.length === 1 ? '' : 's'}) are sent to Anthropic with my own API key. Plate readings are not sent.</label>
       <div class="adv-note">Price with ${esc(aiModel().label.replace(/ \(.*\)$/, ''))}: roughly a few cents, billed to your API key.</div>
-      <div class="adv-btns"><button class="btn btn-sm" data-ai="convGo" ${c.busy || !c.consent || !s.key.trim() ? 'disabled' : ''}>${c.busy ? 'Asking Claude…' : 'Convert with Claude'}</button></div>`;
+      <div class="adv-btns"><button class="btn btn-sm" data-ai="convGo" ${c.busy || !c.consent || !s.key.trim() ? 'disabled' : ''}>${c.busy ? 'Asking Claude…' : 'Convert with Claude'}</button></div>
+      <details class="ai-set" ${c.manualOpen || !s.key.trim() ? 'open' : ''}><summary>No API key? Copy &amp; paste instead</summary>
+        <div class="adv-note">The app sends nothing: copy the prompt (it contains the workbook text, including sample names), paste it into any Claude chat, and paste the JSON reply back.</div>
+        <div class="adv-btns"><button class="btn btn-secondary btn-sm" data-ai="convCopy">Copy prompt</button></div>
+        ${c.copyFailed ? `<textarea readonly rows="6" style="width:100%;font-size:12px">${esc(c.prompt)}</textarea>` : ''}
+        ${c.prompt ? `<label>Claude's reply <textarea data-aifield="convAnswer" rows="6" style="width:100%;font-size:12px" placeholder="Paste the JSON reply here">${esc(c.text || '')}</textarea></label><div class="adv-btns"><button class="btn btn-sm" data-ai="convApply">Apply pasted answer</button></div>` : ''}
+      </details>`;
   }
   return `<div class="ai-head"><b>Convert the metadata with Claude</b><button class="btn btn-secondary btn-sm" data-ai="convClose">Close</button></div><div class="ai-body">${body}${msg}</div>`;
 }
@@ -2435,13 +2441,18 @@ async function convRun() {
   const c = aiConv; if (!c || c.busy) return;
   c.busy = true; c.msg = {text: 'Asking Claude to read the layout…', kind: 'info'}; c.ctrl = new AbortController(); aiRefresh();
   try {
-    const wb = XLSX.read(c.bytes, {type: 'array'}), f = convFiles();
-    const user = `Plate files (${f.is384 ? '384-well' : '96-well'} mode): ${JSON.stringify(f.names)}\n\n${convDump(wb, 60000)}`;
+    const wb = XLSX.read(c.bytes, {type: 'array'}), user = convUserText(wb);
     const data = await aiCall({model: aiState.model, max_tokens: 8000, system: CONV_SYSTEM, messages: [{role: 'user', content: user}],
       output_config: {effort: 'medium', format: {type: 'json_schema', schema: CONV_SCHEMA}}}, true, c.ctrl.signal);
     if (data.stop_reason === 'refusal') throw new Error('Claude declined this request.');
     const tb = (data.content || []).find(b => b.type === 'text');
     let rc; try { rc = JSON.parse(tb.text); } catch (e) { throw new Error('Claude\'s answer could not be read. Try again or use another model.'); }
+    convHandle(c, wb, rc);
+  } catch (e) { if (e.name !== 'AbortError') c.msg = {text: e.message, kind: 'err'}; }
+  finally { c.busy = false; c.ctrl = null; aiRefresh(); }
+}
+function convHandle(c, wb, rc) {
+  c.manualOpen = false;
     if (!rc.feasible) { c.msg = {text: 'Claude could not build a plate map: ' + (rc.explanation || 'the layout is unclear.'), kind: 'err'}; return; }
     const res = buildMapFromRecipe(wb, rc);
     if (res.errors.length) { c.msg = {text: 'The recipe does not fit the workbook: ' + res.errors.slice(0, 4).join('; '), kind: 'err'}; return; }
@@ -2450,8 +2461,27 @@ async function convRun() {
     if (!full || !full.map || full.map.errors.length) { c.msg = {text: 'The converted file is not valid: ' + ((full && full.map && full.map.errors || []).slice(0, 3).join('; ') || 'no plates found'), kind: 'err'}; return; }
     c.result = {bytes: out, name: c.name.replace(/\.xlsx?$/i, '') + ' (plate map).xlsx', explanation: rc.explanation, infoHtml: mapInfoHtml(full)};
     c.msg = null;
-  } catch (e) { if (e.name !== 'AbortError') c.msg = {text: e.message, kind: 'err'}; }
-  finally { c.busy = false; c.ctrl = null; aiRefresh(); }
+}
+function convUserText(wb) {
+  const f = convFiles();
+  return `Plate files (${f.is384 ? '384-well' : '96-well'} mode): ${JSON.stringify(f.names)}\n\n${convDump(wb, 60000)}`;
+}
+async function convCopy() {
+  const c = aiConv; if (!c) return;
+  c.prompt = manualPrompt(CONV_SYSTEM, CONV_SCHEMA, convUserText(XLSX.read(c.bytes, {type: 'array'})));
+  const ok = await copyText(c.prompt);
+  c.manualOpen = true; c.copyFailed = !ok;
+  c.msg = {text: ok ? `The prompt is on your clipboard (${Math.round(c.prompt.length / 1000)} k characters). Paste it into a Claude chat, then paste the reply below.` : 'Your browser did not allow copying: select the prompt in the box below and copy it by hand.', kind: ok ? 'ok' : 'err'};
+  aiRefresh();
+}
+function convApplyPasted() {
+  const c = aiConv; if (!c) return;
+  try {
+    const rc = parseAnswerJson(c.text);
+    if (typeof rc.feasible !== 'boolean') throw new Error('The answer has no "feasible" field. Is it the reply to this prompt?');
+    convHandle(c, XLSX.read(c.bytes, {type: 'array'}), rc);
+  } catch (e) { c.msg = {text: e.message, kind: 'err'}; }
+  aiRefresh();
 }
 function convUse() {
   const c = aiConv; if (!c || !c.result) return;
@@ -5822,6 +5852,10 @@ async function aiReviewPlate(p, signal) {
   if (!block) throw new Error('The answer had no text part. Try again.');
   let out;
   try { out = JSON.parse(block.text); } catch (e) { throw new Error('The answer could not be read as JSON' + (data.stop_reason === 'max_tokens' ? ' (it was cut off at the token limit)' : '') + '. Try again.'); }
+  return aiInterpret(p, payload, out, data, t0, text.length);
+}
+// Turn Claude's parsed answer for plate p into an operation and a report (nothing is applied here). `data`: {model, usage}.
+function aiInterpret(p, payload, out, data, t0, chars) {
   const pc = review.analysis.plateCharts[p], pts = new Map();
   for (const q of [...pc.samples.flatMap(s => s.points), ...pc.std.points]) pts.set(q.key, q);
   const excl = [], ign = [], seen = new Set();
@@ -5854,13 +5888,55 @@ async function aiReviewPlate(p, signal) {
               needs: [flips.length ? `Dilution order of ${flips.map(smp => smp.name).join(', ')} changed; check the curve.` : '', out.decision === 'needs_human' ? (notes || 'Claude could not decide.') : ''].filter(Boolean).join(' ')};
   const proposal = {decision: out.decision, notes, inverted: flips.map(smp => smp.name), excl, ign, undecided, reviews, unreviewed, skipped, accepted: op.accept, usage: data.usage || null, secs: (performance.now() - t0) / 1000, model: data.model || aiState.model};
   op.report = proposal;
-  return {op, proposal, chars: text.length};
+  return {op, proposal, chars};
 }
 // A new analysis or a new review starts clean: no old message or report, no run in progress.
 function aiReset() {
   if (aiState.bulk && aiState.bulk.ctrl) aiState.bulk.ctrl.abort();
   aiState.bulk = null; aiState.busy = false; aiState.lastPlate = null; aiState.msg = null; aiState.progressOnly = false;
   aiRefresh();
+}
+// ─ Without an API key: copy the whole prompt, paste it into any Claude chat, paste the JSON answer back. ─
+function parseAnswerJson(text) {
+  let t = String(text || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+  const a = t.indexOf('{'), b = t.lastIndexOf('}');
+  if (a < 0 || b <= a) throw new Error('No JSON answer found in the pasted text. Paste the complete reply (it starts with { and ends with }).');
+  try { return JSON.parse(t.slice(a, b + 1)); } catch (e) { throw new Error('The pasted answer is not valid JSON (' + e.message + '). Ask Claude to reply with the JSON only, or paste the complete reply.'); }
+}
+const manualPrompt = (system, schema, user) => system + '\n\n---\nReply with ONE JSON object only (no commentary, no code fence) that follows this JSON schema:\n' + JSON.stringify(schema) + '\n\n---\nDATA:\n' + user;
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch (e) { return false; }
+}
+async function aiManCopy() {
+  const p = aiCurrentPlate();
+  if (p == null) return aiSet('No plate is shown yet.', 'err');
+  const payload = aiPlatePayload(p), prompt = manualPrompt(AI_SYSTEM, AI_SCHEMA, JSON.stringify(payload));
+  aiState.manual = {p, payload, prompt};
+  const ok = await copyText(prompt);
+  aiSet(ok ? `The prompt for plate ${p + 1} is on your clipboard (${Math.round(prompt.length / 1000)} k characters). Paste it into a Claude chat, then paste the reply below.` : 'Your browser did not allow copying: select the prompt in the box below, copy it by hand and paste it into a Claude chat.', ok ? 'ok' : 'err');
+}
+function aiManApply() {
+  const m = aiState.manual, text = aiState.manualText || '';
+  if (!m) return aiSet('Copy the prompt for a plate first.', 'err');
+  if (review.fitting) return aiSet('Wait until all plates are fitted.', 'err');
+  try {
+    const out = parseAnswerJson(text);
+    if (!out || !['accept', 'needs_human'].includes(out.decision)) throw new Error('The answer has no "decision" field (accept / needs_human). Is it the reply to this prompt?');
+    const {op, proposal} = aiInterpret(m.p, m.payload, out, {model: 'pasted answer'}, performance.now(), 0);
+    aiState.lastPlate = m.p; aiState.manual = null; aiState.manualText = '';
+    aiApplyOp(op);
+    aiSet(`The pasted decisions for plate ${m.p + 1} are applied: ${op.excl.length} exclusion${op.excl.length === 1 ? '' : 's'}, ${op.ign.length} suggestion${op.ign.length === 1 ? '' : 's'} ignored${op.invert.length ? `, ${op.invert.length} inverted` : ''}${op.accept ? ', plate accepted' : ''}${op.needs ? ', flagged for you' : ''}. Use Undo if you disagree.`, 'ok');
+  } catch (e) { aiSet(e.message, 'err'); }
+}
+function aiManualHtml() {
+  const s = aiState, m = s.manual, esc = escapeXml, p = aiCurrentPlate();
+  return `<details class="ai-set" data-aiman ${!s.key.trim() || m ? 'open' : ''}><summary>No API key? Copy &amp; paste instead</summary>
+    <div class="adv-note">The app sends nothing: you copy the prompt for one plate (OD values, fit results, dilutions, standard concentrations; no sample names), paste it into any Claude chat, and paste the JSON reply back. Plate by plate.</div>
+    <div class="adv-btns"><button class="btn btn-secondary btn-sm" data-ai="manCopy" ${s.busy || p == null ? 'disabled' : ''}>Copy prompt for plate ${p == null ? '' : p + 1}</button></div>
+    ${m && s.msg && s.msg.kind === 'err' && /did not allow copying/.test(s.msg.text) ? `<textarea readonly rows="6" style="width:100%;font-size:12px">${esc(m.prompt)}</textarea>` : ''}
+    ${m ? `<label>Claude's reply for plate ${m.p + 1} <textarea data-aifield="manAnswer" rows="6" style="width:100%;font-size:12px" placeholder="Paste the JSON reply here">${esc(s.manualText || '')}</textarea></label>
+    <div class="adv-btns"><button class="btn btn-sm" data-ai="manApply">Apply pasted answer</button></div>` : ''}
+  </details>`;
 }
 async function aiAsk() {
   const p = aiCurrentPlate();
@@ -6049,11 +6125,12 @@ function aiCardHtml() {
   const msg = s.msg ? `<div class="ai-msg ${s.msg.kind}">${esc(s.msg.text)}</div>` : '';
   const ready = !!s.key.trim() && s.consent;
   const setupOpen = !s.key.trim() || !!s.settingsOpen;
-  const hint = !s.key.trim() ? 'Add your API key under “Connection & settings” to start.' : (!s.consent ? 'Tick the consent box to start.' : '');
+  const hint = !s.key.trim() ? 'Add your API key under “Connection & settings” to start, or use “Copy & paste instead”.' : (!s.consent ? 'Tick the consent box to start.' : '');
   return `<div class="ai-head"><b>Review with Claude</b><button class="btn btn-secondary btn-sm" data-ai="close">Close</button></div>
     <div class="ai-body">
       <div class="adv-note" style="margin-top:6px">Claude checks the suggested outliers and poor fits and applies its decisions straight away (Undo reverts them). It accepts clean plates, which you still have to confirm.</div>
       ${aiSettingsHtml(setupOpen, 'data-aiset')}
+      ${aiManualHtml()}
       <label class="ai-check ai-consent"><input type="checkbox" data-aifield="consent" ${s.consent ? 'checked' : ''}> <span>I agree to send OD values, fit results, dilutions and standard concentrations to the Anthropic API. Sample names are not sent.<span class="adv-note" style="display:block">${esc(aiPriceNote(review ? review.numPlates : 0))}</span></span></label>
       <div class="adv-btns">
         <button class="btn btn-black" data-ai="ask" ${s.busy || p == null || !ready ? 'disabled' : ''}>Review plate ${p == null ? '' : p + 1}</button>
@@ -6073,7 +6150,11 @@ document.addEventListener('click', e => {
   if (!b || b.disabled) return;
   switch (b.dataset.ai) {
     case 'open': aiOpenDialog(true); break;
+    case 'manCopy': aiManCopy(); break;
+    case 'manApply': aiManApply(); break;
     case 'convGo': convRun(); break;
+    case 'convCopy': convCopy(); break;
+    case 'convApply': convApplyPasted(); break;
     case 'convUse': convUse(); break;
     case 'convClose': convClose(); break;
     case 'convDownload': if (aiConv && aiConv.result) downloadData(aiConv.result.bytes, aiConv.result.name); break;
@@ -6104,6 +6185,8 @@ document.addEventListener('change', e => {
   if (k === 'key') aiState.key = f.value;
   else if (k === 'remember') aiState.remember = f.checked;
   else if (k === 'consent') aiState.consent = f.checked;
+  else if (k === 'manAnswer') aiState.manualText = f.value;
+  else if (k === 'convAnswer') { if (aiConv) aiConv.text = f.value; }
   else if (k === 'convConsent') { if (aiConv) aiConv.consent = f.checked; }
   else if (k === 'skipAccepted') aiState.skipAccepted = f.checked;
   else if (k === 'model') aiState.model = f.value;
@@ -6113,6 +6196,7 @@ document.addEventListener('change', e => {
     else localStorage.removeItem(AI_KEY_STORE);
   } catch (err) {}
   if (f.closest('#autoAiPanel')) return updateProcessBtn();
+  if (k === 'manAnswer' || k === 'convAnswer') return;
   if (k === 'model' || k === 'consent' || k === 'convConsent' || k === 'key') aiRefresh(); else aiSyncButtons();
   if (k === 'key') updateProcessBtn();
 });

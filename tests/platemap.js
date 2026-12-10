@@ -87,6 +87,23 @@ const blankRefs = p2.subs[0].cols[0];
 check(blankRefs.length === 8 && blankRefs.every(r => r && r.length >= 1), 'plate 2: blank column has wells in every row');
 check(api.batchLabel(['A 1', 'A 2', 'A 3']) === 'A 1–A 3' && api.batchLabel(['X']) === 'X' && api.batchLabel(['S1 d', 'S2 d']) === 'S1–S2', 'batchLabel: first–last, shared trailing word dropped');
 
+// ---- two standards in one plate block: each half uses its own ----
+{
+  const half = (off, tag, date) => region(off, 'x', spec22(date)).slice(2).filter(r => r.length).map(r => r.map(v => typeof v === 'string' && v.startsWith('Standard@') ? v.replace('Standard', 'Standard ' + tag) : v));
+  const two = api.compileMap(api.parsePlateMap(bookOf([['Plate 1'], ...half(0, 'top', 'Sep-25'), ...half(8, 'bottom', 'Nov-24')])));
+  check(two.errors.length === 0 && two.plates[0].subs.length === 6, 'two standards in one block: 3 batches per half, no errors' + (two.errors.length ? ' (' + two.errors.join(' | ') + ')' : ''));
+  const s0 = two.plates[0].subs[0], s3 = two.plates[0].subs[3];
+  check(s0.names[1] === 'EQ1 Sep-25' && s0.cols[11][0][0].r === 0 && s3.names[1] === 'EQ1 Nov-24' && s3.cols[11][0][0].r === 8, 'each half is fitted against the standard in its own rows (top standard A-H, bottom standard I-P)');
+  check(s0.region === 'top' && s3.region === 'bottom' && s0.stdLabel === 'top', 'the standard names label the batches when the block has no title suffix');
+  check(api.mapName('Standard curve') === 'standard' && api.mapName('STD bottom') === 'standard bottom' && api.mapName('standard-A') === 'standard A', 'mapName: "standard <label>" is a named standard');
+  // a lone standard serves all samples, even those in the other half
+  const lone = api.compileMap(api.parsePlateMap(bookOf([['Plate 1'], ...half(0, 'top', 'Sep-25'), ...region(8, 'x', Object.fromEntries(Array.from({length: 22}, (_, c) => [c + 1, 'B' + (c + 1)]))).slice(2).filter(r => r.length)])));
+  check(lone.errors.length === 0 && lone.plates[0].subs.length === 5 && lone.plates[0].subs.every(s => s.cols[11][0][0].r === 0), 'a single standard serves the samples of both halves');
+  // ambiguous: two standards in the same half
+  const amb = api.compileMap(api.parsePlateMap(bookOf([['Plate 1'], ...half(0, 'top', 'Sep-25').map((r, k) => r.map((v, c) => c === 23 ? 'Standard other@' + STD[k] : v))])));
+  check(amb.errors.some(e => /standards/.test(e)), 'ambiguous standards (two in one half) are reported');
+}
+
 // ---- errors ----
 const bad1 = api.compileMap(api.parsePlateMap(bookOf([['Plate 1'], ['A', 'S1@50', 'S1@150', 'S1@450'], ['B', 'S1@1350']])));
 check(bad1.errors.some(e => /4 different doses|3 different doses/.test(e) || /needs 8/.test(e)), 'a series with the wrong number of doses is an error');

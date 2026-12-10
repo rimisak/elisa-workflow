@@ -647,7 +647,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers, OD values, fit results, dilutions and standard concentrations (no sample names) to Anthropic, with your own key and after you tick the consent box. <b>Convert to a plate map with Claude</b> (offered for a workbook the app cannot read) sends that workbook's text, <i>including sample names</i>, and the plate file names, again with your own key and its own consent box. Both can also run without a key: you copy the prompt yourself and paste the reply back, and the app sends nothing. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.102.4 &nbsp;·&nbsp; 10/12/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.102.5 &nbsp;·&nbsp; 10/12/2026</div>
 
 <script>
 'use strict';
@@ -6247,9 +6247,9 @@ const TOUR_STEPS = [
    body: '<p>This tour walks through a complete analysis on built-in sample data (15 synthetic plates, each showing one situation): upload, fitting, review and download.</p><p>It takes about three minutes. Press <kbd>Esc</kbd> to leave at any time.</p>',
    next: 'Load sample data and start'},
   {view: 'setup', enter: tourLoadSample, busy: 'Loading the sample plates…', target: '#csvZone', title: '1 · Plate reader files',
-   body: '<p>One export per plate. BMG, BioTek, Tecan and SpectraMax files are recognised automatically; 384-well plates are split into four 96-well plates.</p><p>The 15 sample plates are loaded here.</p>'},
+   body: '<p>One export per plate. BMG, BioTek, Tecan and SpectraMax files are recognised automatically. A 384-well plate stays one file; the plate map tells the app which wells are which.</p><p>The 15 sample plates are loaded here.</p>'},
   {view: 'setup', target: tourCard('metaZone'), title: '1 · Plate map',
-   body: '<p>Labels every well with its sample and dilution, so any plate layout can be described: the standard and sample dilution series, blanks and replicates.</p><p><b>Download plate map template</b> gives you a blank workbook with a label in every well, which you edit for your own plates. Your own layout? Drop it here and Claude can convert it into a plate map.</p>'},
+   body: '<p>Describes the plate the way you pipetted it: a name and a dilution for every well, laid out like the real plate (rows A–P, columns 1–24 for a 384-well plate). Name the standard <i>standard</i> and empty wells <i>blank</i>; wells with the same name and dilution are averaged as replicates. Different standards on one plate (say top and bottom half)? Call them <i>standard top</i> and <i>standard bottom</i>: each sample uses the standard in its own half.</p><p>For fitting, each plate is grouped into batches of at most 10 samples, each with its standard and blank. <b>Download plate map template</b> gives you a blank 384-well workbook to edit. Your own layout? Drop it here and Claude can convert it for you.</p>'},
   {view: 'setup', target: tourCard('subtractBgChk'), title: '2 · Analysis options',
    body: '<p><b>Review with Claude automatically</b> (off by default) has Claude check every plate right after processing, with your API key.</p><p><b>Background subtraction</b> replaces each well by signal − reference read (here 450 − 570 nm) before anything is fitted.</p><p><b>Detect outliers</b> adds suggestions for points to exclude; nothing is removed until you decide.</p>'},
   {view: 'setup', target: '#processBtn', title: '2 · Process',

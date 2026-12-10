@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Working rules for every change
 
-- **Update the footer on every change.** The page footer in `index.html` (`.page-footer`, near the end of the markup) reads `Kasimir Reich · v<version> · <DD/MM/YYYY>`. Set the date to today's date and bump the version in the same edit. Version scheme: `MAJOR.MINOR.PATCH` — patch for fixes and tweaks, minor for new features, major for breaking changes to the workflow or output layout. Current: v1.99.1
+- **Update the footer on every change.** The page footer in `index.html` (`.page-footer`, near the end of the markup) reads `Kasimir Reich · v<version> · <DD/MM/YYYY>`. Set the date to today's date and bump the version in the same edit. Version scheme: `MAJOR.MINOR.PATCH` — patch for fixes and tweaks, minor for new features, major for breaking changes to the workflow or output layout. Current: v1.99.2
 - **Commit after each edit.** When a change is finished, commit it straight away (small, focused commits; message explains the why). Don't let edits pile up uncommitted.
 
 ## What this is
@@ -149,3 +149,5 @@ Both AI features have a "No API key? Copy & paste instead" card. `manualPrompt(s
 ## Naming (v1.99.1)
 
 The metadata slot is called "Plate map" throughout the UI (card label, drop zone, status, badge, tour, errors); internal names (`metaBytes`, `metaZone`, `parseMetadata`) are unchanged. The sample data's workbook is `Sample_PlateMap.xlsx` (still Names/Dilutions inside).
+
+The plate-map template (`plateMapFromCurrent` with no metadata loaded) starts with the "How to read this sheet" notes (`MAP_NOTES`, now above the unit row and the blocks) and marks every input cell yellow (`TEMPLATE_YELLOW`: the unit and every well of every block; `mapAoa` records them in `aoa.input`, `mapWorkbook(..., yellow)` paints them). Filled-in exports and AI conversions are written without the colour.

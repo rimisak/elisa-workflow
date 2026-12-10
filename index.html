@@ -493,7 +493,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
   </div>
   <div class="toolbar-actions">
     <button class="btn btn-black" id="newAnalysisBtn" onclick="newAnalysis()" title="Clear both files and the current analysis, then start over" disabled>New analysis</button>
-    <button class="btn btn-primary" onclick="downloadPlateMap()" title="Download a blank plate-map workbook (a label in every well: sample id + dilution) to fill in">Download plate-map template</button>
+    <button class="btn btn-primary" onclick="downloadPlateMap()" title="Download a blank plate map workbook (a label in every well: sample id + dilution) to fill in">Download plate map template</button>
   </div>
 </div>
 
@@ -509,7 +509,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
   <div class="drop-zone" id="csvZone" onclick="browseCSV()" ondragover="onDragOver(event,'csvZone')" ondragleave="onDragLeave('csvZone')" ondrop="onDropCSV(event)">
     <div class="drop-zone-icon">📂</div>
     <div class="drop-zone-text" id="csvZoneText">Drop plate files here or click to browse</div>
-    <div class="drop-zone-sub">Tested with BMG Omega CSV exports (one plate per file). BioTek (Gen5), Tecan and SpectraMax (SoftMax Pro) import (.csv, .txt, .xlsx) is experimental, so please check the result. The plate-map workbook is moved to its own slot automatically.</div>
+    <div class="drop-zone-sub">Tested with BMG Omega CSV exports (one plate per file). BioTek (Gen5), Tecan and SpectraMax (SoftMax Pro) import (.csv, .txt, .xlsx) is experimental, so please check the result. The plate map workbook is moved to its own slot automatically.</div>
     <div class="file-list" id="csvFileList"></div>
   </div>
   <div style="margin-top:8px;display:flex;gap:8px;justify-content:flex-end">
@@ -531,7 +531,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
   </div>
   <div style="margin-top:8px;display:flex;gap:8px;align-items:center;justify-content:space-between">
     <div class="num-plates-row">
-      <button class="btn btn-secondary btn-sm" onclick="downloadPlateMap()" title="A picture of the plate(s) with a label in every well (sample id + dilution): edit it to describe any plate layout">Download plate-map template</button>
+      <button class="btn btn-secondary btn-sm" onclick="downloadPlateMap()" title="A picture of the plate(s) with a label in every well (sample id + dilution): edit it to describe any plate layout">Download plate map template</button>
     </div>
     <button class="btn btn-secondary btn-sm" onclick="clearMeta()">Clear</button>
   </div>
@@ -642,7 +642,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers, OD values, fit results, dilutions and standard concentrations (no sample names) to Anthropic, with your own key and after you tick the consent box. <b>Convert to a plate map with Claude</b> (offered for a workbook the app cannot read) sends that workbook's text, <i>including sample names</i>, and the plate file names, again with your own key and its own consent box. Both can also run without a key: you copy the prompt yourself and paste the reply back, and the app sends nothing. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.99.3 &nbsp;·&nbsp; 10/12/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.99.4 &nbsp;·&nbsp; 10/12/2026</div>
 
 <script>
 'use strict';
@@ -1107,7 +1107,7 @@ async function loadMetaBytes(bytes, name, offerAI) {
   if (hasSessionSheet(bytes)) { restoreFromWorkbook(bytes); return; }
   const prob = metaProblem(bytes);
   if (prob) {
-    const ok = offerAI && await uiConfirm(`This workbook cannot be used as a plate map: ${prob}.\n\nClaude can try to read its layout and build a plate-map file from it (needs your own API key; the workbook's text, including sample names, would be sent to Anthropic). Do you want that?`, 'Convert with Claude');
+    const ok = offerAI && await uiConfirm(`This workbook cannot be used as a plate map: ${prob}.\n\nClaude can try to read its layout and build a plate map file from it (needs your own API key; the workbook's text, including sample names, would be sent to Anthropic). Do you want that?`, 'Convert with Claude');
     if (ok) convOffer(bytes, name, prob);
     else if (!offerAI) uiAlert(`The converted file could not be used: ${prob}.`);
     return;
@@ -1252,7 +1252,7 @@ function logError(err, stage) {
   else if (/all fits failed|insufficient|No data/.test(raw))
     hints.push('A curve could not be fitted. Likely causes: wells left empty or not pipetted, a flat curve (no OD change over the dilution series), the dilutions in the plate map not matching the plate, or fit bounds set in the review that exclude the data.');
   else if (/Cannot read prop|undefined|null|is not iterable|reading '/.test(raw) && /plate map/i.test(stage))
-    hints.push('The plate-map workbook does not match the expected layout. It needs either a plate-map sheet (every well labelled name@dose) or the sheets Names (header "Plate" in A1, one row per plate) and Dilutions (values in B2/B3 and B6/B7). Use "Download plate-map template" and fill it in.');
+    hints.push('The plate map workbook does not match the expected layout. It needs either a plate map sheet (every well labelled name@dose) or the sheets Names (header "Plate" in A1, one row per plate) and Dilutions (values in B2/B3 and B6/B7). Use "Download plate map template" and fill it in.');
   else if (/Cannot read prop|undefined|null|is not iterable|reading '/.test(raw))
     hints.push('An input file is missing data this step expects. Check that the CSVs are complete exports (both the 450 nm and the reference-wavelength block) and that the plate map covers every plate (' + (csvFiles ? csvFiles.length : '?') + ' plate(s) loaded).');
   else if (/worker|Worker/.test(raw))
@@ -2138,7 +2138,7 @@ function mapWorkbook(aoa, ncols, yellow) {
   return wb;
 }
 const mapBytes = wb => new Uint8Array(XLSX.write(wb, {bookType: 'xlsx', type: 'array'}));
-// Names-based metadata → plate-map blocks. A 96-well file is one block; a 384-well file is four (its subplates A-D at their
+// Names-based metadata → plate map blocks. A 96-well file is one block; a 384-well file is four (its subplates A-D at their
 // physical wells, interleaved as the 384 mode cuts them), so each keeps its own names and standard. `names` = one 12-name
 // row per 96-well plate (four per 384-well file), `files` = plate file names (for the title rows).
 function mapBlocksFromNames(names, files, is384, seriesST, seriesSA) {
@@ -2154,7 +2154,7 @@ function mapBlocksFromNames(names, files, is384, seriesST, seriesSA) {
   });
   return blocks;
 }
-// A recipe from the AI (see aiConvertMeta) → plate-map sheet rows, reading the real cell values from the source workbook.
+// A recipe from the AI (see aiConvertMeta) → plate map sheet rows, reading the real cell values from the source workbook.
 //   {unit, standard_doses[8], sample_doses[8], plates: [{number, file_name, regions: [{label, sheet, first_row, direction,
 //     first_column, name_ranges[]}]}]}
 // A region's name_ranges are A1 ranges (one column or one row of cells) listing, per plate column starting at first_column,
@@ -2201,7 +2201,7 @@ function buildMapFromRecipe(wb, rc) {
   return {aoa: mapAoa(rc.unit, blocks), blocks, errors};
 }
 
-// Buttons: the current metadata (or a template) as a plate-map file.
+// Buttons: the current metadata (or a template) as a plate map file.
 function plateMapFromCurrent() {
   const nF = csvFiles.length ? new Set(csvFiles.map(f => f.src || f.name.replace(/ · Subplate [A-Z]$/, ''))).size : 0;
   const is384 = document.getElementById('plate384Chk').checked;
@@ -2220,7 +2220,7 @@ function plateMapFromCurrent() {
 // ─── AI CONVERSION OF AN INCOMPATIBLE METADATA WORKBOOK ───────────────────────────────────────────────────────
 // A workbook that is neither a Names/Dilutions file nor a plate map can be handed to Claude, which reads its layout and
 // answers with a small recipe (where each plate's names sit, which doses the series use). buildMapFromRecipe turns the
-// recipe into a plate-map workbook that is read back through the normal path. The recipe holds no names: the names
+// recipe into a plate map workbook that is read back through the normal path. The recipe holds no names: the names
 // are copied from the real cells here, so a wrong guess shows up in the preview instead of in the results.
 // Unlike the review, this sends the workbook's TEXT (sample names included) to Anthropic: own consent box, own wording.
 let aiConv = null;
@@ -2294,7 +2294,7 @@ function convHtml() {
       <div class="adv-note">Check the preview against your own sheet before you use it: Claude read the layout, the names were copied from the cells.</div>`;
   } else {
     const f = convFiles();
-    body = `<div class="adv-note">${esc(c.name)} cannot be used as it is: ${esc(c.reason)}. Claude can read its layout and build a plate-map file from it (you can download the result and reuse it).</div>
+    body = `<div class="adv-note">${esc(c.name)} cannot be used as it is: ${esc(c.reason)}. Claude can read its layout and build a plate map file from it (you can download the result and reuse it).</div>
       ${aiSettingsHtml(!s.key.trim() && !c.manualOpen, 'data-aiset')}
       <label class="ai-check"><input type="checkbox" data-aifield="convConsent" ${c.consent ? 'checked' : ''}> I agree that the <b>text of this workbook, including sample names and dates</b>, and the plate file names (${f.names.length} file${f.names.length === 1 ? '' : 's'}) are sent to Anthropic with my own API key. Plate readings are not sent.</label>
       <div class="adv-note">Price with ${esc(aiModel().label.replace(/ \(.*\)$/, ''))}: roughly a few cents, billed to your API key.</div>
@@ -2552,7 +2552,7 @@ function parseMetadata(bytes) {
   const {fit, fromSheet, fitSource, fitWarnings, universalStd, odLimits} = defaultFitSettings();
   return {names, colors, seriesST, seriesSA, stdStart, stdDil, sampleStart, sampleDil, unit, conDiv, outUnit, fit, fromSheet, fitSource, fitWarnings, universalStd, odLimits, map};
 }
-// parseMetadata for the run: a plate-map workbook carries no Names rows, they come from how the plate files were split
+// parseMetadata for the run: a plate map workbook carries no Names rows, they come from how the plate files were split
 // (csvFiles[i].names, set by compileFiles). Throws when the map has problems.
 function currentMeta() {
   const meta = parseMetadata(metaBytes);
@@ -6105,7 +6105,7 @@ const TOUR_STEPS = [
   {view: 'setup', enter: tourLoadSample, busy: 'Loading the sample plates…', target: '#csvZone', title: '1 · Plate reader files',
    body: '<p>One export per plate. BMG, BioTek, Tecan and SpectraMax files are recognised automatically; 384-well plates are split into four 96-well plates.</p><p>The 15 sample plates are loaded here.</p>'},
   {view: 'setup', target: tourCard('metaZone'), title: '1 · Plate map',
-   body: '<p>Labels every well with its sample and dilution, so any plate layout can be described: the standard and sample dilution series, blanks and replicates.</p><p><b>Download plate-map template</b> gives you a blank workbook with a label in every well, which you edit for your own plates. Workbooks with a Names and a Dilutions sheet can still be dropped here.</p>'},
+   body: '<p>Labels every well with its sample and dilution, so any plate layout can be described: the standard and sample dilution series, blanks and replicates.</p><p><b>Download plate map template</b> gives you a blank workbook with a label in every well, which you edit for your own plates. Workbooks with a Names and a Dilutions sheet can still be dropped here.</p>'},
   {view: 'setup', target: tourCard('subtractBgChk'), title: '2 · Analysis options',
    body: '<p><b>Review with Claude automatically</b> (off by default) has Claude check every plate right after processing, with your API key.</p><p><b>Background subtraction</b> replaces each well by signal − reference read (here 450 − 570 nm) before anything is fitted.</p><p><b>Detect outliers</b> adds suggestions for points to exclude; nothing is removed until you decide.</p>'},
   {view: 'setup', target: '#processBtn', title: '2 · Process',

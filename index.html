@@ -493,7 +493,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
   </div>
   <div class="toolbar-actions">
     <button class="btn btn-black" id="newAnalysisBtn" onclick="newAnalysis()" title="Clear both files and the current analysis, then start over" disabled>New analysis</button>
-    <button class="btn btn-primary" onclick="downloadPlateMap()" title="Download a blank plate map workbook (a label in every well: sample id + dilution) to fill in">Download plate map template</button>
+    <button class="btn btn-primary" onclick="downloadPlateMap()" title="Download a blank plate map workbook (a name and a dose for every well) to fill in">Download plate map template</button>
   </div>
 </div>
 
@@ -527,12 +527,12 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
     <div class="drop-zone meta-drop-zone" id="metaZone" onclick="browseMeta()" ondragover="onDragOver(event,'metaZone')" ondragleave="onDragLeave('metaZone')" ondrop="onDropMeta(event)">
       <div class="drop-zone-icon">📋</div>
       <div class="drop-zone-text" id="metaZoneText">Drop the plate map (.xlsx) here or click to browse</div>
-      <div class="drop-zone-sub">Every well labelled with its sample and dilution (<i>name@dose</i>). Call the standard <b>standard</b> and empty wells <b>blank</b>. Download the template below and edit it. A workbook with a Names and a Dilutions sheet still works.</div>
+      <div class="drop-zone-sub">Every well has a name and its dilution or concentration in a column of its own. Call the standard <b>standard</b> and empty wells <b>blank</b>. Download the template below and edit it. A workbook with a Names and a Dilutions sheet still works.</div>
     </div>
   </div>
   <div style="margin-top:8px;display:flex;gap:8px;align-items:center;justify-content:space-between">
     <div class="num-plates-row">
-      <button class="btn btn-secondary btn-sm" onclick="downloadPlateMap()" title="A picture of the plate(s) with a label in every well (sample id + dilution): edit it to describe any plate layout">Download plate map template</button>
+      <button class="btn btn-secondary btn-sm" onclick="downloadPlateMap()" title="A picture of the plate(s) with a name and a dose for every well: edit it to describe any plate layout">Download plate map template</button>
     </div>
     <button class="btn btn-secondary btn-sm" onclick="clearMeta()">Clear</button>
   </div>
@@ -643,7 +643,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers, OD values, fit results, dilutions and standard concentrations (no sample names) to Anthropic, with your own key and after you tick the consent box. <b>Convert to a plate map with Claude</b> (offered for a workbook the app cannot read) sends that workbook's text, <i>including sample names</i>, and the plate file names, again with your own key and its own consent box. Both can also run without a key: you copy the prompt yourself and paste the reply back, and the app sends nothing. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.99.6 &nbsp;·&nbsp; 10/12/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.100.0 &nbsp;·&nbsp; 10/12/2026</div>
 
 <script>
 'use strict';
@@ -1253,7 +1253,7 @@ function logError(err, stage) {
   else if (/all fits failed|insufficient|No data/.test(raw))
     hints.push('A curve could not be fitted. Likely causes: wells left empty or not pipetted, a flat curve (no OD change over the dilution series), the dilutions in the plate map not matching the plate, or fit bounds set in the review that exclude the data.');
   else if (/Cannot read prop|undefined|null|is not iterable|reading '/.test(raw) && /plate map/i.test(stage))
-    hints.push('The plate map workbook does not match the expected layout. It needs either a plate map sheet (every well labelled name@dose) or the sheets Names (header "Plate" in A1, one row per plate) and Dilutions (values in B2/B3 and B6/B7). Use "Download plate map template" and fill it in.');
+    hints.push('The plate map workbook does not match the expected layout. It needs either a plate map sheet (a name and a dose for every well) or the sheets Names (header "Plate" in A1, one row per plate) and Dilutions (values in B2/B3 and B6/B7). Use "Download plate map template" and fill it in.');
   else if (/Cannot read prop|undefined|null|is not iterable|reading '/.test(raw))
     hints.push('An input file is missing data this step expects. Check that the CSVs are complete exports (both the 450 nm and the reference-wavelength block) and that the plate map covers every plate (' + (csvFiles ? csvFiles.length : '?') + ' plate(s) loaded).');
   else if (/worker|Worker/.test(raw))
@@ -1805,7 +1805,7 @@ let pairOpen = false;   // remembered open state of the "Which plate belongs to�
 
 // ─── PLATE MAP (whole-plate metadata) ─────────────────────────────────────────
 // The second kind of metadata workbook. Instead of Names + Dilutions (one name per well-column, fixed layout) a
-// sheet "Plate map" shows every plate (96 or 384 wells) with a label in EVERY well: "name@dose", i.e. sample id and
+// sheet "Plate map" shows every plate (96 or 384 wells) with a name and a dose in EVERY well (two columns per plate column, or one "name@dose" label), i.e. sample id and
 // dilution (the standard carries its concentration: standard@2000). Rows are labelled A-P in column A; a block starts
 // with a title row "Plate 3" (optionally "Plate 3 top": a region of the plate with its own standard; column B of the
 // title row may hold the plate file's name). The map is compiled at load time into ordinary 96-well plates (at most
@@ -1865,13 +1865,29 @@ function parsePlateMap(wb) {
         && hdr.slice(1).every(v => String(v).trim() === '' || /^\d+$/.test(String(v).trim()))) {
       colNums = hdr.slice(1).map(v => String(v).trim() === '' ? null : Number(v)); j++;
     }
+    // Two columns per plate column ("name" | "dose", the column number merged above them) when a sub-header row says so;
+    // otherwise (older files) one column per plate column with "name@dose" in every well.
+    let paired = false;
+    const sub = rows[j];
+    if (sub && cellStr(j, 0) === '' && sub.slice(1).some(v => String(v).trim() !== '')
+        && sub.slice(1).every(v => String(v).trim() === '' || /^(name|dose|dilution|conc)/i.test(String(v).trim()))) { paired = true; j++; }
     const cells = [];
     let nRows = 0;
     for (; j < rows.length; j++) {
       const lab = cellStr(j, 0).toUpperCase();
       if (!/^[A-P]$/.test(lab)) break;
       const r = MAP_ROWS.indexOf(lab);
-      for (let k = 1; k < rows[j].length; k++) {
+      if (paired) {
+        for (let k = 1; k < rows[j].length; k += 2) {
+          const nm = cellStr(j, k), dz = cellStr(j, k + 1);
+          if (!nm) continue;
+          const hv = colNums ? (colNums[k - 1] != null ? colNums[k - 1] : colNums[k]) : null;   // a merged number sits in the first cell of its pair
+          const c = colNums ? hv : (k + 1) / 2;
+          const w = parseWell(dz ? nm + '@' + dz : nm);
+          if (!w || c === null || c === undefined || c < 1 || c > 24) continue;
+          cells.push({r, c: c - 1, name: w.name, dose: w.dose, bad: w.bad});
+        }
+      } else for (let k = 1; k < rows[j].length; k++) {
         const w = parseWell(rows[j][k]);
         const c = colNums ? colNums[k - 1] : k;
         if (!w || c === null || c === undefined || c < 1 || c > 24) continue;
@@ -2124,9 +2140,9 @@ function mapInfoHtml(meta) {
 // plate row), cells: string[rows][cols]}] plus the explanatory notes under them.
 const MAP_NOTES = [
   'How to read this sheet',
-  'Yellow cells are the ones you fill in: the standard unit and every well of every plate. Anything else is explanation.',
-  'One block per plate region: a row "Plate 1" (column B may hold the plate file\'s name) with the plate rows A, B, C … below it. Number the columns in the row above the first plate row if the block does not start at column 1.',
-  'Every well says what it is: "name@dose", e.g. S1@50 (sample S1, dilution 1:50) or standard@2000 (standard, 2000 in the unit above). Wells with the same name form one series of 8 doses; the doses decide the order, so a series may run in any direction.',
+  'Yellow cells are the ones you fill in: the standard unit and every name and dose cell of every plate. Anything else is explanation.',
+  'One block per plate region: a row "Plate 1" (column B may hold the plate file\'s name) with the plate rows A, B, C … below it. Every plate column has two sheet columns, the well\'s name and its dose; the column number is merged above them.',
+  'Every well has a name and a dose, e.g. S1 and 50 (sample S1, dilution 1:50) or standard and 2000 (standard, 2000 in the unit above). Wells with the same name form one series of 8 doses; the doses decide the order, so a series may run in any direction. The dose column copies and pastes as a whole (a block of 8 doses per series).',
   'Name the standard "standard" and empty wells "blank" (water, buffer and empty work too). Leave unused wells empty.',
   'All sample series share one dilution series and all standard series another (a constant factor per step). Wells with the same name and dose (replicates) are averaged.',
   'A plate is cut into 96-well plates of at most 11 samples + the standard (standard copied into each). Use several blocks for one plate ("Plate 1 top", "Plate 1 bottom") when its parts have their own standard or are different assays; names are only compared inside a block.'
@@ -2134,23 +2150,36 @@ const MAP_NOTES = [
 // Rows: the "How to read this sheet" notes first, then the standard unit, then one block per plate region. aoa.input lists
 // the [row, col] of every cell the user fills in (the unit and every well), for the yellow marking of a template.
 function mapAoa(unit, blocks, notes = MAP_NOTES) {
-  const aoa = [], input = [];
+  const aoa = [], input = [], merges = [];
   if (notes && notes.length) { notes.forEach(t => aoa.push([t])); aoa.push([]); }
   aoa.push(['Standard unit', unit || 'ng/mL']); input.push([aoa.length - 1, 1]);
   aoa.push([]);
   for (const b of blocks) {
     aoa.push([b.title, b.hint || '']);
-    aoa.push(['', ...b.cols]);
-    b.cells.forEach((row, i) => { aoa.push([MAP_ROWS[b.rowOff + i], ...row]); row.forEach((_, k) => input.push([aoa.length - 1, k + 1])); });
+    // Two sheet columns per plate column: the name and the dose; the column number is merged across both.
+    const num = ['']; b.cols.forEach(c => { num.push(c, ''); });
+    merges.push(...b.cols.map((_, k) => ({s: {r: aoa.length, c: 1 + 2 * k}, e: {r: aoa.length, c: 2 + 2 * k}})));
+    aoa.push(num);
+    aoa.push(['', ...b.cols.flatMap(() => ['name', 'dose'])]);
+    b.cells.forEach((row, i) => {
+      const line = [MAP_ROWS[b.rowOff + i]];
+      row.forEach((w, k) => {
+        const at = String(w || '').indexOf('@'), nm = at < 0 ? String(w || '') : w.slice(0, at), d = at < 0 ? '' : w.slice(at + 1);
+        line.push(nm, d !== '' && isFinite(Number(d)) ? Number(d) : d);
+        input.push([aoa.length, 1 + 2 * k], [aoa.length, 2 + 2 * k]);
+      });
+      aoa.push(line);
+    });
     aoa.push([]);
   }
-  aoa.input = input;
+  aoa.input = input; aoa.merges = merges;
   return aoa;
 }
 // yellow: mark the input cells (a blank template); a filled-in file (a conversion, an export) stays plain.
 function mapWorkbook(aoa, ncols, yellow) {
   const wb = XLSX.utils.book_new(), ws = XLSX.utils.aoa_to_sheet(aoa);
-  ws['!cols'] = [{wch: 16}, ...Array(ncols || 24).fill({wch: 17})];
+  ws['!cols'] = [{wch: 16}, ...Array.from({length: (ncols || 24) * 2}, (_, i) => ({wch: i % 2 ? 9 : 17}))];
+  if (aoa.merges && aoa.merges.length) ws['!merges'] = aoa.merges;
   if (yellow) {
     const st = {fill: {patternType: 'solid', fgColor: {rgb: TEMPLATE_YELLOW}}};
     for (const [r, c] of aoa.input || []) { const a = XLSX.utils.encode_cell({r, c}); if (!ws[a]) ws[a] = {t: 's', v: ''}; ws[a].s = st; }

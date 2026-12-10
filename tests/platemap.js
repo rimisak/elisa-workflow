@@ -188,7 +188,8 @@ const rt = (n384) => {
   const bad = api.buildMapFromRecipe(src, {...rc, sample_doses: [1, 2, 3]});
   check(bad.errors.some(e => /sample doses/.test(e)), 'recipe: wrong dose list is an error');
   const up = api.buildMapFromRecipe(src, {...rc, plates: [{number: 1, regions: [{...rc.plates[0].regions[0], direction: 'up'}]}]});
-  check(up.aoa.flat().includes('M1 Sep-25-2026@109350'), 'recipe: direction "up" reverses the doses');
+  check(up.aoa.some(r => r.some((v, k) => v === 'M1 Sep-25-2026' && r[k + 1] === 109350)), 'recipe: direction "up" reverses the doses (name and dose in separate cells)');
+  check(up.aoa.merges.length > 0 && up.aoa.some(r => r.includes('dose')), 'writer: dose columns with a merged column number above each pair');
 }
 
 console.log(failed ? `\n${failed} check(s) FAILED` : '\nall checks passed');

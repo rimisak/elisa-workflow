@@ -512,7 +512,8 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
     <div class="drop-zone-sub">Tested with BMG Omega CSV exports (one plate per file). BioTek (Gen5), Tecan and SpectraMax (SoftMax Pro) import (.csv, .txt, .xlsx) is experimental, so please check the result. The plate map workbook is moved to its own slot automatically.</div>
     <div class="file-list" id="csvFileList"></div>
   </div>
-  <div style="margin-top:8px;display:flex;gap:8px;justify-content:flex-end">
+  <div style="margin-top:8px;display:flex;gap:8px;justify-content:space-between">
+    <button class="btn btn-secondary btn-sm" onclick="createCsvTemplate()">Download Plate CSV Template File</button>
     <button class="btn btn-secondary btn-sm" onclick="clearCSV()">Clear</button>
   </div>
   <input type="file" id="csvInput" accept=".csv,.txt,.tsv,.xlsx,.xls" multiple style="display:none" onchange="onCSVInputChange()">
@@ -642,7 +643,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers, OD values, fit results, dilutions and standard concentrations (no sample names) to Anthropic, with your own key and after you tick the consent box. <b>Convert to a plate map with Claude</b> (offered for a workbook the app cannot read) sends that workbook's text, <i>including sample names</i>, and the plate file names, again with your own key and its own consent box. Both can also run without a key: you copy the prompt yourself and paste the reply back, and the app sends nothing. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.99.4 &nbsp;·&nbsp; 10/12/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.99.5 &nbsp;·&nbsp; 10/12/2026</div>
 
 <script>
 'use strict';
@@ -1304,6 +1305,29 @@ function downloadData(data, filename) {
 }
 
 // ─── NAMES-STYLE METADATA WORKBOOK (sample data) ─────────────────────────────────────────────────
+// Blank plate-reader CSV in the layout the app reads: 29 lines — two free-text metadata lines, an ID
+// row, a 450 nm block (rows A–H × columns 1–12) and a 570 nm block 12 lines below. Wells are left empty.
+function createCsvTemplate() {
+  const block = () => 'ABCDEFGH'.split('').map(row => row + ','.repeat(12));
+  const cols = ',1,2,3,4,5,6,7,8,9,10,11,12,';
+  const lines = [
+    'Here more Metadata can be added...',
+    '(for example user, instrument, date; these two lines are not used by the app)',
+    '',
+    'ID1: assay_platenumber,ID2: date,ID3: experiment,',
+    'Absorbance',
+    '',
+    '1. Raw Data (450 1)',
+    '',
+    cols, ...block(),
+    '',
+    '2. Raw Data (570 2)',
+    '',
+    cols, ...block()
+  ];
+  downloadData(lines.join('\r\n') + '\r\n', 'Plate_template.csv');
+}
+
 // Fill of the cells the template asks you to fill in. Not a sample colour: parseMetadata ignores exactly this value.
 const TEMPLATE_YELLOW = 'FFF3B0';
 function buildTemplateWorkbook(numPlates, plateLabel = p => `plate ${p+1}`) {

@@ -1,0 +1,195 @@
+// Plate-map checks: `node tests/platemap.js`. Synthetic plates only (no lab data in the repo).
+// Cuts the pure functions out of index.html by name (as tests/run.js does) and the inlined xlsx library out of its
+// <script> tag, then builds plate maps as workbooks and checks parsing, compilation, pairing and the data split.
+const fs = require('fs');
+const path = require('path');
+const lines = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8').split('\n');
+const first = lines.findIndex(l => l.startsWith('<script>'));
+const firstEnd = lines.findIndex((l, k) => k >= first && l.includes('</script>'));
+const xlsxSrc = lines.slice(first, firstEnd + 1).join('\n').replace(/^<script>/, '').replace(/<\/script>\s*$/, '');
+const XLSX = (() => { const m = {exports: {}}; new Function('module', 'exports', 'window', 'self', xlsxSrc )(m, m.exports, undefined, undefined); return m.exports; })();
+const i0 = lines.findIndex((l, k) => k > 600 && l.trim() === '<script>');
+const i1 = lines.findIndex((l, k) => k > i0 && l.trim() === '</script>');
+const appJs = lines.slice(i0 + 1, i1).join('\n');
+function grab(name) {
+  const c = appJs.match(new RegExp(`^const ${name} *=[\\s\\S]*?;[ \\t]*$`, 'm'));
+  if (c) return c[0];
+  const i = appJs.search(new RegExp(`^(async )?function\\*? ${name}\\(`, 'm'));
+  if (i < 0) throw new Error('not found: ' + name);
+  let depth = 0, k = appJs.indexOf('{', i), str = null;
+  for (; k < appJs.length; k++) {
+    const ch = appJs[k];
+    if (str) { if (ch === '\\') k++; else if (ch === str) str = null; continue; }
+    if (ch === '"' || ch === "'" || ch === '`') { str = ch; continue; }
+    if (ch === '/' && appJs[k + 1] === '/') { k = appJs.indexOf('\n', k); continue; }
+    if (ch === '{') depth++;
+    else if (ch === '}' && --depth === 0) break;
+  }
+  return appJs.slice(i, k + 1);
+}
+const names = ['MAP_SHEETS', 'MAP_ROWS', 'SUB_LETTERS', 'mapSheetOf', 'mapOpts', 'mapName', 'parseDose', 'parseWell', 'parsePlateMap', 'sameLadder', 'fmtDose',
+  'regionSeries', 'planRegion', 'compileMap', 'pairMapPlates', 'buildSubBlocks', 'isIdentitySub', 'compileFiles',
+  'SUBPLATES', 'subplateOf384', 'split384Text', 'mapAoa', 'mapWorkbook', 'mapBlocksFromNames', 'buildMapFromRecipe', 'MAP_NOTES',
+  'detectReader', 'splitReaderLine', 'readerNumber', 'pickDelimiter', 'blockWavelength', 'parseReaderText', 'readerToCanonicalText', 'normalizePlateText', 'parse384Blocks'];
+const api = new Function('XLSX', names.map(grab).join('\n') + `\nreturn {${names.join(',')}};`)(XLSX);
+
+let failed = 0;
+const check = (ok, msg) => { console.log((ok ? 'ok   ' : 'FAIL ') + msg); if (!ok) failed++; };
+const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+// ---- cells ----
+check(eq(api.parseWell('EQ1 Sep-25@50'), {name: 'EQ1 Sep-25', dose: 50, bad: null}), 'name@dose');
+check(api.parseWell('S1 1:150').dose === 150 && api.parseWell('S1 1:150').name === 'S1', 'name 1:dose');
+check(api.parseWell('S1 (1/450)').dose === 450, 'name (1/dose)');
+check(api.parseWell('Standard@0,64').dose === 0.64 && api.parseWell('Standard@0,64').name === 'standard', 'standard, decimal comma');
+check(api.parseWell('water').name === 'blank' && api.parseWell('water').dose === null, 'water is a blank');
+check(api.parseWell('S1@abc').bad === 'abc', 'bad dose is reported');
+check(api.parseWell('  ') === null && api.parseWell(undefined) === null, 'empty cell');
+
+// ---- a 384 plate like the lab's: columns 1-22 samples, 23 water, 24 standard; top (A-H) and bottom (I-P) regions ----
+const STD = Array.from({length: 8}, (_, i) => 2000 / Math.pow(5, i)), SMP = Array.from({length: 8}, (_, i) => 50 * Math.pow(3, i));
+function region(rowOff, label, spec) {   // spec: col (1-24) → name ('' = empty); standard columns listed in spec.std
+  const rows = [];
+  for (let i = 0; i < 8; i++) {
+    const row = [MAP_ROWS[rowOff + i]];
+    for (let c = 1; c <= 24; c++) {
+      const n = spec[c];
+      row.push(!n ? '' : n === 'Standard' ? `Standard@${STD[i]}` : n === 'water' ? 'water' : `${n}@${SMP[i]}`);
+    }
+    rows.push(row);
+  }
+  return [[label, ''], ['', ...Array.from({length: 24}, (_, i) => i + 1)], ...rows, []];
+}
+const MAP_ROWS = 'ABCDEFGHIJKLMNOP';
+const spec22 = date => { const s = {}; for (let c = 1; c <= 22; c++) s[c] = `EQ${c} ${date}`; s[23] = 'water'; s[24] = 'Standard'; return s; };
+function bookOf(aoa) { const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), 'Plate map'); return wb; }
+const aoa1 = [['Standard unit', 'ng/mL'], [], ...region(0, 'P1 top', spec22('Sep-25')), ...region(8, 'P1 bottom', spec22('Nov-24'))];
+// plate 2: 16 samples, two standard columns (22, 24) as replicates, water in 17-21 and 23
+const spec16 = () => { const s = {}; for (let c = 1; c <= 16; c++) s[c] = `DL${c}`; for (const c of [17, 18, 19, 20, 21, 23]) s[c] = 'water'; s[22] = 'Standard'; s[24] = 'Standard'; return s; };
+const aoa2 = [...region(0, 'P2 top', spec16()), ...region(8, 'P2 bottom', spec16())];
+const wb = bookOf([...aoa1, ...aoa2]);
+const pm = api.parsePlateMap(wb);
+check(pm.unit === 'ng/mL' && pm.plates.length === 2 && pm.plates[0].regions.length === 2 && pm.plates[0].regions[0].label === 'top', 'parsePlateMap: unit, 2 plates, 2 regions each, label "top"');
+check(pm.plates[0].regions[0].cells.length === 24 * 8, 'parsePlateMap: every labelled well is read');
+const cm = api.compileMap(pm);
+check(cm.errors.length === 0, 'compileMap: no errors' + (cm.errors.length ? ' (' + cm.errors.join(' | ') + ')' : ''));
+check(eq(cm.ladders.std, STD) && eq(cm.ladders.smp, SMP), 'ladders: standard 2000 ÷5, samples 1:50 ×3');
+const p1 = cm.plates[0];
+check(p1.size === 384 && p1.subs.length === 4, 'plate 1: 384-well, 22 samples per region fit 2 subplates each (4 in all)');
+check(p1.subs.every(s => s.nSamples === 11 && s.names[11] === 'standard' && !s.blank), 'plate 1: 11 samples + standard per subplate, blank left out (no room)');
+check(p1.notes.some(n => /blank wells are left out/.test(n)), 'plate 1: says why the blank is left out');
+check(p1.subs[0].names[0] === 'EQ1 Sep-25' && p1.subs[1].names[0] === 'EQ12 Sep-25' && p1.subs[2].names[0] === 'EQ1 Nov-24', 'plate 1: names and region order (same sample on two dates stays two series)');
+check(p1.subs[0].letter === 'A' && p1.subs[3].letter === 'D' && p1.subs[2].region === 'bottom', 'plate 1: letters A-D, regions kept');
+const p2 = cm.plates[1];
+check(p2.subs.length === 4 && p2.subs.every(s => s.nSamples === 8 && s.blank && s.names[0] === 'blank'), 'plate 2: 16 samples + blank + standard → 2 balanced subplates (8 + 8) per region, blank kept');
+check(p2.notes.some(n => /2 wells per dose are averaged/.test(n)), 'plate 2: standard replicates reported');
+const blankRefs = p2.subs[0].cols[0];
+check(blankRefs.length === 8 && blankRefs.every(r => r && r.length >= 1), 'plate 2: blank column has wells in every row');
+api.mapOpts.blankAll = true;
+check(api.compileMap(pm).plates[0].subs.length === 6, 'blankAll: plate 1 needs 6 subplates (3 per region)');
+api.mapOpts.blankAll = false;
+
+// ---- errors ----
+const bad1 = api.compileMap(api.parsePlateMap(bookOf([['Plate 1'], ['A', 'S1@50', 'S1@150', 'S1@450'], ['B', 'S1@1350']])));
+check(bad1.errors.some(e => /4 different doses|3 different doses/.test(e) || /needs 8/.test(e)), 'a series with the wrong number of doses is an error');
+const mismatch = [['Plate 1'], ...Array.from({length: 8}, (_, i) => ['ABCDEFGH'[i], `X@${50 * Math.pow(3, i)}`, `Y@${100 * Math.pow(3, i)}`])];
+check(api.compileMap(api.parsePlateMap(bookOf(mismatch))).errors.some(e => /other doses/.test(e)), 'two sample series with different dose ladders are an error');
+const irregular = [['Plate 1'], ...Array.from({length: 8}, (_, i) => ['ABCDEFGH'[i], `X@${[50, 150, 450, 800, 4050, 12150, 36450, 109350][i]}`])];
+check(api.compileMap(api.parsePlateMap(bookOf(irregular))).errors.some(e => /regular dilution series/.test(e)), 'a dilution series that is not geometric is an error');
+const noDose = [['Plate 1'], ...Array.from({length: 8}, (_, i) => ['ABCDEFGH'[i], 'X', i === 0 ? 'Standard' : 'Standard'])];
+check(api.compileMap(api.parsePlateMap(bookOf(noDose))).errors.length === 0, 'wells without doses are fine when a series has 8 wells (reading order)');
+check(api.parsePlateMap(bookOf([['Plate 1'], ['A', '', '']])) .plates.length === 0, 'an empty block is not a plate');
+
+// ---- series direction: doses decide, not the physical order ----
+const up = [['Plate 1'], ...Array.from({length: 8}, (_, i) => ['ABCDEFGH'[i], `X@${SMP[7 - i]}`, `Standard@${STD[7 - i]}`])];
+const cu = api.compileMap(api.parsePlateMap(bookOf(up)));
+check(cu.errors.length === 0 && cu.plates[0].subs[0].cols[0][0][0].r === 7 && cu.plates[0].subs[0].cols[11][0][0].r === 7, 'a series pipetted H→A is put back in dose order');
+
+// ---- the data: a synthetic BMG-style 384 export, cut by the map ----
+const val = (r, c) => (r * 24 + c + 1) / 1000;   // 450 nm: well id
+function csv384(id3) {
+  const blk = (title, f) => [title, '', ',' + Array.from({length: 24}, (_, i) => i + 1).join(',') + ',', ...Array.from({length: 16}, (_, r) => MAP_ROWS[r] + ',' + Array.from({length: 24}, (_, c) => f(r, c)).join(','))];
+  return ['User: USER', 'Test name: x', '', `ID1: file,ID2: 1,ID3: ${id3},`, 'Absorbance', '', ...blk('1. Raw Data (450 1)', val), '', ...blk('2. Raw Data (570 2)', () => 0.04), ''].join('\r\n');
+}
+const items = [{name: 'b.CSV', text: csv384('IV4_p2'), is384: true}, {name: 'a.CSV', text: csv384('IV4_p1'), is384: true}];
+const plain = it => [{name: it.name, text: '', reader: 'x', warnings: []}];
+const res = api.compileFiles(items, cm, plain);
+check(res.length === 8, 'compileFiles: two 384 files → 8 plates');
+check(res[0].src === 'a.CSV' && res[0].how === 'plate number in the file' && res[4].src === 'b.CSV', 'files are paired by the plate number in the ID3 line and put in map order');
+check(res[0].name === 'a.CSV · top · Subplate A' && res[3].name === 'a.CSV · bottom · Subplate D', 'subplate names carry region and letter');
+const g0 = api.parseReaderText(res[0].text, 'x').blocks[0].rows;   // subplate A of plate 1: samples EQ1..EQ11 (cols 1-11), standard last (col 24)
+check(Math.abs(g0[0][0] - val(0, 0)) < 1e-9 && Math.abs(g0[3][2] - val(3, 2)) < 1e-9 && Math.abs(g0[7][10] - val(7, 10)) < 1e-9, 'subplate A: sample columns hold their source wells (A1, D3, H11)');
+check(Math.abs(g0[0][11] - val(0, 23)) < 1e-9 && Math.abs(g0[7][11] - val(7, 23)) < 1e-9, 'subplate A: standard column is source column 24');
+const g1 = api.parseReaderText(res[1].text, 'x').blocks[0].rows;
+check(Math.abs(g1[0][0] - val(0, 11)) < 1e-9 && Math.abs(g1[0][11] - val(0, 23)) < 1e-9, 'subplate B: starts at source column 12 and gets its own copy of the standard');
+const g2 = api.parseReaderText(res[2].text, 'x').blocks[0].rows;
+check(Math.abs(g2[0][0] - val(8, 0)) < 1e-9 && Math.abs(g2[7][11] - val(15, 23)) < 1e-9, 'bottom region reads rows I-P');
+const r2a = api.compileFiles(items, cm, plain)[4], g4 = api.parseReaderText(r2a.text, 'x').blocks[0].rows;   // plate 2 subplate A: blank, DL1-DL8, standard = mean of cols 22 and 24
+check(r2a.names[0] === 'blank' && r2a.names[1] === 'DL1' && r2a.names[11] === 'standard', 'plate 2: names row (blank, DL1…, standard)');
+check(Math.abs(g4[0][11] - (val(0, 21) + val(0, 23)) / 2) < 1e-4 && Math.abs(g4[5][11] - (val(5, 21) + val(5, 23)) / 2) < 1e-4, 'plate 2: duplicate standard columns are averaged');
+const blankMean = [16, 17, 18, 19, 20, 22].reduce((s, c) => s + val(2, c), 0) / 6;
+check(Math.abs(g4[2][0] - blankMean) < 1e-4, 'plate 2: blank column = mean of the water wells in that row');
+
+// pairing by order when the files carry no plate number
+const noIds = [{name: 'z.CSV', text: csv384('x'), is384: true}, {name: 'y.CSV', text: csv384('x'), is384: true}];
+check(api.pairMapPlates(cm, noIds).how === 'order' && eq(api.pairMapPlates(cm, noIds).pairs, [0, 1]), 'pairing falls back to file order');
+// pairing by the file name in the title row
+const hinted = api.compileMap(api.parsePlateMap(bookOf([['Plate 1', 'second.CSV'], ...region(0, 'x', spec22('d')).slice(1), ['Plate 2', 'first.CSV'], ...region(0, 'x', spec22('d')).slice(1)])));
+check(eq(api.pairMapPlates(hinted, [{name: 'first.CSV', text: ''}, {name: 'second.CSV', text: ''}]).pairs, [1, 0]), 'pairing by the file name in the title row');
+
+// a 96-well plate whose map is the usual layout passes through untouched
+const usual = [['Plate 1'], ...Array.from({length: 8}, (_, i) => ['ABCDEFGH'[i], 'blank', ...Array.from({length: 10}, (_, c) => `S${c + 1}@${SMP[i]}`), `standard@${STD[i]}`])];
+const cu96 = api.compileMap(api.parsePlateMap(bookOf(usual)));
+check(cu96.errors.length === 0 && cu96.plates[0].size === 96 && cu96.plates[0].subs.length === 1 && api.isIdentitySub(cu96.plates[0].subs[0]), 'the usual 96-well layout is recognised as identity');
+const csv96 = ['', '', '', 'ID1: keep me,ID2: x,ID3: y,', 'Absorbance', '', '1. Raw Data (450 1)', '', ',1,2,3,4,5,6,7,8,9,10,11,12,',
+  ...Array.from({length: 8}, (_, r) => 'ABCDEFGH'[r] + ',' + Array.from({length: 12}, (_, c) => 0.1 + r * 0.01 + c * 0.001).join(',')), '', '2. Raw Data (570 2)', '', ',1,2,3,4,5,6,7,8,9,10,11,12,',
+  ...Array.from({length: 8}, (_, r) => 'ABCDEFGH'[r] + ',' + Array(12).fill(0.04).join(',')), ''].join('\r\n');
+const r96 = api.compileFiles([{name: 'p.CSV', text: csv96, is384: false}], cu96, plain);
+check(r96.length === 1 && r96[0].name === 'p.CSV' && /ID1: keep me/.test(r96[0].text) && r96[0].names[1] === 'S1', '96-well identity plate keeps its file, IDs and name');
+check(api.compileFiles([{name: 'p.CSV', text: csv96, is384: false}], cm, plain)[0].warnings.some(w => /384-well plate/.test(w)) , 'a 96-well file against a 384 map falls back with a warning');
+
+// ---- export of ordinary Names metadata as a plate map reproduces the standard cut byte for byte ----
+const rt = (n384) => {
+  const files = ['one.CSV', 'two.CSV'], per = n384 ? 4 : 1;
+  const nm = Array.from({length: 2 * per}, (_, k) => ['blank', ...Array.from({length: 10}, (_, j) => `k${k}s${j}`), 'standard']);
+  const blocks = api.mapBlocksFromNames(nm, files, n384, STD, SMP);
+  const wb = api.mapWorkbook(api.mapAoa('ng/mL', blocks), 24);
+  const back = XLSX.read(XLSX.write(wb, {bookType: 'xlsx', type: 'array'}), {type: 'array'});   // through a real xlsx file
+  const cmx = api.compileMap(api.parsePlateMap(back));
+  const its = n384 ? [{name: 'two.CSV', text: csv384('x'), is384: true}, {name: 'one.CSV', text: csv384('y'), is384: true}] : [{name: 'two.CSV', text: csv96, is384: false}, {name: 'one.CSV', text: csv96, is384: false}];
+  const mine = api.compileFiles(its, cmx, plain);
+  return {cmx, mine, its, nm};
+};
+{
+  const r = rt(true);
+  check(r.cmx.errors.length === 0 && r.cmx.plates.length === 2 && r.cmx.plates.every(p => p.size === 384 && p.subs.length === 4), 'export (384): 2 plates × 4 subplates, no errors');
+  const std0 = api.split384Text(r.its[1].text, 'one.CSV');   // map order: one.CSV first (paired by the file name in the title row)
+  check(r.mine.length === 8 && r.mine.slice(0, 4).every((m, s) => m.text === std0[s].text && m.name === std0[s].name), 'export (384): the standard interleaved cut and the exported map give identical plate files');
+  check(r.mine[0].names.join() === r.nm[0].join() && r.mine[5].names.join() === r.nm[5].join(), 'export (384): names rows come back as written');
+  const q = rt(false);
+  check(q.mine.length === 2 && q.mine[0].name === 'one.CSV' && q.mine[0].text === q.its[1].text, 'export (96): the plate file passes through untouched');
+}
+
+// ---- recipe → map (what the AI returns), reading the real cells ----
+{
+  const aoa = Array.from({length: 30}, () => Array(10).fill(''));
+  aoa[1][1] = 'P1 top'; aoa[1][4] = 'P1 bottom';
+  for (let k = 0; k < 24; k++) { aoa[3 + k][1] = k === 23 ? 'Standard' : k === 22 ? 'water' : `M${k + 1}`; aoa[3 + k][2] = k >= 22 ? '' : 'Sep-25-2026'; aoa[3 + k][4] = k === 23 ? 'Standard' : k === 22 ? 'water' : `M${k + 1}`; aoa[3 + k][5] = k >= 22 ? '' : 'Nov-24-2026'; }
+  const src = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(src, XLSX.utils.aoa_to_sheet(aoa), 'Sheet1');
+  const rc = {unit: 'ng/mL', standard_doses: STD, sample_doses: SMP, plates: [{number: 1, file_name: 'one.CSV', regions: [
+    {label: 'top', sheet: 'Sheet1', first_row: 'A', direction: 'down', first_column: 1, name_ranges: ['B4:B27', 'C4:C27']},
+    {label: 'bottom', sheet: 'Sheet1', first_row: 'I', direction: 'down', first_column: 1, name_ranges: ['E4:E27', 'F4:F27']}]}]};
+  const out = api.buildMapFromRecipe(src, rc);
+  check(out.errors.length === 0, 'recipe: no errors' + (out.errors.length ? ' (' + out.errors.join(' | ') + ')' : ''));
+  const back = XLSX.read(XLSX.write(api.mapWorkbook(out.aoa, 24), {bookType: 'xlsx', type: 'array'}), {type: 'array'});
+  const c2 = api.compileMap(api.parsePlateMap(back));
+  check(c2.errors.length === 0 && c2.plates[0].subs.length === 4 && c2.plates[0].subs[0].names[0] === 'M1 Sep-25-2026' && c2.plates[0].subs[2].names[0] === 'M1 Nov-24-2026', 'recipe: names are the cell texts joined (id + date), region by region');
+  check(c2.plates[0].subs[0].names[11] === 'standard' && c2.plates[0].hint === 'one.CSV', 'recipe: standard recognised, file name kept as hint');
+  const bad = api.buildMapFromRecipe(src, {...rc, sample_doses: [1, 2, 3]});
+  check(bad.errors.some(e => /sample doses/.test(e)), 'recipe: wrong dose list is an error');
+  const up = api.buildMapFromRecipe(src, {...rc, plates: [{number: 1, regions: [{...rc.plates[0].regions[0], direction: 'up'}]}]});
+  check(up.aoa.flat().includes('M1 Sep-25-2026@109350'), 'recipe: direction "up" reverses the doses');
+}
+
+console.log(failed ? `\n${failed} check(s) FAILED` : '\nall checks passed');
+process.exit(failed ? 1 : 0);

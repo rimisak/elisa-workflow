@@ -528,12 +528,13 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
     <div class="drop-zone meta-drop-zone" id="metaZone" onclick="browseMeta()" ondragover="onDragOver(event,'metaZone')" ondragleave="onDragLeave('metaZone')" ondrop="onDropMeta(event)">
       <div class="drop-zone-icon">📋</div>
       <div class="drop-zone-text" id="metaZoneText">Drop MetaData.xlsx here or click to browse</div>
-      <div class="drop-zone-sub">Contains sample names and dilution parameters. Call your standard column <b>standard</b> and empty wells <b>blank</b>.</div>
+      <div class="drop-zone-sub">Contains sample names and dilution parameters. Call your standard column <b>standard</b> and empty wells <b>blank</b>. Odd plate layout? Use a <b>plate-map</b> workbook instead (every well labelled <i>name@dose</i>): download one below and edit it.</div>
     </div>
   </div>
   <div style="margin-top:8px;display:flex;gap:8px;align-items:center;justify-content:space-between">
     <div class="num-plates-row">
       <button class="btn btn-secondary btn-sm" onclick="createTemplate()">Download Metadata Template File</button>
+      <button class="btn btn-secondary btn-sm" onclick="downloadPlateMap()" title="The same metadata as a picture of the plate(s) with a label in every well (sample id + dilution): edit it to describe any plate layout">Download as plate-map file</button>
     </div>
     <button class="btn btn-secondary btn-sm" onclick="clearMeta()">Clear</button>
   </div>
@@ -643,8 +644,8 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 </div>
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
-<div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers, OD values, fit results, dilutions and standard concentrations (no sample names) to Anthropic, with your own key and after you tick the consent box. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.95.1 &nbsp;·&nbsp; 01/12/2026</div>
+<div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers, OD values, fit results, dilutions and standard concentrations (no sample names) to Anthropic, with your own key and after you tick the consent box. <b>Convert the metadata with Claude</b> (offered for a workbook the app cannot read) sends that workbook's text, <i>including sample names</i>, and the plate file names, again with your own key and its own consent box. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.96.0 &nbsp;·&nbsp; 10/12/2026</div>
 
 <script>
 'use strict';
@@ -976,9 +977,27 @@ function onDropCSV(e) {
 // layout here, so the rest of the app only ever sees one format. An Excel file that is really the
 // metadata workbook (it has a Names sheet) is moved to the Metadata slot instead.
 let lastPlateFiles = [];  // File objects as dropped, so toggling 384-well mode can re-read them
+let plateLoadGen = 0;   // a newer load (e.g. the metadata arriving) makes an older, still reading one give up
+// The compiled plate map of the loaded metadata workbook (null when it is a Names workbook or there is none).
+let mapCache = null;
+function getMapState() {
+  if (!metaBytes) return null;
+  const key = mapOpts.blankAll ? 1 : 0;
+  if (mapCache && mapCache.bytes === metaBytes && mapCache.key === key) return mapCache.state;
+  let state = null;
+  try { state = parseMetadata(metaBytes).map; } catch (e) { state = null; }
+  mapCache = {bytes: metaBytes, key, state};
+  return state;
+}
+// Read the dropped plate files again (a plate map was loaded, removed or changed: it decides how plates are split).
+function resplitPlates() {
+  if (lastPlateFiles.length) loadCSVFiles(lastPlateFiles, document.getElementById('plate384Chk').checked);
+  else if (csvFiles.some(f => f.mapPlate !== undefined)) uiAlert('The plate files restored from the last visit were cut with the previous plate map. Drop the plate files again so the new map can be applied.');
+}
 async function loadCSVFiles(files, force) {  // force: true/false from the 384 toggle, undefined = auto-detect per file
   if (!files.length) return;
   lastPlateFiles = files;
+  const gen = ++plateLoadGen, cm = getMapState(), pending = [];
   let any384 = false;
   const results = [], problems = [];
   let metaFile = null;
@@ -993,7 +1012,14 @@ async function loadCSVFiles(files, force) {  // force: true/false from the 384 t
       } else {
         text = await f.text();
       }
-      if (force === undefined ? parse384Blocks(text).blocks.length > 0 : force) {
+      const is384 = force === undefined ? parse384Blocks(text).blocks.length > 0 : force;
+      if (cm) {   // a plate map decides how the plates are cut: done below, once every file is known
+        if (!is384 && /(^|[,;\t])12[,;\t]13[,;\t]14[,;\t]/m.test(text)) throw new Error('this looks like a 384-well plate: switch on "384-well plates" under the file zone');
+        if (is384) any384 = true;
+        pending.push({name: f.name, text, is384});
+        continue;
+      }
+      if (is384) {
         any384 = true;
         for (const s of split384Text(text, f.name)) results.push({ name: s.name, text: s.text, reader: s.reader, warnings: s.warnings });
         continue;
@@ -1004,12 +1030,20 @@ async function loadCSVFiles(files, force) {  // force: true/false from the 384 t
       problems.push(`${f.name}: ${err.message}`);
     }
   }
+  const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+  if (cm && pending.length) {
+    pending.sort(byName);
+    const plain = it => it.is384 ? split384Text(it.text, it.name).map(x => ({name: x.name, text: x.text, reader: x.reader, warnings: x.warnings}))
+                                 : [{name: it.name, ...(({text, reader, warnings}) => ({text, reader, warnings}))(normalizePlateText(it.text, it.name))}];
+    try { results.push(...compileFiles(pending, cm, plain)); } catch (err) { problems.push(err.message); }
+  }
+  if (gen !== plateLoadGen) return;
   if (problems.length) uiAlert('Could not read:\n' + problems.join('\n'));
   if (metaFile) loadMetaFile(metaFile);
   if (!results.length) return;
   document.getElementById('plate384Chk').checked = any384;
   render384Pattern();
-  csvFiles = results.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
+  csvFiles = cm ? results : results.sort(byName);
   storeSet('csvFiles', csvFiles);
   staleSession();
   showCSVState();
@@ -1070,16 +1104,35 @@ function onDropMeta(e) {
 }
 function loadMetaFile(f) {
   const r = new FileReader();
-  r.onload = ev => {
-    const bytes = new Uint8Array(ev.target.result);
-    if (hasSessionSheet(bytes)) { restoreFromWorkbook(bytes); return; }
-    metaBytes = bytes;
-    metaName  = f.name;
-    storeSet('meta', {name: metaName, bytes: metaBytes});
-    staleSession();
-    showMetaState();
-  };
+  r.onload = ev => loadMetaBytes(new Uint8Array(ev.target.result), f.name, true);
   r.readAsArrayBuffer(f);
+}
+async function loadMetaBytes(bytes, name, offerAI) {
+  if (hasSessionSheet(bytes)) { restoreFromWorkbook(bytes); return; }
+  const prob = metaProblem(bytes);
+  if (prob) {
+    const ok = offerAI && await uiConfirm(`This workbook cannot be used as metadata: ${prob}.\n\nClaude can try to read its layout and build a plate-map file from it (needs your own API key; the workbook's text, including sample names, would be sent to Anthropic). Do you want that?`, 'Convert with Claude');
+    if (ok) convOffer(bytes, name, prob);
+    else if (!offerAI) uiAlert(`The converted file could not be used: ${prob}.`);
+    return;
+  }
+  metaBytes = bytes;
+  metaName  = name;
+  storeSet('meta', {name: metaName, bytes: metaBytes});
+  staleSession();
+  showMetaState();
+  resplitPlates();   // a plate map decides how the plate files are cut
+}
+// Why a workbook cannot serve as metadata (null when it can): neither a Names sheet with names nor a plate map.
+function metaProblem(bytes) {
+  let wb;
+  try { wb = XLSX.read(bytes, {type: 'array'}); } catch (e) { return 'it could not be read as an Excel workbook'; }
+  const pm = parsePlateMap(wb);
+  if (pm && pm.plates.length) return null;
+  if (!wb.SheetNames.includes('Names')) return 'it has no "Names" sheet (and no "Plate map" sheet)';
+  const rows = XLSX.utils.sheet_to_json(wb.Sheets['Names'], {header: 1});
+  const data = (rows.length && rows[0][0] === 'Plate' ? rows.slice(1) : rows).filter(r => r.slice(1, 13).some(v => String(v === undefined || v === null ? '' : v).trim() !== ''));
+  return data.length ? null : 'its "Names" sheet has no sample names';
 }
 function showMetaState() {
   document.getElementById('metaZone').classList.add('has-files');
@@ -1087,13 +1140,13 @@ function showMetaState() {
   updateProcessBtn();
   updateMetaInfo();
 }
-// Under the metadata zone: which plate file goes with which Names row, and warnings for missing standard / blank.
-function metaCheck(names) {
+// Under the metadata zone: which plate file goes with which Names row, and warnings for missing standard / blank (no blank warning for a plate map, which leaves blanks out on purpose).
+function metaCheck(names, labelOf) {
   const w = [];
   names.forEach((row, i) => {
-    const lab = `Names row ${i + 1}`;
+    const lab = labelOf ? labelOf(i) : `Names row ${i + 1}`;
     if (!row.some(n => n === 'standard')) w.push(`${lab}: no column named "standard" (names are matched ignoring upper/lower case)`);
-    if (!row.some(n => n.startsWith('blank'))) w.push(`${lab}: no column named "blank"`);
+    if (!labelOf && !row.some(n => n.startsWith('blank'))) w.push(`${lab}: no column named "blank"`);
   });
   return w;
 }
@@ -1103,6 +1156,7 @@ function updateMetaInfo() {
   if (!metaBytes) { box.innerHTML = ''; return; }
   let meta;
   try { meta = parseMetadata(metaBytes); } catch (_) { box.innerHTML = ''; return; }
+  if (meta.map) { box.innerHTML = mapInfoHtml(meta); return; }
   let h = '';
   if (csvFiles.length) {
     const n = Math.max(csvFiles.length, meta.names.length);
@@ -1119,7 +1173,9 @@ function updateMetaInfo() {
   box.innerHTML = h;
 }
 function clearMeta() {
+  const hadMap = !!getMapState();
   metaBytes = null; metaName = '';
+  if (hadMap) resplitPlates();
   document.getElementById('metaZone').classList.remove('has-files');
   document.getElementById('metaZoneText').textContent = 'Drop MetaData.xlsx here or click to browse';
   document.getElementById('metaInput').value = '';
@@ -1728,8 +1784,9 @@ function normalizePlateText(text, fileName) {
 // (rowOffset + r, 2c + parity). Each subplate is re-emitted as an ordinary 96-well file so the rest
 // of the app sees plain plates.
 const SUBPLATES = ['A', 'B', 'C', 'D'];
-const SUB_COLORS = ['#0a84ff', '#ff9f0a', '#30b050', '#bf5af2'];
-const subplateOf384 = (r, c) => (r >= 8 ? 2 : 0) + (c % 2);   // 0-based plate row / col → 0..3
+const SUB_COLORS = ['#0a84ff', '#ff9f0a', '#30b050', '#bf5af2', '#ff375f', '#40c8e0', '#a2845e', '#8e8e93'];
+// 0-based plate row / col → 0..3
+const subplateOf384 = (r, c) => (r >= 8 ? 2 : 0) + (c % 2);
 
 function parse384Blocks(text) {
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
@@ -1863,6 +1920,548 @@ function render384Pattern() {
   }
   box.innerHTML = `<details ${layoutOpen ? 'open' : ''} ontoggle="saveLayoutOpen(this.open)"><summary style="cursor:pointer;font-weight:600;font-size:13px;margin-bottom:10px">Plate Layout example</summary>
     <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap">${tab(false, '96-well')}${tab(true, '384-well')}</div>${body}</details>`;
+}
+
+// ─── PLATE MAP (whole-plate metadata) ─────────────────────────────────────────
+// The second kind of metadata workbook. Instead of Names + Dilutions (one name per well-column, fixed layout) a
+// sheet "Plate map" shows every plate (96 or 384 wells) with a label in EVERY well: "name@dose", i.e. sample id and
+// dilution (the standard carries its concentration: standard@2000). Rows are labelled A-P in column A; a block starts
+// with a title row "Plate 3" (optionally "Plate 3 top": a region of the plate with its own standard; column B of the
+// title row may hold the plate file's name). The map is compiled at load time into ordinary 96-well plates (at most
+// 11 samples + the standard, 8 dilutions down rows A-H) by rearranging wells, so everything downstream (fits,
+// exclusion keys, workers, sessions) is unchanged. Standards and blanks may sit anywhere; a series may run in any
+// direction (the doses decide the order); a 384 plate is cut as the map says and its standard is copied into every
+// subplate of its region; wells with the same name and dose are replicates and are averaged.
+const MAP_SHEETS = ['Plate map', 'Plate map (optional)', 'Layout (optional)', 'Layout'];
+const MAP_ROWS = 'ABCDEFGHIJKLMNOP';
+const SUB_LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+const mapSheetOf = wb => MAP_SHEETS.find(n => wb.SheetNames.includes(n));
+// blankAll: put the blank wells into every subplate even if that needs more subplates
+const mapOpts = {blankAll: false};
+
+// "Standard" / "std" → standard; water, blank…, buffer, empty → blank; anything else keeps its text.
+function mapName(raw) {
+  const t = String(raw).replace(/\s+/g, ' ').trim(), l = t.toLowerCase();
+  if (/^(standard|std|standard curve|std curve)$/.test(l)) return 'standard';
+  if (/^(blank\w*|water|empty|buffer|background|bkg)$/.test(l)) return 'blank';
+  return t;
+}
+// "50", "1:50", "1/50", "0,64", "1e3" → number (null when it is not a positive number).
+function parseDose(s) {
+  let t = String(s).trim().replace(/^1\s*[:/]\s*(?=\d)/, '').replace(/\s+/g, '');
+  if (/^\d+,\d+$/.test(t)) t = t.replace(',', '.');
+  const v = Number(t);
+  return t !== '' && isFinite(v) && v > 0 ? v : null;
+}
+// One well: "name@dose", "name 1:50", "name (1/50)", or just "name". null for an empty cell.
+function parseWell(raw) {
+  if (raw === undefined || raw === null) return null;
+  const t = String(raw).trim();
+  if (!t) return null;
+  let m = t.match(/^(.*\S)\s*@\s*(\S.*)$/);
+  if (m) { const d = parseDose(m[2]); return {name: mapName(m[1]), dose: d, bad: d === null ? m[2] : null}; }
+  m = t.match(/^(.*\S)[\s_;,|(]+1\s*[:/]\s*(\d[\d.,eE+-]*)\)?$/);
+  if (m) { const d = parseDose(m[2]); if (d !== null) return {name: mapName(m[1]), dose: d, bad: null}; }
+  return {name: mapName(t), dose: null, bad: null};
+}
+// The sheet → {unit, plates: [{num, hint, regions: [{label, cells: [{r, c, name, dose}]}]}]} (r, c 0-based plate
+// coordinates). "All plates" gives num 0. A title row is "Plate N", "PN", "Plate N top" … followed by rows A-P.
+function parsePlateMap(wb) {
+  const sn = mapSheetOf(wb);
+  if (!sn) return null;
+  const rows = XLSX.utils.sheet_to_json(wb.Sheets[sn], {header: 1, defval: ''});
+  const cellStr = (r, c) => (rows[r] && rows[r][c] !== undefined && rows[r][c] !== null) ? String(rows[r][c]).trim() : '';
+  let unit = '';
+  for (let i = 0; i < rows.length; i++) if (/^standard\s*unit/i.test(cellStr(i, 0))) { unit = cellStr(i, 1); break; }
+  const plates = [], byNum = new Map();
+  for (let i = 0; i < rows.length; i++) {
+    const a = cellStr(i, 0);
+    const tm = a.match(/^(?:plate|p)\s*0*(\d+)\b[\s\-–—·:,|]*(.*)$/i), all = /^all plates?\b/i.test(a);
+    if (!tm && !all) continue;
+    let j = i + 1, colNums = null;
+    const hdr = rows[j];
+    if (hdr && cellStr(j, 0) === '' && hdr.slice(1).some(v => String(v).trim() !== '')
+        && hdr.slice(1).every(v => String(v).trim() === '' || /^\d+$/.test(String(v).trim()))) {
+      colNums = hdr.slice(1).map(v => String(v).trim() === '' ? null : Number(v)); j++;
+    }
+    const cells = [];
+    let nRows = 0;
+    for (; j < rows.length; j++) {
+      const lab = cellStr(j, 0).toUpperCase();
+      if (!/^[A-P]$/.test(lab)) break;
+      const r = MAP_ROWS.indexOf(lab);
+      for (let k = 1; k < rows[j].length; k++) {
+        const w = parseWell(rows[j][k]);
+        const c = colNums ? colNums[k - 1] : k;
+        if (!w || c === null || c === undefined || c < 1 || c > 24) continue;
+        cells.push({r, c: c - 1, name: w.name, dose: w.dose, bad: w.bad});
+      }
+      nRows++;
+    }
+    if (!nRows) continue;
+    if (!cells.length) { i = j - 1; continue; }   // an empty block (the old template's) is not a map
+    const num = all ? 0 : +tm[1], label = all ? '' : (tm[2] || '').trim();
+    let pl = byNum.get(num);
+    if (!pl) { pl = {num, hint: cellStr(i, 1), regions: []}; byNum.set(num, pl); plates.push(pl); }
+    pl.regions.push({label, cells});
+    i = j - 1;
+  }
+  return {sheet: sn, unit, plates};
+}
+
+const sameLadder = (a, b) => a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) <= 1e-3 * Math.abs(b[i]));
+const fmtDose = v => String(+(+v).toPrecision(6));
+// The series of one region: groups the wells by name (case-insensitive), orders each series by its doses (the standard
+// from the highest concentration, samples from the lowest dilution factor; wells without doses take reading order)
+// and averages replicates. `lad` holds the one dose ladder of the run for standards and samples (set by the first
+// series that carries doses; others must match).
+function regionSeries(cells, lad, errors, notes) {
+  const groups = new Map();
+  for (const w of cells.slice().sort((a, b) => a.r - b.r || a.c - b.c)) {
+    const key = w.name.toLowerCase();
+    if (!groups.has(key)) groups.set(key, {name: w.name, wells: []});
+    groups.get(key).wells.push(w);
+  }
+  const out = {std: null, blank: null, samples: []};
+  for (const g of groups.values()) {
+    if (g.name === 'blank') { out.blank = g.wells; continue; }
+    const isStd = g.name === 'standard', slot = isStd ? 'std' : 'smp';
+    const bad = g.wells.find(w => w.bad);
+    if (bad) { errors.push(`"${g.name}": "${bad.bad}" is not a dose (a number such as 50 or 1:50)`); continue; }
+    const dosed = g.wells.filter(w => w.dose !== null);
+    let refs;
+    if (dosed.length === g.wells.length) {
+      const byDose = new Map();
+      for (const w of g.wells) { const k = +w.dose.toPrecision(6); if (!byDose.has(k)) byDose.set(k, []); byDose.get(k).push(w); }
+      const ds = [...byDose.keys()].sort((a, b) => isStd ? b - a : a - b);
+      if (ds.length !== 8) { errors.push(`"${g.name}" has ${ds.length} different doses (the analysis needs 8)`); continue; }
+      if (!lad[slot]) lad[slot] = ds;
+      else if (!sameLadder(lad[slot], ds)) {
+        errors.push(`"${g.name}" has other doses (${ds.map(fmtDose).join(', ')}) than the rest of the ${isStd ? 'standard' : 'samples'} (${lad[slot].map(fmtDose).join(', ')}); one run uses one dilution series`);
+        continue;
+      }
+      refs = ds.map(d => byDose.get(d));
+      const reps = g.wells.length / 8;
+      if (reps > 1) notes.push(`"${g.name}": ${Math.round(reps * 10) / 10} wells per dose are averaged`);
+    } else if (dosed.length) {
+      errors.push(`"${g.name}": some wells have a dose and some do not`); continue;
+    } else {
+      if (g.wells.length !== 8) { errors.push(`"${g.name}" has ${g.wells.length} wells without doses (8 needed, or give every well @dose)`); continue; }
+      refs = g.wells.map(w => [w]);   // reading order = dilution order
+    }
+    if (isStd) out.std = {name: 'standard', refs}; else out.samples.push({name: g.name, refs});
+  }
+  return out;
+}
+// Cuts one region into subplates of at most 12 columns: [blank] + samples + standard (standard last, copied into every
+// subplate). Samples are spread evenly. The blank wells ride along when that needs no extra subplate (or `blankAll`).
+function planRegion(rg, lad, opts) {
+  const errors = [], notes = [];
+  const ser = regionSeries(rg.cells, lad, errors, notes);
+  const S = ser.samples, hasStd = !!ser.std, cap = hasStd ? 11 : 12;
+  if (!S.length && !ser.std) { errors.push('no sample or standard series found'); return {subs: [], errors, notes}; }
+  let nSub = Math.max(1, Math.ceil(S.length / cap)), useBlank = false;
+  if (ser.blank) {
+    const nWith = Math.max(1, Math.ceil(S.length / (cap - 1)));
+    if (opts.blankAll || nWith <= nSub) { useBlank = true; nSub = nWith; }
+    else notes.push('the blank wells are left out (they would need an extra subplate; tick "blank in every subplate" to keep them)');
+  }
+  const rowsSeen = [...new Set(rg.cells.map(w => w.r))].sort((a, b) => a - b);
+  const blankCol = ser.blank ? Array.from({length: 8}, (_, i) => {
+    const ws = ser.blank.filter(w => w.r === rowsSeen[i]);
+    return ws.length ? ws : null;
+  }) : null;
+  const subs = [], base = Math.floor(S.length / nSub), extra = S.length % nSub;
+  let k = 0;
+  for (let s = 0; s < nSub; s++) {
+    const n = base + (s < extra ? 1 : 0), mine = S.slice(k, k + n);
+    k += n;
+    const cols = Array(12).fill(null), names = Array(12).fill('');
+    let c0 = 0;
+    if (useBlank) { cols[0] = blankCol; names[0] = 'blank'; c0 = 1; }
+    mine.forEach((sr, i) => { cols[c0 + i] = sr.refs; names[c0 + i] = sr.name; });
+    if (hasStd) { cols[11] = ser.std.refs; names[11] = 'standard'; }
+    subs.push({names, cols, nSamples: mine.length, blank: useBlank, std: hasStd});
+  }
+  if (!hasStd) notes.push('no standard in this region (borrow one from another plate in the review)');
+  return {subs, errors, notes};
+}
+// Whole workbook: every plate's regions → subplates, one shared dose ladder. Returns the compiled state used by the
+// loader, the preview and parseMetadata: {plates, ladders, unit, errors}. Nothing here touches plate data.
+function compileMap(pm, opts) {
+  const lad = {std: null, smp: null}, errors = [], plates = [];
+  for (const p of pm.plates) {
+    const subs = [], pErr = [], pNotes = [];
+    let maxR = 0, maxC = 0;
+    for (const rg of p.regions) {
+      for (const w of rg.cells) { maxR = Math.max(maxR, w.r); maxC = Math.max(maxC, w.c); }
+      const pl = planRegion(rg, lad, opts || mapOpts), tag = rg.label ? rg.label + ': ' : '';
+      pl.errors.forEach(e => pErr.push(tag + e));
+      pl.notes.forEach(n => pNotes.push(tag + n));
+      pl.subs.forEach(s => subs.push({...s, region: rg.label}));
+    }
+    subs.forEach((s, i) => { s.letter = SUB_LETTERS[i] || String(i + 1); });
+    plates.push({num: p.num, hint: p.hint, size: maxR >= 8 || maxC >= 12 ? 384 : 96, subs, errors: pErr, notes: pNotes, regions: p.regions});
+    pErr.forEach(e => errors.push(`${p.num ? 'Plate ' + p.num : 'All plates'}: ${e}`));
+  }
+  for (const [k, lab] of [['std', 'standard'], ['smp', 'sample']]) {
+    const a = lad[k];
+    if (!a) continue;
+    const ratios = a.slice(1).map((v, i) => k === 'std' ? a[i] / v : v / a[i]);
+    if (Math.max(...ratios) / Math.min(...ratios) > 1.003)
+      errors.push(`The ${lab} doses (${a.map(fmtDose).join(', ')}) are not a regular dilution series (the same factor at every step), which the analysis needs`);
+  }
+  if (!plates.length) errors.push('the plate map sheet has no plate block (a row "Plate 1" followed by rows A, B, C …)');
+  return {plates, ladders: {std: lad.std, smp: lad.smp}, unit: pm.unit, errors, sheet: pm.sheet};
+}
+// Which map plate belongs to which plate file. Tried in turn: the file name written in the title row, the plate
+// number in the file name or ID fields ("p3", "plate 3"), and finally the order (plate files by name, map by position).
+// `items` = [{name, text}] in file-name order. Returns {pairs: [index into cm.plates or -1], how}.
+function pairMapPlates(cm, items) {
+  const numbered = cm.plates.map((p, i) => i).filter(i => cm.plates[i].num !== 0);
+  if (!numbered.length) { const all = cm.plates.findIndex(p => p.num === 0); return {pairs: items.map(() => all), how: 'all plates'}; }
+  const ids = items.map(it => {
+    const out = [it.name.replace(/\.[^.]+$/, '')], head = String(it.text || '').slice(0, 4000), re = /ID[123]:\s*([^,\r\n]*)/g;
+    let m;
+    while ((m = re.exec(head))) out.push(m[1].trim());
+    return out;
+  });
+  const attempt = hit => {
+    const pairs = items.map((it, ii) => numbered.filter(pi => hit(cm.plates[pi], it, ids[ii])));
+    if (!pairs.every(a => a.length === 1)) return null;
+    const flat = pairs.map(a => a[0]);
+    return new Set(flat).size === flat.length ? flat : null;
+  };
+  let p = attempt((pl, it) => pl.hint && it.name.toLowerCase().replace(/\.[^.]+$/, '') === pl.hint.toLowerCase().replace(/\.[^.]+$/, ''));
+  if (p) return {pairs: p, how: 'file name in the map'};
+  p = attempt((pl, it, idl) => { const re = new RegExp(`(^|[^a-z0-9])(plate|p)[\\s_-]*0*${pl.num}(?![0-9])`, 'i'); return idl.some(s => re.test(s)); });
+  if (p) return {pairs: p, how: 'plate number in the file'};
+  return {pairs: items.map((it, ii) => ii < numbered.length ? numbered[ii] : -1), how: 'order'};
+}
+// Plate data → one canonical 8×12 block per read for a subplate: each well is the mean of the source wells it lists.
+function buildSubBlocks(blocks, sub) {
+  return blocks.map(b => ({wl: b.wl, rows: Array.from({length: 8}, (_, i) => Array.from({length: 12}, (_, j) => {
+    const refs = sub.cols[j] && sub.cols[j][i];
+    if (!refs || !refs.length) return null;
+    let s = 0, n = 0;
+    for (const w of refs) { const v = b.rows[w.r] && b.rows[w.r][w.c]; if (typeof v === 'number' && isFinite(v)) { s += v; n++; } }
+    return n ? Math.round(s / n * 1e4) / 1e4 : null;
+  }))}));
+}
+// A 96-well plate whose map is the usual layout (every series is a whole well-column read top to bottom): the file is
+// passed through untouched, which keeps its ID1-3 lines.
+function isIdentitySub(sub) {
+  return sub.cols.every((col, j) => !col || col.every((refs, i) => refs && refs.length === 1 && refs[0].r === i && refs[0].c === j));
+}
+// Split the loaded plate files by the map. `items` = [{name, text, is384}] in file-name order; `fallback(item)` gives the
+// ordinary result for a file the map cannot serve. Results come back in map order, each with `names` (12 sample names).
+function compileFiles(items, cm, fallback) {
+  const {pairs, how} = pairMapPlates(cm, items), out = [];
+  const order = pairs.map((pi, ii) => ({ii, pi})).sort((a, b) => ((a.pi < 0) - (b.pi < 0)) || (a.pi - b.pi) || (a.ii - b.ii));
+  for (const {ii, pi} of order) {
+    const it = items[ii], plate = cm.plates[pi];
+    const fail = why => fallback(it).map(r => ({...r, warnings: [...(r.warnings || []), why]}));
+    if (!plate) { out.push(...fail('this file has no plate in the plate map: read with the standard layout')); continue; }
+    if (plate.errors.length || !plate.subs.length) { out.push(...fail('the plate map has problems for this plate (see the metadata box): read with the standard layout')); continue; }
+    if (plate.size === 384 && !it.is384) { out.push(...fail('the plate map describes a 384-well plate but this file is a 96-well plate')); continue; }
+    if (plate.size === 96 && it.is384) { out.push(...fail('the plate map describes a 96-well plate but this file is a 384-well plate')); continue; }
+    const parsed = it.is384 ? parse384Blocks(it.text) : parseReaderText(it.text, it.name);
+    if (!parsed.blocks.length) throw new Error(`${it.name}: no plate data found`);
+    const base = it.name.replace(/\.[^.]+$/, ''), reader = detectReader(it.text) + (it.is384 ? ', 384-well' : '');
+    const several = plate.size === 384 || plate.subs.length > 1;
+    plate.subs.forEach((sub, s) => {
+      let res;
+      if (!it.is384 && plate.subs.length === 1 && isIdentitySub(sub)) {
+        res = normalizePlateText(it.text, it.name);
+        res = {name: it.name, text: res.text, reader: res.reader, warnings: res.warnings};
+      } else {
+        const r = readerToCanonicalText({reader, plateName: `${base}${sub.region ? ' · ' + sub.region : ''}${several ? ' · Subplate ' + sub.letter : ''}`, blocks: buildSubBlocks(parsed.blocks, sub)});
+        res = {name: `${it.name}${sub.region ? ' · ' + sub.region : ''}${several ? ' · Subplate ' + sub.letter : ''}`, text: r.text,
+               reader: `plate map${several ? ', subplate ' + sub.letter : ''}`, warnings: s === 0 ? [...r.warnings, ...plate.notes] : []};
+      }
+      out.push({...res, names: sub.names, src: it.name, mapPlate: pi, sub: s, how});
+    });
+  }
+  return out;
+}
+
+// ─── PLATE MAP: preview in the metadata box ───────────────────────────────────
+const mapOpen = new Set([0]);   // map plates whose picture is unfolded
+function mapToggle(pi, open) { if (open) mapOpen.add(pi); else mapOpen.delete(pi); }
+function onMapBlankToggle(on) {
+  mapOpts.blankAll = on; mapCache = null;
+  resplitPlates(); updateMetaInfo();
+}
+// One plate of the map as dots: colour = subplate, fading with the dose, standard orange with a dark outline,
+// blank grey; hollow = labelled in the map but not used, faint = empty in the map.
+function mapPlateSvg(plate) {
+  const big = plate.size === 384, R = big ? 16 : 8, C = big ? 24 : 12, cs = big ? 16 : 24, x0 = 18, y0 = 16;
+  const info = new Map(), inMap = new Map();
+  for (const rg of plate.regions) for (const w of rg.cells) inMap.set(w.r + ',' + w.c, w);
+  plate.subs.forEach((s, si) => s.cols.forEach((col, j) => col && col.forEach((refs, i) => (refs || []).forEach(w => {
+    const k = w.r + ',' + w.c;
+    if (!info.has(k)) info.set(k, {sub: si, role: s.names[j] === 'standard' ? 'std' : s.names[j] === 'blank' ? 'blank' : 'smp', i});
+  }))));
+  let svg = `<svg viewBox="0 0 ${x0 + C * cs + 4} ${y0 + R * cs + 4}" style="width:100%;max-width:${big ? 460 : 320}px;display:block" role="img" aria-label="${plate.size}-well plate map: wells coloured by subplate">`;
+  for (let c = 0; c < C; c++) svg += `<text x="${x0 + c * cs + cs / 2}" y="11" text-anchor="middle" font-size="8" fill="#6c6c70">${c + 1}</text>`;
+  for (let r = 0; r < R; r++) {
+    svg += `<text x="${x0 - 5}" y="${y0 + r * cs + cs / 2 + 3}" text-anchor="end" font-size="8" fill="#6c6c70">${MAP_ROWS[r]}</text>`;
+    for (let c = 0; c < C; c++) {
+      const k = r + ',' + c, o = info.get(k), w = inMap.get(k), cx = x0 + c * cs + cs / 2, cy = y0 + r * cs + cs / 2, rad = cs / 2 - 2;
+      const tip = `${MAP_ROWS[r]}${c + 1}${w ? ' · ' + w.name + (w.dose !== null ? ' @ ' + fmtDose(w.dose) : '') : ''}${o ? ' · subplate ' + (plate.subs[o.sub].letter) : w ? ' · not used' : ''}`;
+      if (o) {
+        const fill = o.role === 'std' ? '#ff9500' : o.role === 'blank' ? '#aeaeb2' : SUB_COLORS[o.sub % SUB_COLORS.length];
+        svg += `<circle cx="${cx}" cy="${cy}" r="${rad}" fill="${fill}" fill-opacity="${o.role === 'smp' ? 1 - o.i * 0.095 : o.role === 'blank' ? .6 : 1 - o.i * 0.07}"${o.role === 'std' ? ' stroke="#1d1d1f" stroke-width="1"' : ''}><title>${escapeXml(tip)}</title></circle>`;
+      } else if (w) svg += `<circle cx="${cx}" cy="${cy}" r="${rad}" fill="none" stroke="#aeaeb2" stroke-width="1"><title>${escapeXml(tip)}</title></circle>`;
+      else svg += `<circle cx="${cx}" cy="${cy}" r="${rad - 1}" fill="#e5e5ea" fill-opacity=".5"/>`;
+    }
+  }
+  return svg + '</svg>';
+}
+function mapInfoHtml(meta) {
+  const cm = meta.map, esc = escapeXml;
+  const warn = t => `<div style="color:#b26a00">⚠ ${esc(t)}</div>`, bad = t => `<div style="color:#c0392b">✕ ${esc(t)}</div>`;
+  let h = `<div><b>Plate map</b> (sheet “${esc(cm.sheet)}”) · ${cm.plates.length} plate${cm.plates.length === 1 ? '' : 's'} · standard ${fmtDose(meta.stdStart)} ${esc(meta.unit)} ÷${fmtDose(meta.stdDil)} · samples 1:${fmtDose(meta.sampleStart)} ×${fmtDose(meta.sampleDil)}</div>`;
+  cm.errors.forEach(e => { h += bad(e); });
+  const split = csvFiles.length && csvFiles.every(f => f.mapPlate !== undefined);
+  if (csvFiles.length && !split) h += warn('The plate files were not cut with this map: drop the plate files again (or change the 96/384 setting) so it can be applied.');
+  if (split && csvFiles[0].how && csvFiles[0].how !== 'all plates') h += `<div>Plate files matched to the map by ${esc(csvFiles[0].how)}${csvFiles[0].how === 'order' ? ' (file-name order: check the pairing below)' : ''}.</div>`;
+  cm.plates.forEach((p, pi) => {
+    const srcs = [...new Set(csvFiles.filter(f => f.mapPlate === pi).map(f => f.src))];
+    const files = srcs.length ? srcs.map(esc).join(', ') : (csvFiles.length ? '<i style="color:#b26a00">no plate file</i>' : '<i>no plate file loaded yet</i>');
+    const legend = p.subs.map((s, si) => `<div><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${SUB_COLORS[si % SUB_COLORS.length]};margin-right:6px"></span><b>Subplate ${s.letter}</b>${s.region ? ' · ' + esc(s.region) : ''}: ${s.nSamples} sample${s.nSamples === 1 ? '' : 's'}${s.std ? ' + standard' : ' (no standard)'}${s.blank ? ' + blank' : ''}</div>`).join('');
+    h += `<details ${mapOpen.has(pi) ? 'open' : ''} ontoggle="mapToggle(${pi}, this.open)" style="margin-top:6px"><summary style="cursor:pointer;font-weight:600">${p.num ? 'Plate ' + p.num : 'All plates'} → ${files} · ${p.size}-well · ${p.subs.length} subplate${p.subs.length === 1 ? '' : 's'}${p.errors.length ? ' <span style="color:#c0392b">· problems</span>' : ''}</summary>
+      ${p.errors.map(bad).join('')}${p.notes.map(warn).join('')}
+      <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start;margin-top:6px"><div style="flex:1 1 300px;min-width:0">${mapPlateSvg(p)}</div><div style="flex:1 1 200px;line-height:1.7">${legend}<div style="margin-top:4px">Orange outlined = standard, grey = blank, fading colour = dilution, hollow = in the map but not used.</div></div></div></details>`;
+  });
+  h += `<label style="display:flex;gap:6px;align-items:center;margin-top:8px;cursor:pointer"><input type="checkbox" ${mapOpts.blankAll ? 'checked' : ''} onchange="onMapBlankToggle(this.checked)"> Put the blank wells into every subplate (may need more subplates; by default only when they fit)</label>`;
+  return h;
+}
+
+// ─── PLATE MAP: writing (export, template, AI recipe) ─────────────────────────
+// Sheet content for a list of blocks [{title, hint, cols (plate column per sheet column, 1-24), rowOff (index of the first
+// plate row), cells: string[rows][cols]}] plus the explanatory notes under them.
+const MAP_NOTES = [
+  'How to read this sheet',
+  'One block per plate region: a row "Plate 1" (column B may hold the plate file\'s name) with the plate rows A, B, C … below it. Number the columns in the row above the first plate row if the block does not start at column 1.',
+  'Every well says what it is: "name@dose", e.g. S1@50 (sample S1, dilution 1:50) or standard@2000 (standard, 2000 in the unit above). Wells with the same name form one series of 8 doses; the doses decide the order, so a series may run in any direction.',
+  'Name the standard "standard" and empty wells "blank" (water, buffer and empty work too). Leave unused wells empty.',
+  'All sample series share one dilution series and all standard series another (a constant factor per step). Wells with the same name and dose (replicates) are averaged.',
+  'A plate is cut into 96-well plates of at most 11 samples + the standard (standard copied into each). Use several blocks for one plate ("Plate 1 top", "Plate 1 bottom") when its parts have their own standard or are different assays; names are only compared inside a block.'
+];
+function mapAoa(unit, blocks, notes = MAP_NOTES) {
+  const aoa = [['Standard unit', unit || 'ng/mL'], []];
+  for (const b of blocks) {
+    aoa.push([b.title, b.hint || '']);
+    aoa.push(['', ...b.cols]);
+    b.cells.forEach((row, i) => aoa.push([MAP_ROWS[b.rowOff + i], ...row]));
+    aoa.push([]);
+  }
+  if (notes && notes.length) { aoa.push([notes[0]]); notes.slice(1).forEach(t => aoa.push([t])); }
+  return aoa;
+}
+function mapWorkbook(aoa, ncols) {
+  const wb = XLSX.utils.book_new(), ws = XLSX.utils.aoa_to_sheet(aoa);
+  ws['!cols'] = [{wch: 16}, ...Array(ncols || 24).fill({wch: 17})];
+  XLSX.utils.book_append_sheet(wb, ws, 'Plate map');
+  return wb;
+}
+const mapBytes = wb => new Uint8Array(XLSX.write(wb, {bookType: 'xlsx', type: 'array'}));
+// Names-based metadata → plate-map blocks. A 96-well file is one block; a 384-well file is four (its subplates A-D at their
+// physical wells, interleaved as the 384 mode cuts them), so each keeps its own names and standard. `names` = one 12-name
+// row per 96-well plate (four per 384-well file), `files` = plate file names (for the title rows).
+function mapBlocksFromNames(names, files, is384, seriesST, seriesSA) {
+  const blocks = [], n = is384 ? 4 : 1;
+  const dose = (nm, i) => nm === 'standard' ? `standard@${fmtDose(seriesST[i])}` : nm.startsWith('blank') ? 'blank' : `${nm.replace(/@/g, '-')}@${fmtDose(seriesSA[i])}`;
+  files.forEach((fname, f) => {
+    for (let s = 0; s < n; s++) {
+      const row = names[f * n + s] || Array(12).fill('');
+      const cols = is384 ? Array.from({length: 12}, (_, j) => 2 * j + 1 + (s & 1)) : Array.from({length: 12}, (_, j) => j + 1);
+      blocks.push({title: `Plate ${f + 1}`, hint: s === 0 ? fname : '', cols, rowOff: is384 ? (s >> 1) * 8 : 0,
+        cells: Array.from({length: 8}, (_, i) => row.map(nm => nm ? dose(String(nm), i) : ''))});
+    }
+  });
+  return blocks;
+}
+// A recipe from the AI (see aiConvertMeta) → plate-map sheet rows, reading the real cell values from the source workbook.
+//   {unit, standard_doses[8], sample_doses[8], plates: [{number, file_name, regions: [{label, sheet, first_row, direction,
+//     first_column, name_ranges[]}]}]}
+// A region's name_ranges are A1 ranges (one column or one row of cells) listing, per plate column starting at first_column,
+// the text of that column's series; several ranges are joined with a space (e.g. mouse id + date). `direction` says whether
+// the doses run down the rows from first_row ("down": the first row is the highest concentration / lowest dilution) or up.
+function buildMapFromRecipe(wb, rc) {
+  const errors = [];
+  const num8 = (a, what) => { if (!Array.isArray(a) || a.length !== 8 || a.some(v => !(+v > 0))) { errors.push(`${what}: 8 positive numbers expected`); return null; } return a.map(Number); };
+  const std = num8(rc.standard_doses, 'standard doses'), smp = num8(rc.sample_doses, 'sample doses');
+  const blocks = [];
+  const text = (ws, addr) => { const c = ws && ws[addr]; return c ? String(c.w !== undefined ? c.w : c.v).replace(/\s+/g, ' ').trim() : ''; };
+  for (const p of rc.plates || []) {
+    (p.regions || []).forEach((rg, ri) => {
+      const ws = wb.Sheets[rg.sheet] || wb.Sheets[wb.SheetNames[0]], tag = `plate ${p.number}${rg.label ? ' ' + rg.label : ''}`;
+      const r0 = MAP_ROWS.indexOf(String(rg.first_row || '').toUpperCase()), c0 = Math.max(1, +rg.first_column || 1);
+      if (!ws) { errors.push(`${tag}: sheet "${rg.sheet}" not found`); return; }
+      if (r0 < 0 || r0 + 8 > 16) { errors.push(`${tag}: first row "${rg.first_row}" is not a plate row (A-I)`); return; }
+      const lists = [];
+      for (const rngText of rg.name_ranges || []) {
+        let rng;
+        try { rng = XLSX.utils.decode_range(rngText.replace(/\$/g, '')); } catch (e) { errors.push(`${tag}: bad range "${rngText}"`); return; }
+        const cells = [];
+        if (rng.s.c === rng.e.c) for (let r = rng.s.r; r <= rng.e.r; r++) cells.push(text(ws, XLSX.utils.encode_cell({r, c: rng.s.c})));
+        else if (rng.s.r === rng.e.r) for (let c = rng.s.c; c <= rng.e.c; c++) cells.push(text(ws, XLSX.utils.encode_cell({r: rng.s.r, c})));
+        else { errors.push(`${tag}: range "${rngText}" must be a single column or row`); return; }
+        lists.push(cells);
+      }
+      const n = Math.max(0, ...lists.map(l => l.length));
+      if (!n) { errors.push(`${tag}: no name ranges`); return; }
+      const cols = Array.from({length: n}, (_, k) => c0 + k);
+      if (cols[n - 1] > 24) { errors.push(`${tag}: the names run past plate column 24`); return; }
+      const up = String(rg.direction).toLowerCase() === 'up';
+      const cells = Array.from({length: 8}, (_, i) => Array.from({length: n}, (_, k) => {
+        const raw = lists.map(l => l[k] || '').filter(Boolean).join(' ').replace(/@/g, '-');
+        if (!raw) return '';
+        const nm = mapName(raw), d = i2 => up ? 7 - i2 : i2;
+        if (nm === 'blank') return 'blank';
+        return nm === 'standard' ? `standard@${fmtDose(std ? std[d(i)] : 0)}` : `${nm}@${fmtDose(smp ? smp[d(i)] : 0)}`;
+      }));
+      blocks.push({title: `Plate ${p.number}${rg.label ? ' ' + rg.label : ''}`, hint: ri === 0 ? (p.file_name || '') : '', cols, rowOff: r0, cells});
+    });
+  }
+  if (!blocks.length) errors.push('the recipe describes no plate');
+  return {aoa: mapAoa(rc.unit, blocks), blocks, errors};
+}
+
+// Buttons: the current metadata (or a template) as a plate-map file.
+function plateMapFromCurrent() {
+  const nF = csvFiles.length ? new Set(csvFiles.map(f => f.src || f.name.replace(/ · Subplate [A-Z]$/, ''))).size : 0;
+  const is384 = document.getElementById('plate384Chk').checked;
+  let meta = null;
+  if (metaBytes) { try { meta = parseMetadata(metaBytes); } catch (e) { meta = null; } }
+  if (meta && meta.map) return {bytes: metaBytes, name: metaName.replace(/\.xlsx?$/i, '') + '.xlsx'};
+  const per = is384 ? 4 : 1;
+  const files = nF ? [...new Set(csvFiles.map(f => f.src || f.name.replace(/ · Subplate [A-Z]$/, '')))] : Array.from({length: 6}, (_, i) => `plate ${i + 1}`);
+  const defNames = ['blank', ...Array.from({length: 10}, (_, i) => `sample ${i + 1}`), 'standard'];
+  const names = meta && meta.names.length ? meta.names : files.flatMap(() => Array.from({length: per}, () => defNames));
+  const st = meta ? meta.seriesST : Array.from({length: 8}, (_, i) => 1000 / Math.pow(5, i)), sa = meta ? meta.seriesSA : Array.from({length: 8}, (_, i) => 50 * Math.pow(3, i));
+  const blocks = mapBlocksFromNames(names, files, is384, st, sa);
+  return {bytes: mapBytes(mapWorkbook(mapAoa(meta ? meta.unit : 'ng/mL', blocks), 24)), name: 'PlateMap.xlsx'};
+}
+
+// ─── AI CONVERSION OF AN INCOMPATIBLE METADATA WORKBOOK ───────────────────────────────────────────────────────
+// A workbook that is neither a Names/Dilutions file nor a plate map can be handed to Claude, which reads its layout and
+// answers with a small recipe (where each plate's names sit, which doses the series use). buildMapFromRecipe turns the
+// recipe into a plate-map workbook that is read back through the normal path. The recipe holds no names: the names
+// are copied from the real cells here, so a wrong guess shows up in the preview instead of in the results.
+// Unlike the review, this sends the workbook's TEXT (sample names included) to Anthropic: own consent box, own wording.
+let aiConv = null;
+const CONV_SCHEMA = {
+  type: 'object',
+  properties: {
+    feasible: {type: 'boolean'},
+    explanation: {type: 'string'},
+    unit: {type: 'string'},
+    standard_doses: {type: 'array', items: {type: 'number'}},
+    sample_doses: {type: 'array', items: {type: 'number'}},
+    plates: {type: 'array', items: {type: 'object', properties: {
+      number: {type: 'integer'}, file_name: {type: 'string'},
+      regions: {type: 'array', items: {type: 'object', properties: {
+        label: {type: 'string'}, sheet: {type: 'string'}, first_row: {type: 'string'}, direction: {type: 'string', enum: ['down', 'up']},
+        first_column: {type: 'integer'}, name_ranges: {type: 'array', items: {type: 'string'}}},
+        required: ['label', 'sheet', 'first_row', 'direction', 'first_column', 'name_ranges'], additionalProperties: false}}},
+      required: ['number', 'file_name', 'regions'], additionalProperties: false}}
+  },
+  required: ['feasible', 'explanation', 'unit', 'standard_doses', 'sample_doses', 'plates'], additionalProperties: false
+};
+const CONV_SYSTEM = `You convert a lab's ELISA metadata spreadsheet into a recipe for an analysis tool. The tool analyses plates of up to 24 columns by 16 rows (a 384-well plate read as two halves, rows A-H "top" and rows I-P "bottom", or a 96-well plate with only rows A-H). Every plate column holds one dilution series of 8 wells down the rows (one sample, the standard, or a blank such as water or buffer).
+
+You get a dump of the workbook (each non-empty cell as ADDRESS=text, per sheet) and the plate files that will be paired with it. Find, for every plate and every half, where the NAME of each plate column is written (a row of cells, or a column of cells, one per plate column, e.g. a table whose rows are plate columns 1-24). Names may be spread over several ranges (for example a mouse id in one column and a date in the next); list every range, the tool joins them with a space. Standards ("Standard", "Std") and blanks ("water", "blank", "buffer") are recognised from their text, so include their cells too.
+
+Return: unit (the standard's concentration unit, e.g. "ng/mL", default "ng/mL"); standard_doses = the 8 standard concentrations from the highest (first well down the plate) to the lowest, sample_doses = the 8 sample dilution factors from the lowest dilution (e.g. 50) to the highest (e.g. 1:50 then 3-fold gives 50,150,450,...). Read them from the workbook if given there (dilution tables, notes), otherwise set feasible to false. Each plate has regions (label such as "top" / "bottom", sheet name, first_row = plate row letter where the 8-point series starts (A for the top half, I for the bottom half of a 384 plate), direction "down" if the first well is the highest standard concentration / lowest sample dilution, else "up", first_column = plate column of the first range cell (1 normally), name_ranges as A1 ranges like "B4:B27" (one column or one row each, same length)). Number plates 1.. in the order of their plate files when you can tell, otherwise in workbook order, and set file_name to the plate file that belongs to it when the workbook says so (else "").
+
+If the workbook is not an ELISA plate layout, or key information (doses, which cells are names) is missing or ambiguous, set feasible to false and explain in one or two sentences what is missing. Never invent names or doses. Keep explanation short and plain.`;
+function convDump(wb, maxChars) {
+  let out = '', cut = false;
+  for (const sn of wb.SheetNames) {
+    const ws = wb.Sheets[sn]; if (!ws || !ws['!ref']) continue;
+    out += `## sheet "${sn}" (${ws['!ref']})\n`;
+    const rng = XLSX.utils.decode_range(ws['!ref']);
+    for (let r = rng.s.r; r <= Math.min(rng.e.r, 200) && !cut; r++) {
+      const cells = [];
+      for (let c = rng.s.c; c <= Math.min(rng.e.c, 60); c++) {
+        const a = XLSX.utils.encode_cell({r, c}), x = ws[a];
+        if (!x || x.v === undefined || x.v === null || String(x.v).trim() === '') continue;
+        cells.push(`${a}=${String(x.w !== undefined ? x.w : x.v).replace(/\s+/g, ' ').trim()}`);
+      }
+      if (cells.length) out += cells.join(' | ') + '\n';
+      if (out.length > maxChars) cut = true;
+    }
+  }
+  return cut ? out.slice(0, maxChars) + '\n[dump cut]' : out;
+}
+function convFiles() {
+  const names = [...new Set(csvFiles.map(f => f.src || f.name.replace(/ · Subplate [A-Z]$/, '')))];
+  return {names, is384: document.getElementById('plate384Chk').checked};
+}
+function convOffer(bytes, name, reason) {
+  aiConv = {bytes, name, reason, consent: false, busy: false, msg: null, result: null, ctrl: null};
+  aiState.convert = true; aiState.progressOnly = false;
+  aiOpenDialog(true);
+}
+function convClose() {
+  if (aiConv && aiConv.ctrl) aiConv.ctrl.abort();
+  aiConv = null; aiState.convert = false; aiOpenDialog(false);
+}
+function convHtml() {
+  const c = aiConv, esc = escapeXml, s = aiState;
+  if (!c) return '';
+  const msg = c.msg ? `<div class="ai-msg ${c.msg.kind}">${esc(c.msg.text)}</div>` : '';
+  let body;
+  if (c.result) {
+    const r = c.result;
+    body = `<div class="adv-note">${esc(r.explanation || '')}</div>${r.infoHtml}
+      <div class="adv-btns"><button class="btn btn-sm" data-ai="convUse">Use this plate map</button>
+      <button class="btn btn-secondary btn-sm" data-ai="convDownload">Download the converted file</button></div>
+      <div class="adv-note">Check the preview against your own sheet before you use it: Claude read the layout, the names were copied from the cells.</div>`;
+  } else {
+    const f = convFiles();
+    body = `<div class="adv-note">${esc(c.name)} cannot be used as it is: ${esc(c.reason)}. Claude can read its layout and build a plate-map file from it (you can download the result and reuse it).</div>
+      ${aiSettingsHtml(!s.key.trim(), 'data-aiset')}
+      <label class="ai-check"><input type="checkbox" data-aifield="convConsent" ${c.consent ? 'checked' : ''}> I agree that the <b>text of this workbook, including sample names and dates</b>, and the plate file names (${f.names.length} file${f.names.length === 1 ? '' : 's'}) are sent to Anthropic with my own API key. Plate readings are not sent.</label>
+      <div class="adv-note">Price with ${esc(aiModel().label.replace(/ \(.*\)$/, ''))}: roughly a few cents, billed to your API key.</div>
+      <div class="adv-btns"><button class="btn btn-sm" data-ai="convGo" ${c.busy || !c.consent || !s.key.trim() ? 'disabled' : ''}>${c.busy ? 'Asking Claude…' : 'Convert with Claude'}</button></div>`;
+  }
+  return `<div class="ai-head"><b>Convert the metadata with Claude</b><button class="btn btn-secondary btn-sm" data-ai="convClose">Close</button></div><div class="ai-body">${body}${msg}</div>`;
+}
+async function convRun() {
+  const c = aiConv; if (!c || c.busy) return;
+  c.busy = true; c.msg = {text: 'Asking Claude to read the layout…', kind: 'info'}; c.ctrl = new AbortController(); aiRefresh();
+  try {
+    const wb = XLSX.read(c.bytes, {type: 'array'}), f = convFiles();
+    const user = `Plate files (${f.is384 ? '384-well' : '96-well'} mode): ${JSON.stringify(f.names)}\n\n${convDump(wb, 60000)}`;
+    const data = await aiCall({model: aiState.model, max_tokens: 8000, system: CONV_SYSTEM, messages: [{role: 'user', content: user}],
+      output_config: {effort: 'medium', format: {type: 'json_schema', schema: CONV_SCHEMA}}}, true, c.ctrl.signal);
+    if (data.stop_reason === 'refusal') throw new Error('Claude declined this request.');
+    const tb = (data.content || []).find(b => b.type === 'text');
+    let rc; try { rc = JSON.parse(tb.text); } catch (e) { throw new Error('Claude\'s answer could not be read. Try again or use another model.'); }
+    if (!rc.feasible) { c.msg = {text: 'Claude could not build a plate map: ' + (rc.explanation || 'the layout is unclear.'), kind: 'err'}; return; }
+    const res = buildMapFromRecipe(wb, rc);
+    if (res.errors.length) { c.msg = {text: 'The recipe does not fit the workbook: ' + res.errors.slice(0, 4).join('; '), kind: 'err'}; return; }
+    const out = mapBytes(mapWorkbook(res.aoa, 24));
+    let full; try { full = parseMetadata(out); } catch (e) { full = null; }
+    if (!full || !full.map || full.map.errors.length) { c.msg = {text: 'The converted file is not valid: ' + ((full && full.map && full.map.errors || []).slice(0, 3).join('; ') || 'no plates found'), kind: 'err'}; return; }
+    c.result = {bytes: out, name: c.name.replace(/\.xlsx?$/i, '') + ' (plate map).xlsx', explanation: rc.explanation, infoHtml: mapInfoHtml(full)};
+    c.msg = null;
+  } catch (e) { if (e.name !== 'AbortError') c.msg = {text: e.message, kind: 'err'}; }
+  finally { c.busy = false; c.ctrl = null; aiRefresh(); }
+}
+function convUse() {
+  const c = aiConv; if (!c || !c.result) return;
+  const r = c.result; convClose();
+  loadMetaBytes(r.bytes, r.name);
+}
+
+function downloadPlateMap() {
+  const r = plateMapFromCurrent();
+  downloadData(r.bytes, r.name);
 }
 
 // Excel plate exports (Tecan i-control / Magellan): flatten every sheet to CSV text first.
@@ -2036,24 +2635,30 @@ function adaptFitDefaults(meta, grid, numPlates) {
 function parseMetadata(bytes) {
   const wb = XLSX.read(bytes, {type:'array', cellStyles:true});
 
-  const dilSheet = wb.Sheets['Dilutions'];
-  const stdStart  = dilSheet['B2'] ? dilSheet['B2'].v : 1000;
-  const stdDil    = dilSheet['B3'] ? dilSheet['B3'].v : 5;
-  const sampleStart = dilSheet['B6'] ? dilSheet['B6'].v : 50;
-  const sampleDil   = dilSheet['B7'] ? dilSheet['B7'].v : 3;
+  const dilSheet = wb.Sheets['Dilutions'] || {};
+  let stdStart  = dilSheet['B2'] ? dilSheet['B2'].v : 1000;
+  let stdDil    = dilSheet['B3'] ? dilSheet['B3'].v : 5;
+  let sampleStart = dilSheet['B6'] ? dilSheet['B6'].v : 50;
+  let sampleDil   = dilSheet['B7'] ? dilSheet['B7'].v : 3;
+
+  // Plate map workbook: the doses written into the wells replace the Dilutions sheet (which may be missing), and
+  // the map names the unit.
+  const pm = parsePlateMap(wb), map = pm && pm.plates.length ? compileMap(pm) : null;
+  if (map && map.ladders.std) { stdStart = map.ladders.std[0]; stdDil = map.ladders.std[0] / map.ladders.std[1]; }
+  if (map && map.ladders.smp) { sampleStart = map.ladders.smp[0]; sampleDil = map.ladders.smp[1] / map.ladders.smp[0]; }
 
   // Unit of the standard concentration: the bracket in the Dilutions!A2 label, e.g. "(ng/mL)". ng/mL standards are
   // reported as µg/mL (÷1000, as always); any other unit is reported unchanged.
   const unitM = String((dilSheet['A2'] && dilSheet['A2'].v) || '').match(/\(([^)]+)\)/);
-  const unit = unitM ? unitM[1].trim() : 'ng/mL';
+  const unit = (map && map.unit) || (unitM ? unitM[1].trim() : 'ng/mL');
   const isNg = /^ng\s*\/\s*ml$/i.test(unit);
   const conDiv = isNg ? 1000 : 1, outUnit = isNg ? 'µg/mL' : unit;
 
   const seriesST = Array.from({length:8}, (_,i) => stdStart / Math.pow(stdDil, i));
   const seriesSA = Array.from({length:8}, (_,i) => sampleStart * Math.pow(sampleDil, i));
 
-  const namesSheet = wb.Sheets['Names'];
-  const allRows = XLSX.utils.sheet_to_json(namesSheet, {header:1});
+  const namesSheet = wb.Sheets['Names'] || {};
+  const allRows = wb.Sheets['Names'] ? XLSX.utils.sheet_to_json(namesSheet, {header:1}) : [];
   // Header row is identified by A1 === 'Plate' (data rows start with 'plate N - ...').
   // Don't test B1: it may be 'blank' (old template) or 'column 1' (current template).
   const hasHeader = allRows.length > 0 && allRows[0][0] === 'Plate';
@@ -2098,7 +2703,19 @@ function parseMetadata(bytes) {
   );
 
   const {fit, fromSheet, fitSource, fitWarnings, universalStd, odLimits} = parseFitSettings(wb);
-  return {names, colors, seriesST, seriesSA, stdStart, stdDil, sampleStart, sampleDil, unit, conDiv, outUnit, fit, fromSheet, fitSource, fitWarnings, universalStd, odLimits};
+  return {names, colors, seriesST, seriesSA, stdStart, stdDil, sampleStart, sampleDil, unit, conDiv, outUnit, fit, fromSheet, fitSource, fitWarnings, universalStd, odLimits, map};
+}
+// parseMetadata for the run: a plate-map workbook carries no Names rows, they come from how the plate files were split
+// (csvFiles[i].names, set by compileFiles). Throws when the map has problems.
+function currentMeta() {
+  const meta = parseMetadata(metaBytes);
+  if (meta.map) {
+    if (meta.map.errors.length) throw new Error('The plate map has problems: ' + meta.map.errors.join('; '));
+    meta.names = csvFiles.map(f => f.names || Array(12).fill(''));
+    meta.colors = meta.names.map(() => Array(12).fill(null));
+    if (csvFiles.some(f => !f.names)) throw new Error('The plate files were not split with this plate map: drop the plate files again (after loading the metadata).');
+  }
+  return meta;
 }
 
 // ─── PROCESSING PIPELINE ──────────────────────────────────────────────────────
@@ -4653,7 +5270,7 @@ function buildResultsTableSheet() {
   const r = review, {ec50Rows, conRows} = r.analysis;
   const hs = { font: { bold: true }, fill: { patternType: 'solid', fgColor: { rgb: 'FFDCE6F1' } } };
   // 384-well subplates are named "<file> · Subplate X" in ID1: show the letter in its own column.
-  const subLetter = p => (plateIdValue(r.grid, p, 1).match(/ · Subplate ([A-D])$/) || [])[1];
+  const subLetter = p => (plateIdValue(r.grid, p, 1).match(/ · Subplate ([A-Z])$/) || [])[1];
   const has384 = Array.from({length: r.numPlates}, (_, p) => subLetter(p)).some(Boolean);
   const data = [['ID1', 'ID2', 'ID3', ...(has384 ? ['Subplate'] : []), 'Sample Name', 'ED50', `Concentration (${r.meta.outUnit || 'µg/mL'})`, 'Standard curve', 'Concentration warning', 'ED50 warning']
     .map(h => ({ v: h, t: 's', s: hs }))];
@@ -4858,10 +5475,10 @@ async function runProcessing(saved, autoAI) {
     stage = 'reading the metadata workbook';
     log('Reading metadata...', 'info');
     prog.set(4, 'Reading metadata…');
-    const meta = parseMetadata(metaBytes);
+    const meta = currentMeta();
     meta.detectOutliers = document.getElementById('detectChk').checked;
-    log(`  ${meta.names.length} plate name row(s) found.`);
-    for (const m of metaCheck(meta.names)) log(`  ${m}`, 'warn');
+    log(meta.map ? `  Plate map: ${meta.map.plates.length} plate(s), ${meta.names.length} plate(s) after cutting.` : `  ${meta.names.length} plate name row(s) found.`);
+    for (const m of metaCheck(meta.names, meta.map ? i => csvFiles[i].name : undefined)) log(`  ${m}`, 'warn');
     log(`  Standard: ${meta.stdStart} ${meta.unit}, 1:${meta.stdDil} dilution. Concentrations are reported in ${meta.outUnit}.`);
     log(`  Samples: 1:${meta.sampleStart} start, 1:${meta.sampleDil} dilution.`);
     const adaptNote = adaptFitDefaults(meta, grid, numPlates);
@@ -5357,11 +5974,12 @@ function aiSyncOpenButton() {
   bt.textContent = aiOpenLabel(); bt.classList.toggle('done', aiAllDone());
 }
 function aiRefresh() {
-  const el = document.getElementById('reviewAI'); if (el && aiState.open) el.innerHTML = aiState.progressOnly ? aiProgressHtml() : aiCardHtml();
+  const el = document.getElementById('reviewAI'); if (el && aiState.open) el.innerHTML = aiState.convert ? convHtml() : aiState.progressOnly ? aiProgressHtml() : aiCardHtml();
   aiSyncOpenButton();
   if (document.getElementById('autoAiChk').checked) autoAiRender();
 }
 function aiOpenDialog(open, progressOnly) {
+  if (!open && aiState.convert) { aiState.convert = false; if (aiConv) { if (aiConv.ctrl) aiConv.ctrl.abort(); aiConv = null; } }
   aiState.open = open;
   // Reopened while the automatic run is still going, the dialog shows its progress again.
   if (open) aiState.progressOnly = !!progressOnly || !!(aiState.bulk && aiState.progressOnly);
@@ -5455,6 +6073,10 @@ document.addEventListener('click', e => {
   if (!b || b.disabled) return;
   switch (b.dataset.ai) {
     case 'open': aiOpenDialog(true); break;
+    case 'convGo': convRun(); break;
+    case 'convUse': convUse(); break;
+    case 'convClose': convClose(); break;
+    case 'convDownload': if (aiConv && aiConv.result) downloadData(aiConv.result.bytes, aiConv.result.name); break;
     case 'close': aiOpenDialog(false); break;
     case 'test': aiTest(); break;
     case 'ask': aiAsk(); break;
@@ -5482,6 +6104,7 @@ document.addEventListener('change', e => {
   if (k === 'key') aiState.key = f.value;
   else if (k === 'remember') aiState.remember = f.checked;
   else if (k === 'consent') aiState.consent = f.checked;
+  else if (k === 'convConsent') { if (aiConv) aiConv.consent = f.checked; }
   else if (k === 'skipAccepted') aiState.skipAccepted = f.checked;
   else if (k === 'model') aiState.model = f.value;
   else if (k === 'thorough') aiState.thorough = f.checked;
@@ -5490,7 +6113,7 @@ document.addEventListener('change', e => {
     else localStorage.removeItem(AI_KEY_STORE);
   } catch (err) {}
   if (f.closest('#autoAiPanel')) return updateProcessBtn();
-  if (k === 'model' || k === 'consent' || k === 'key') aiRefresh(); else aiSyncButtons();
+  if (k === 'model' || k === 'consent' || k === 'convConsent' || k === 'key') aiRefresh(); else aiSyncButtons();
   if (k === 'key') updateProcessBtn();
 });
 

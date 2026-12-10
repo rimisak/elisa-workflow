@@ -282,6 +282,10 @@ h1{font-size:20px;font-weight:600;letter-spacing:-.3px}
 .rv-tab.on{background:#007aff;border-color:#007aff;color:#fff}
 .keycap{font:inherit;font-size:10px;font-weight:600;margin-left:6px;padding:0 5px;border-radius:4px;border:1px solid currentColor;border-bottom-width:2px;opacity:.85}
 .pt-strip{display:flex;flex-wrap:wrap;gap:3px;margin-top:4px;padding:4px;max-height:182px;overflow-y:auto}
+.pgroup{display:flex;flex-wrap:wrap;align-items:center;gap:3px;width:100%;margin-top:3px}
+.pg-label{font-size:12px;color:#6c6c70;margin-right:4px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.batch-thumb{display:inline-flex;align-items:center;gap:10px;margin-left:12px;vertical-align:middle;font-weight:400;color:#6c6c70;font-size:12px}
+.batch-thumb svg{width:132px;height:auto;display:block}
 .ptile{min-width:30px;height:24px;padding:0 4px;border-radius:5px;border:1px solid #d1d1d6;background:#f2f2f7;font-size:12px;cursor:pointer;color:#636366}
 .ptile.flag{background:#fff0d6;border-color:#ff9500;color:#a35c00}
 .ptile.edit{background:#e4f0ff;border-color:#007aff;color:#0050b3}
@@ -643,7 +647,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers, OD values, fit results, dilutions and standard concentrations (no sample names) to Anthropic, with your own key and after you tick the consent box. <b>Convert to a plate map with Claude</b> (offered for a workbook the app cannot read) sends that workbook's text, <i>including sample names</i>, and the plate file names, again with your own key and its own consent box. Both can also run without a key: you copy the prompt yourself and paste the reply back, and the app sends nothing. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.100.7 &nbsp;·&nbsp; 10/12/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.101.0 &nbsp;·&nbsp; 10/12/2026</div>
 
 <script>
 'use strict';
@@ -980,11 +984,10 @@ let plateLoadGen = 0;   // a newer load (e.g. the plate map arriving) makes an o
 let mapCache = null;
 function getMapState() {
   if (!metaBytes) return null;
-  const key = mapOpts.blankAll ? 1 : 0;
-  if (mapCache && mapCache.bytes === metaBytes && mapCache.key === key) return mapCache.state;
+  if (mapCache && mapCache.bytes === metaBytes) return mapCache.state;
   let state = null;
   try { state = parseMetadata(metaBytes).map; } catch (e) { state = null; }
-  mapCache = {bytes: metaBytes, key, state};
+  mapCache = {bytes: metaBytes, state};
   return state;
 }
 // Read the dropped plate files again (a plate map was loaded, removed or changed: it decides how plates are split).
@@ -1817,8 +1820,6 @@ const MAP_SHEETS = ['Plate map', 'Plate map (optional)', 'Layout (optional)', 'L
 const MAP_ROWS = 'ABCDEFGHIJKLMNOP';
 const SUB_LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 const mapSheetOf = wb => MAP_SHEETS.find(n => wb.SheetNames.includes(n));
-// blankAll: put the blank wells into every subplate even if that needs more subplates
-const mapOpts = {blankAll: false};
 
 // "Standard" / "std" → standard; water, blank…, buffer, empty → blank; anything else keeps its text.
 function mapName(raw) {
@@ -1950,19 +1951,24 @@ function regionSeries(cells, lad, errors, notes) {
   }
   return out;
 }
-// Cuts one region into subplates of at most 12 columns: [blank] + samples + standard (standard last, copied into every
-// subplate). Samples are spread evenly. The blank wells ride along when that needs no extra subplate (or `blankAll`).
-function planRegion(rg, lad, opts) {
+// A batch label from its sample names: "EQ1–EQ10"; words every name ends with (a shared date) are dropped.
+function batchLabel(names) {
+  if (!names.length) return 'standard only';
+  const w = names.map(n => String(n).split(/\s+/));
+  let cut = 0;
+  while (names.length > 1 && w.every(a => a.length - cut > 1 && a[a.length - 1 - cut] === w[0][w[0].length - 1 - cut])) cut++;
+  const short = a => a.slice(0, a.length - cut).join(' ');
+  return names.length === 1 ? short(w[0]) : short(w[0]) + '–' + short(w[w.length - 1]);
+}
+// Cuts one region into batches of at most 10 samples, each a 96-well plate: [blank] + samples + standard (standard last,
+// copied into every batch; the blank wells too). Samples are spread evenly over the batches.
+const BATCH_MAX = 10;
+function planRegion(rg, lad) {
   const errors = [], notes = [];
   const ser = regionSeries(rg.cells, lad, errors, notes);
-  const S = ser.samples, hasStd = !!ser.std, cap = hasStd ? 11 : 12;
+  const S = ser.samples, hasStd = !!ser.std;
   if (!S.length && !ser.std) { errors.push('no sample or standard series found'); return {subs: [], errors, notes}; }
-  let nSub = Math.max(1, Math.ceil(S.length / cap)), useBlank = false;
-  if (ser.blank) {
-    const nWith = Math.max(1, Math.ceil(S.length / (cap - 1)));
-    if (opts.blankAll || nWith <= nSub) { useBlank = true; nSub = nWith; }
-    else notes.push('the blank wells are left out (they would need an extra subplate; tick "blank in every subplate" to keep them)');
-  }
+  const nSub = Math.max(1, Math.ceil(S.length / BATCH_MAX)), useBlank = !!ser.blank;
   const rowsSeen = [...new Set(rg.cells.map(w => w.r))].sort((a, b) => a - b);
   const blankCol = ser.blank ? Array.from({length: 8}, (_, i) => {
     const ws = ser.blank.filter(w => w.r === rowsSeen[i]);
@@ -1978,27 +1984,31 @@ function planRegion(rg, lad, opts) {
     if (useBlank) { cols[0] = blankCol; names[0] = 'blank'; c0 = 1; }
     mine.forEach((sr, i) => { cols[c0 + i] = sr.refs; names[c0 + i] = sr.name; });
     if (hasStd) { cols[11] = ser.std.refs; names[11] = 'standard'; }
-    subs.push({names, cols, nSamples: mine.length, blank: useBlank, std: hasStd});
+    subs.push({names, cols, nSamples: mine.length, blank: useBlank, std: hasStd, label: batchLabel(mine.map(m => m.name))});
   }
   if (!hasStd) notes.push('no standard in this region (borrow one from another plate in the review)');
-  return {subs, errors, notes};
+  return {subs, errors, notes, nSamples: S.length};
 }
 // Whole workbook: every plate's regions → subplates, one shared dose ladder. Returns the compiled state used by the
 // loader, the preview and parseMetadata: {plates, ladders, unit, errors}. Nothing here touches plate data.
-function compileMap(pm, opts) {
+function compileMap(pm) {
   const lad = {std: null, smp: null}, errors = [], plates = [];
   for (const p of pm.plates) {
-    const subs = [], pErr = [], pNotes = [];
+    const subs = [], pErr = [], pNotes = [], pRegions = [];
     let maxR = 0, maxC = 0;
     for (const rg of p.regions) {
       for (const w of rg.cells) { maxR = Math.max(maxR, w.r); maxC = Math.max(maxC, w.c); }
-      const pl = planRegion(rg, lad, opts || mapOpts), tag = rg.label ? rg.label + ': ' : '';
+      const pl = planRegion(rg, lad), tag = rg.label ? rg.label + ': ' : '';
       pl.errors.forEach(e => pErr.push(tag + e));
       pl.notes.forEach(n => pNotes.push(tag + n));
       pl.subs.forEach(s => subs.push({...s, region: rg.label}));
+      if (pl.subs.length) pRegions.push({label: rg.label, nSamples: pl.nSamples, sizes: pl.subs.map(s => s.nSamples), std: pl.subs[0].std, blank: pl.subs[0].blank});
     }
     subs.forEach((s, i) => { s.letter = SUB_LETTERS[i] || String(i + 1); });
-    plates.push({num: p.num, hint: p.hint, size: maxR >= 8 || maxC >= 12 ? 384 : 96, subs, errors: pErr, notes: pNotes, regions: p.regions});
+    // Labels must be unique inside a plate (they name the batch in the review).
+    const seen = new Map();
+    subs.forEach(s => { const key = s.region + '|' + s.label, n = (seen.get(key) || 0) + 1; seen.set(key, n); if (n > 1) s.label += ` (${n})`; });
+    plates.push({num: p.num, hint: p.hint, size: maxR >= 8 || maxC >= 12 ? 384 : 96, subs, errors: pErr, notes: pNotes, regions: p.regions, regionInfo: pRegions});
     pErr.forEach(e => errors.push(`${p.num ? 'Plate ' + p.num : 'All plates'}: ${e}`));
   }
   for (const [k, lab] of [['std', 'standard'], ['smp', 'sample']]) {
@@ -2050,6 +2060,15 @@ function buildSubBlocks(blocks, sub) {
 function isIdentitySub(sub) {
   return sub.cols.every((col, j) => !col || col.every((refs, i) => refs && refs.length === 1 && refs[0].r === i && refs[0].c === j));
 }
+// Where a batch's wells sit on the source plate: [[row, col, role]] with role 0 sample, 1 standard, 2 blank (for the thumbnail).
+function subOrigin(sub) {
+  const out = [], seen = new Set();
+  sub.cols.forEach((col, j) => col && col.forEach(refs => (refs || []).forEach(w => {
+    const k = w.r * 100 + w.c; if (seen.has(k)) return; seen.add(k);
+    out.push([w.r, w.c, sub.names[j] === 'standard' ? 1 : sub.names[j] === 'blank' ? 2 : 0]);
+  })));
+  return out;
+}
 // Split the loaded plate files by the map. `items` = [{name, text, is384}] in file-name order; `fallback(item)` gives the
 // ordinary result for a file the map cannot serve. Results come back in map order, each with `names` (12 sample names).
 function compileFiles(items, cm, fallback) {
@@ -2072,11 +2091,12 @@ function compileFiles(items, cm, fallback) {
         res = normalizePlateText(it.text, it.name);
         res = {name: it.name, text: res.text, reader: res.reader, warnings: res.warnings};
       } else {
-        const r = readerToCanonicalText({reader, plateName: `${base}${sub.region ? ' · ' + sub.region : ''}${several ? ' · Subplate ' + sub.letter : ''}`, blocks: buildSubBlocks(parsed.blocks, sub)});
-        res = {name: `${it.name}${sub.region ? ' · ' + sub.region : ''}${several ? ' · Subplate ' + sub.letter : ''}`, text: r.text,
-               reader: `plate map${several ? ', subplate ' + sub.letter : ''}`, warnings: s === 0 ? [...r.warnings, ...plate.notes] : []};
+        const tail = `${sub.region ? ' · ' + sub.region : ''}${several ? ' · ' + sub.label : ''}`;
+        const r = readerToCanonicalText({reader, plateName: base + tail, blocks: buildSubBlocks(parsed.blocks, sub)});
+        res = {name: it.name + tail, text: r.text,
+               reader: `plate map${several ? ', batch ' + sub.label : ''}`, warnings: s === 0 ? [...r.warnings, ...plate.notes] : []};
       }
-      out.push({...res, names: sub.names, src: it.name, mapPlate: pi, sub: s, how});
+      out.push({...res, names: sub.names, src: it.name, mapPlate: pi, sub: s, how, batch: several ? sub.label : '', region: sub.region || '', size: plate.size, origin: subOrigin(sub)});
     });
   }
   return out;
@@ -2085,10 +2105,6 @@ function compileFiles(items, cm, fallback) {
 // ─── PLATE MAP: preview in the metadata box ───────────────────────────────────
 const mapOpen = new Set([0]);   // map plates whose picture is unfolded
 function mapToggle(pi, open) { if (open) mapOpen.add(pi); else mapOpen.delete(pi); }
-function onMapBlankToggle(on) {
-  mapOpts.blankAll = on; mapCache = null;
-  resplitPlates(); updateMetaInfo();
-}
 // One plate of the map as dots: colour = subplate, fading with the dose, standard orange with a dark outline,
 // blank grey; hollow = labelled in the map but not used, faint = empty in the map.
 function mapPlateSvg(plate) {
@@ -2099,13 +2115,13 @@ function mapPlateSvg(plate) {
     const k = w.r + ',' + w.c;
     if (!info.has(k)) info.set(k, {sub: si, role: s.names[j] === 'standard' ? 'std' : s.names[j] === 'blank' ? 'blank' : 'smp', i});
   }))));
-  let svg = `<svg viewBox="0 0 ${x0 + C * cs + 4} ${y0 + R * cs + 4}" style="width:100%;max-width:${big ? 460 : 320}px;display:block" role="img" aria-label="${plate.size}-well plate map: wells coloured by subplate">`;
+  let svg = `<svg viewBox="0 0 ${x0 + C * cs + 4} ${y0 + R * cs + 4}" style="width:100%;max-width:${big ? 460 : 320}px;display:block" role="img" aria-label="${plate.size}-well plate map: wells coloured by batch">`;
   for (let c = 0; c < C; c++) svg += `<text x="${x0 + c * cs + cs / 2}" y="11" text-anchor="middle" font-size="8" fill="#6c6c70">${c + 1}</text>`;
   for (let r = 0; r < R; r++) {
     svg += `<text x="${x0 - 5}" y="${y0 + r * cs + cs / 2 + 3}" text-anchor="end" font-size="8" fill="#6c6c70">${MAP_ROWS[r]}</text>`;
     for (let c = 0; c < C; c++) {
       const k = r + ',' + c, o = info.get(k), w = inMap.get(k), cx = x0 + c * cs + cs / 2, cy = y0 + r * cs + cs / 2, rad = cs / 2 - 2;
-      const tip = `${MAP_ROWS[r]}${c + 1}${w ? ' · ' + w.name + (w.dose !== null ? ' @ ' + fmtDose(w.dose) : '') : ''}${o ? ' · subplate ' + (plate.subs[o.sub].letter) : w ? ' · not used' : ''}`;
+      const tip = `${MAP_ROWS[r]}${c + 1}${w ? ' · ' + w.name + (w.dose !== null ? ' @ ' + fmtDose(w.dose) : '') : ''}${o ? ' · batch ' + plate.subs[o.sub].label : w ? ' · not used' : ''}`;
       if (o) {
         const fill = o.role === 'std' ? '#ff9500' : o.role === 'blank' ? '#aeaeb2' : SUB_COLORS[o.sub % SUB_COLORS.length];
         svg += `<circle cx="${cx}" cy="${cy}" r="${rad}" fill="${fill}" fill-opacity="${o.role === 'smp' ? 1 - o.i * 0.095 : o.role === 'blank' ? .6 : 1 - o.i * 0.07}"${o.role === 'std' ? ' stroke="#1d1d1f" stroke-width="1"' : ''}><title>${escapeXml(tip)}</title></circle>`;
@@ -2126,12 +2142,12 @@ function mapInfoHtml(meta) {
   cm.plates.forEach((p, pi) => {
     const srcs = [...new Set(csvFiles.filter(f => f.mapPlate === pi).map(f => f.src))];
     const files = srcs.length ? srcs.map(esc).join(', ') : (csvFiles.length ? '<i style="color:#b26a00">no plate file</i>' : '<i>no plate file loaded yet</i>');
-    const legend = p.subs.map((s, si) => `<div><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${SUB_COLORS[si % SUB_COLORS.length]};margin-right:6px"></span><b>Subplate ${s.letter}</b>${s.region ? ' · ' + esc(s.region) : ''}: ${s.nSamples} sample${s.nSamples === 1 ? '' : 's'}${s.std ? ' + standard' : ' (no standard)'}${s.blank ? ' + blank' : ''}</div>`).join('');
-    h += `<details ${mapOpen.has(pi) ? 'open' : ''} ontoggle="mapToggle(${pi}, this.open)" style="margin-top:6px"><summary style="cursor:pointer;font-weight:600">${p.num ? 'Plate ' + p.num : 'All plates'} → ${files} · ${p.size}-well · ${p.subs.length} subplate${p.subs.length === 1 ? '' : 's'}${p.errors.length ? ' <span style="color:#c0392b">· problems</span>' : ''}</summary>
-      ${p.errors.map(bad).join('')}${p.notes.map(warn).join('')}
+    const legend = p.subs.map((s, si) => `<div><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${SUB_COLORS[si % SUB_COLORS.length]};margin-right:6px"></span><b>${esc(s.label)}</b>${s.region ? ' <span style="color:#6c6c70">(' + esc(s.region) + ')</span>' : ''}: ${s.nSamples} sample${s.nSamples === 1 ? '' : 's'}${s.std ? ' + standard' : ' (no standard)'}${s.blank ? ' + blank' : ''}</div>`).join('');
+    const plain = (p.regionInfo || []).map(g => `<div>${g.label ? '<b>' + esc(g.label) + '</b>: ' : ''}${g.nSamples} sample${g.nSamples === 1 ? '' : 's'} → ${g.sizes.length} batch${g.sizes.length === 1 ? '' : 'es'} (${g.sizes.join(', ')}), ${g.std ? 'each with the standard' + (g.blank ? ' and the blank' : '') + ' (wells with the same name and dose are averaged)' : 'no standard'}</div>`).join('');
+    h += `<details ${mapOpen.has(pi) ? 'open' : ''} ontoggle="mapToggle(${pi}, this.open)" style="margin-top:6px"><summary style="cursor:pointer;font-weight:600">${p.num ? 'Plate ' + p.num : 'All plates'} → ${files} · ${p.size}-well · ${p.subs.length} batch${p.subs.length === 1 ? '' : 'es'}${p.errors.length ? ' <span style="color:#c0392b">· problems</span>' : ''}</summary>
+      ${p.errors.map(bad).join('')}${p.notes.map(warn).join('')}<div style="margin-top:4px">${plain}</div>
       <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start;margin-top:6px"><div style="flex:1 1 300px;min-width:0">${mapPlateSvg(p)}</div><div style="flex:1 1 200px;line-height:1.7">${legend}<div style="margin-top:4px">Orange outlined = standard, grey = blank, fading colour = dilution, hollow = in the map but not used.</div></div></div></details>`;
   });
-  h += `<label style="display:flex;gap:6px;align-items:center;margin-top:8px;cursor:pointer"><input type="checkbox" ${mapOpts.blankAll ? 'checked' : ''} onchange="onMapBlankToggle(this.checked)"> Put the blank wells into every subplate (may need more subplates; by default only when they fit)</label>`;
   return h;
 }
 
@@ -4223,7 +4239,7 @@ function plateBlockHtml(pc) {
   }
   const prevBar = pc.samples.length > 1 ? stepBarHtml(pc, p, -1) : '', nextBar = pc.samples.length > 1 ? stepBarHtml(pc, p, 1) : '';
   return `<div class="plate-charts-block${r.cur === p ? ' current' : ''}${acc || (!fl.count && plateResolved(p)) ? ' is-acc' : fl.count ? ' is-flag' : ''}" id="plateBlock${p}" data-plate="${p}">
-    <div class="plate-charts-header">${escapeXml(plateLabel(p))}
+    <div class="plate-charts-header">${escapeXml(plateLabel(p))}${batchThumbHtml(p)}
     </div>
     ${banner}
     ${stdBar}
@@ -4242,16 +4258,43 @@ function plateBlockHtml(pc) {
   </div>`;
 }
 
+// A small map of the source plate for a batch: this batch's wells coloured (samples blue, standard orange, blank grey), the
+// other batches of the same plate faint. '' for plates that were not cut by a plate map.
+function batchThumbHtml(p) {
+  const r = review, f = r.files && r.files[p];
+  if (!f || !f.batch) return '';
+  const mine = csvFiles.find(c => c.name === f.name);
+  if (!mine || !mine.origin) return '';
+  const size = mine.size === 384 ? 384 : 96, R = size === 384 ? 16 : 8, C = size === 384 ? 24 : 12, cs = 5;
+  const own = new Map(mine.origin.map(([rr, cc, role]) => [rr + ',' + cc, role]));
+  const others = new Set();
+  csvFiles.filter(c => c.src === mine.src && c.mapPlate === mine.mapPlate && c !== mine && c.origin).forEach(c => c.origin.forEach(([rr, cc]) => others.add(rr + ',' + cc)));
+  let svg = `<svg viewBox="0 0 ${C * cs} ${R * cs}" role="img" aria-label="Where this batch sits on the ${size}-well plate">`;
+  for (let rr = 0; rr < R; rr++) for (let cc = 0; cc < C; cc++) {
+    const k = rr + ',' + cc, role = own.get(k), x = cc * cs + cs / 2, y = rr * cs + cs / 2;
+    const fill = role === 1 ? '#ff9500' : role === 2 ? '#8e8e93' : role === 0 ? '#007aff' : others.has(k) ? '#c7c7cc' : '#ececf0';
+    svg += `<circle cx="${x}" cy="${y}" r="${role !== undefined ? 2.1 : 1.6}" fill="${fill}"/>`;
+  }
+  return `<span class="batch-thumb">${svg + '</svg>'}<span>${escapeXml(f.region ? f.region + ' · ' : '')}samples ${escapeXml(f.batch)}</span></span>`;
+}
 function plateTilesHtml() {
   const r = review;
+  const groupOf = p => { const f = r.files && r.files[p]; return f && f.batch ? (f.src || f.name).replace(/\.[^.]+$/, '') + (f.region ? ' · ' + f.region : '') : null; };
+  let last = null;
   return [...Array(r.numPlates).keys()].map(p => {
+    const g = groupOf(p), head = g !== last && g ? `<span class="pg-label" title="${escapeXml(g)}">${escapeXml(g)}</span>` : '', foot = g !== last && last ? '</div>' : '';
+    const open = g !== last && g ? '<div class="pgroup">' : '';
+    last = g;
+    return foot + open + head + tileHtml(p);
+  }).join('') + (last ? '</div>' : '');
+  function tileHtml(p) {
     if (!r.analysis.plateCharts[p]) return `<button class="ptile pend" disabled title="${escapeXml(plateLabel(p))} — still fitting…">${p + 1}</button>`;
     const f = plateFlags(r.analysis.plateCharts[p]), ex = plateExclCount(p);
     const res = !r.accepted.has(p) && plateResolved(p);
     const cls = r.accepted.has(p) ? (r.aiAcc.has(p) ? 'aiacc' : 'fin') : f.count ? 'flag' : res ? 'res' : ex ? 'edit' : 'acc';
     const tip = plateLabel(p) + (r.accepted.has(p) ? (r.aiAcc.has(p) ? ' — accepted by Claude (not yet confirmed by you)' : ' — accepted') : f.count ? ' — ' + f.reasons.slice(0, 4).join('; ') : res ? ' — resolved by exclusion' : ex ? ' — edited' : ' — clean');
     return `<button class="ptile ${cls}${r.cur === p ? ' cur' : ''}${r.fresh && r.fresh.has(p) ? ' pop' : ''}" data-goto="${p}" title="${escapeXml(tip)}">${p + 1}${r.accepted.has(p) ? (r.aiAcc.has(p) ? '✓' : '✓✓') : ''}</button>`;
-  }).join('');
+  }
 }
 
 function reviewHeaderHtml() {
@@ -5181,9 +5224,10 @@ function buildResultsTableSheet() {
   const r = review, {ec50Rows, conRows} = r.analysis;
   const hs = { font: { bold: true }, fill: { patternType: 'solid', fgColor: { rgb: 'FFDCE6F1' } } };
   // 384-well subplates are named "<file> · Subplate X" in ID1: show the letter in its own column.
-  const subLetter = p => (plateIdValue(r.grid, p, 1).match(/ · Subplate ([A-Z])$/) || [])[1];
+  const subLetter = p => { const f = r.files && r.files[p]; return (f && f.batch) || (plateIdValue(r.grid, p, 1).match(/ · Subplate ([A-Z])$/) || [])[1]; };
+  const batchCol = (r.files || []).some(f => f && f.batch) ? 'Batch' : 'Subplate';
   const has384 = Array.from({length: r.numPlates}, (_, p) => subLetter(p)).some(Boolean);
-  const data = [['ID1', 'ID2', 'ID3', ...(has384 ? ['Subplate'] : []), 'Sample Name', 'ED50', `Concentration (${r.meta.outUnit || 'µg/mL'})`, 'Standard curve', 'Concentration warning', 'ED50 warning']
+  const data = [['ID1', 'ID2', 'ID3', ...(has384 ? [batchCol] : []), 'Sample Name', 'ED50', `Concentration (${r.meta.outUnit || 'µg/mL'})`, 'Standard curve', 'Concentration warning', 'ED50 warning']
     .map(h => ({ v: h, t: 's', s: hs }))];
   for (let p = 0; p < r.numPlates; p++) {
     const ids = [1, 2, 3].map(n => plateIdValue(r.grid, p, n));
@@ -5361,7 +5405,7 @@ async function runProcessing(saved, autoAI) {
     stage = 'parsing the CSV files';
     log('Parsing CSV files...', 'info');
     prog.set(1, 'Parsing files…');
-    const files = csvFiles.map(f => ({name: f.name, sig: textSig(f.text)}));
+    const files = csvFiles.map(f => ({name: f.name, sig: textSig(f.text), ...(f.batch !== undefined ? {src: f.src, batch: f.batch, region: f.region || ''} : {})}));
     const csvArrays = csvFiles.map(f => parseCsvText(f.text));
     const numPlates = csvArrays.length;
     log(`  ${numPlates} plate(s) parsed.`);

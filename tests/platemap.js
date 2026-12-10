@@ -27,7 +27,7 @@ function grab(name) {
   }
   return appJs.slice(i, k + 1);
 }
-const names = ['NOTE_COLS', 'TEMPLATE_YELLOW', 'MAP_SHEETS', 'MAP_ROWS', 'SUB_LETTERS', 'mapSheetOf', 'mapOpts', 'mapName', 'parseDose', 'parseWell', 'parsePlateMap', 'sameLadder', 'fmtDose',
+const names = ['BATCH_MAX', 'batchLabel', 'subOrigin', 'NOTE_COLS', 'TEMPLATE_YELLOW', 'MAP_SHEETS', 'MAP_ROWS', 'SUB_LETTERS', 'mapSheetOf', 'mapName', 'parseDose', 'parseWell', 'parsePlateMap', 'sameLadder', 'fmtDose',
   'regionSeries', 'planRegion', 'compileMap', 'pairMapPlates', 'buildSubBlocks', 'isIdentitySub', 'compileFiles',
   'SUBPLATES', 'subplateOf384', 'split384Text', 'mapAoa', 'mapWorkbook', 'mapBlocksFromNames', 'buildMapFromRecipe', 'MAP_NOTES',
   'detectReader', 'splitReaderLine', 'readerNumber', 'pickDelimiter', 'blockWavelength', 'parseReaderText', 'readerToCanonicalText', 'normalizePlateText', 'parse384Blocks'];
@@ -75,19 +75,17 @@ const cm = api.compileMap(pm);
 check(cm.errors.length === 0, 'compileMap: no errors' + (cm.errors.length ? ' (' + cm.errors.join(' | ') + ')' : ''));
 check(eq(cm.ladders.std, STD) && eq(cm.ladders.smp, SMP), 'ladders: standard 2000 ÷5, samples 1:50 ×3');
 const p1 = cm.plates[0];
-check(p1.size === 384 && p1.subs.length === 4, 'plate 1: 384-well, 22 samples per region fit 2 subplates each (4 in all)');
-check(p1.subs.every(s => s.nSamples === 11 && s.names[11] === 'standard' && !s.blank), 'plate 1: 11 samples + standard per subplate, blank left out (no room)');
-check(p1.notes.some(n => /blank wells are left out/.test(n)), 'plate 1: says why the blank is left out');
-check(p1.subs[0].names[0] === 'EQ1 Sep-25' && p1.subs[1].names[0] === 'EQ12 Sep-25' && p1.subs[2].names[0] === 'EQ1 Nov-24', 'plate 1: names and region order (same sample on two dates stays two series)');
-check(p1.subs[0].letter === 'A' && p1.subs[3].letter === 'D' && p1.subs[2].region === 'bottom', 'plate 1: letters A-D, regions kept');
+check(p1.size === 384 && p1.subs.length === 6, 'plate 1: 384-well, 22 samples per region → 3 batches each (6 in all)');
+check(p1.subs.every(s => s.nSamples <= 10 && s.names[11] === 'standard' && s.blank && s.names[0] === 'blank'), 'plate 1: at most 10 samples + blank + standard per batch');
+check(p1.subs.slice(0, 3).map(s => s.nSamples).join() === '8,7,7' && p1.regionInfo[0].sizes.join() === '8,7,7', 'plate 1: 22 samples spread evenly (8, 7, 7)');
+check(p1.subs[0].names[1] === 'EQ1 Sep-25' && p1.subs[1].names[1] === 'EQ9 Sep-25' && p1.subs[3].names[1] === 'EQ1 Nov-24', 'plate 1: names and region order (same sample on two dates stays two series)');
+check(p1.subs[0].label === 'EQ1–EQ8' && p1.subs[3].region === 'bottom' && p1.subs[3].label === 'EQ1–EQ8', 'plate 1: batches are labelled by their first and last sample (shared date dropped)');
 const p2 = cm.plates[1];
-check(p2.subs.length === 4 && p2.subs.every(s => s.nSamples === 8 && s.blank && s.names[0] === 'blank'), 'plate 2: 16 samples + blank + standard → 2 balanced subplates (8 + 8) per region, blank kept');
+check(p2.subs.length === 4 && p2.subs.every(s => s.nSamples === 8 && s.blank && s.names[0] === 'blank'), 'plate 2: 16 samples + blank + standard → 2 balanced batches (8 + 8) per region, blank kept');
 check(p2.notes.some(n => /2 wells per dose are averaged/.test(n)), 'plate 2: standard replicates reported');
 const blankRefs = p2.subs[0].cols[0];
 check(blankRefs.length === 8 && blankRefs.every(r => r && r.length >= 1), 'plate 2: blank column has wells in every row');
-api.mapOpts.blankAll = true;
-check(api.compileMap(pm).plates[0].subs.length === 6, 'blankAll: plate 1 needs 6 subplates (3 per region)');
-api.mapOpts.blankAll = false;
+check(api.batchLabel(['A 1', 'A 2', 'A 3']) === 'A 1–A 3' && api.batchLabel(['X']) === 'X' && api.batchLabel(['S1 d', 'S2 d']) === 'S1–S2', 'batchLabel: first–last, shared trailing word dropped');
 
 // ---- errors ----
 const bad1 = api.compileMap(api.parsePlateMap(bookOf([['Plate 1'], ['A', 'S1@50', 'S1@150', 'S1@450'], ['B', 'S1@1350']])));
@@ -114,17 +112,17 @@ function csv384(id3) {
 const items = [{name: 'b.CSV', text: csv384('IV4_p2'), is384: true}, {name: 'a.CSV', text: csv384('IV4_p1'), is384: true}];
 const plain = it => [{name: it.name, text: '', reader: 'x', warnings: []}];
 const res = api.compileFiles(items, cm, plain);
-check(res.length === 8, 'compileFiles: two 384 files → 8 plates');
-check(res[0].src === 'a.CSV' && res[0].how === 'plate number in the file' && res[4].src === 'b.CSV', 'files are paired by the plate number in the ID3 line and put in map order');
-check(res[0].name === 'a.CSV · top · Subplate A' && res[3].name === 'a.CSV · bottom · Subplate D', 'subplate names carry region and letter');
-const g0 = api.parseReaderText(res[0].text, 'x').blocks[0].rows;   // subplate A of plate 1: samples EQ1..EQ11 (cols 1-11), standard last (col 24)
-check(Math.abs(g0[0][0] - val(0, 0)) < 1e-9 && Math.abs(g0[3][2] - val(3, 2)) < 1e-9 && Math.abs(g0[7][10] - val(7, 10)) < 1e-9, 'subplate A: sample columns hold their source wells (A1, D3, H11)');
-check(Math.abs(g0[0][11] - val(0, 23)) < 1e-9 && Math.abs(g0[7][11] - val(7, 23)) < 1e-9, 'subplate A: standard column is source column 24');
+check(res.length === 10, 'compileFiles: two 384 files → 10 batches (6 + 4)');
+check(res[0].src === 'a.CSV' && res[0].how === 'plate number in the file' && res[6].src === 'b.CSV', 'files are paired by the plate number in the ID3 line and put in map order');
+check(res[0].name === 'a.CSV · top · EQ1–EQ8' && res[3].name === 'a.CSV · bottom · EQ1–EQ8' && res[0].batch === 'EQ1–EQ8' && res[0].region === 'top' && res[0].origin.length > 8 * 9 - 1, 'batch names carry region and sample range; the origin wells are kept for the thumbnail');
+const g0 = api.parseReaderText(res[0].text, 'x').blocks[0].rows;   // batch 1 of plate 1: blank, samples EQ1..EQ8 (cols 2-9), standard last (col 24)
+check(Math.abs(g0[0][1] - val(0, 0)) < 1e-9 && Math.abs(g0[3][3] - val(3, 2)) < 1e-9 && Math.abs(g0[7][8] - val(7, 7)) < 1e-9, 'batch 1: sample columns hold their source wells (A1, D3, H8)');
+check(Math.abs(g0[0][11] - val(0, 23)) < 1e-9 && Math.abs(g0[7][11] - val(7, 23)) < 1e-9, 'batch 1: standard column is source column 24');
 const g1 = api.parseReaderText(res[1].text, 'x').blocks[0].rows;
-check(Math.abs(g1[0][0] - val(0, 11)) < 1e-9 && Math.abs(g1[0][11] - val(0, 23)) < 1e-9, 'subplate B: starts at source column 12 and gets its own copy of the standard');
-const g2 = api.parseReaderText(res[2].text, 'x').blocks[0].rows;
-check(Math.abs(g2[0][0] - val(8, 0)) < 1e-9 && Math.abs(g2[7][11] - val(15, 23)) < 1e-9, 'bottom region reads rows I-P');
-const r2a = api.compileFiles(items, cm, plain)[4], g4 = api.parseReaderText(r2a.text, 'x').blocks[0].rows;   // plate 2 subplate A: blank, DL1-DL8, standard = mean of cols 22 and 24
+check(Math.abs(g1[0][1] - val(0, 8)) < 1e-9 && Math.abs(g1[0][11] - val(0, 23)) < 1e-9, 'batch 2: starts at source column 9 and gets its own copy of the standard');
+const g2 = api.parseReaderText(res[3].text, 'x').blocks[0].rows;
+check(Math.abs(g2[0][1] - val(8, 0)) < 1e-9 && Math.abs(g2[7][11] - val(15, 23)) < 1e-9, 'bottom region reads rows I-P');
+const r2a = api.compileFiles(items, cm, plain)[6], g4 = api.parseReaderText(r2a.text, 'x').blocks[0].rows;   // plate 2 subplate A: blank, DL1-DL8, standard = mean of cols 22 and 24
 check(r2a.names[0] === 'blank' && r2a.names[1] === 'DL1' && r2a.names[11] === 'standard', 'plate 2: names row (blank, DL1…, standard)');
 check(Math.abs(g4[0][11] - (val(0, 21) + val(0, 23)) / 2) < 1e-4 && Math.abs(g4[5][11] - (val(5, 21) + val(5, 23)) / 2) < 1e-4, 'plate 2: duplicate standard columns are averaged');
 const blankMean = [16, 17, 18, 19, 20, 22].reduce((s, c) => s + val(2, c), 0) / 6;
@@ -164,7 +162,8 @@ const rt = (n384) => {
   const r = rt(true);
   check(r.cmx.errors.length === 0 && r.cmx.plates.length === 2 && r.cmx.plates.every(p => p.size === 384 && p.subs.length === 4), 'export (384): 2 plates × 4 subplates, no errors');
   const std0 = api.split384Text(r.its[1].text, 'one.CSV');   // map order: one.CSV first (paired by the file name in the title row)
-  check(r.mine.length === 8 && r.mine.slice(0, 4).every((m, s) => m.text === std0[s].text && m.name === std0[s].name), 'export (384): the standard interleaved cut and the exported map give identical plate files');
+  const wells = txt => JSON.stringify(api.parseReaderText(txt, 'x').blocks.map(b => b.rows));
+  check(r.mine.length === 8 && r.mine.slice(0, 4).every((m, s) => wells(m.text) === wells(std0[s].text)), 'export (384): the standard interleaved cut and the exported map give identical plate data');
   check(r.mine[0].names.join() === r.nm[0].join() && r.mine[5].names.join() === r.nm[5].join(), 'export (384): names rows come back as written');
   const q = rt(false);
   check(q.mine.length === 2 && q.mine[0].name === 'one.CSV' && q.mine[0].text === q.its[1].text, 'export (96): the plate file passes through untouched');
@@ -183,7 +182,7 @@ const rt = (n384) => {
   check(out.errors.length === 0, 'recipe: no errors' + (out.errors.length ? ' (' + out.errors.join(' | ') + ')' : ''));
   const back = XLSX.read(XLSX.write(api.mapWorkbook(out.aoa, 24), {bookType: 'xlsx', type: 'array'}), {type: 'array'});
   const c2 = api.compileMap(api.parsePlateMap(back));
-  check(c2.errors.length === 0 && c2.plates[0].subs.length === 4 && c2.plates[0].subs[0].names[0] === 'M1 Sep-25-2026' && c2.plates[0].subs[2].names[0] === 'M1 Nov-24-2026', 'recipe: names are the cell texts joined (id + date), region by region');
+  check(c2.errors.length === 0 && c2.plates[0].subs.length === 6 && c2.plates[0].subs[0].names[1] === 'M1 Sep-25-2026' && c2.plates[0].subs[3].names[1] === 'M1 Nov-24-2026', 'recipe: names are the cell texts joined (id + date), region by region');
   check(c2.plates[0].subs[0].names[11] === 'standard' && c2.plates[0].hint === 'one.CSV', 'recipe: standard recognised, file name kept as hint');
   const bad = api.buildMapFromRecipe(src, {...rc, sample_doses: [1, 2, 3]});
   check(bad.errors.some(e => /sample doses/.test(e)), 'recipe: wrong dose list is an error');

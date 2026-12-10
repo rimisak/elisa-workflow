@@ -647,7 +647,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers, OD values, fit results, dilutions and standard concentrations (no sample names) to Anthropic, with your own key and after you tick the consent box. <b>Convert to a plate map with Claude</b> (offered for a workbook the app cannot read) sends that workbook's text, <i>including sample names</i>, and the plate file names, again with your own key and its own consent box. Both can also run without a key: you copy the prompt yourself and paste the reply back, and the app sends nothing. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.102.2 &nbsp;·&nbsp; 10/12/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.102.4 &nbsp;·&nbsp; 10/12/2026</div>
 
 <script>
 'use strict';
@@ -2315,7 +2315,7 @@ function buildMapFromRecipe(wb, rc) {
 // Buttons: the current metadata (or a template) as a plate map file.
 function plateMapFromCurrent() {
   const nF = csvFiles.length ? new Set(csvFiles.map(f => f.src || f.name.replace(/ · Subplate [A-Z]$/, ''))).size : 0;
-  const is384 = document.getElementById('plate384Chk').checked;
+  const is384 = document.getElementById('plate384Chk').checked || csvFiles.some(f => f.raw384 || f.src || / · Subplate [A-Z]$/.test(f.name));   // the checkbox is not restored with stored files
   let meta = null;
   if (metaBytes) { try { meta = parseMetadata(metaBytes); } catch (e) { meta = null; } }
   if (meta && meta.map) return {bytes: metaBytes, name: metaName.replace(/\.xlsx?$/i, '') + '.xlsx'};
@@ -2325,11 +2325,10 @@ function plateMapFromCurrent() {
   const names = meta && meta.names.length ? meta.names : files.flatMap(() => Array.from({length: per}, () => defNames));
   const st = meta ? meta.seriesST : Array.from({length: 8}, (_, i) => 1000 / Math.pow(5, i)), sa = meta ? meta.seriesSA : Array.from({length: 8}, (_, i) => 50 * Math.pow(3, i));
   let blocks;
-  if (!meta && (is384 || !nF)) {   // blank template for 384-well plates: two halves (rows A-H, I-P) of 22 samples + blank + standard
+  if (!meta && (is384 || !nF)) {   // blank template for 384-well plates: one block per plate, rows A-P, columns 1-24 (22 samples + blank + standard)
     const fn = Array.from({length: nF || 2}, (_, i) => nF ? files[i] : `plate ${i + 1}`), cols = Array.from({length: 24}, (_, j) => j + 1);
     const dose = (c, i) => c === 24 ? `standard@${fmtDose(st[i])}` : c === 23 ? 'blank' : `sample ${c}@${fmtDose(sa[i])}`;
-    blocks = fn.flatMap((fname, f) => [0, 8].map((off, h) => ({title: `Plate ${f + 1}`, hint: h === 0 ? fname : '', cols, rowOff: off,
-      cells: Array.from({length: 8}, (_, i) => cols.map(c => dose(c, i)))})));
+    blocks = fn.map((fname, f) => ({title: `Plate ${f + 1}`, hint: fname, cols, rowOff: 0, cells: Array.from({length: 16}, (_, i) => cols.map(c => dose(c, i % 8)))}));   // one block, rows A-P like the real plate
   } else blocks = mapBlocksFromNames(names, files, is384, st, sa);
   return {bytes: mapBytes(mapWorkbook(mapAoa(meta ? meta.unit : 'ng/mL', blocks), 24, !meta)), name: meta ? 'PlateMap.xlsx' : 'PlateMap_template.xlsx'};
 }
@@ -2387,7 +2386,7 @@ function convDump(wb, maxChars) {
 }
 function convFiles() {
   const names = [...new Set(csvFiles.map(f => f.src || f.name.replace(/ · Subplate [A-Z]$/, '')))];
-  return {names, is384: document.getElementById('plate384Chk').checked};
+  return {names, is384: document.getElementById('plate384Chk').checked || csvFiles.some(f => f.raw384 || f.src || / · Subplate [A-Z]$/.test(f.name))};
 }
 function convOffer(bytes, name, reason) {
   aiConv = {bytes, name, reason, consent: false, busy: false, msg: null, result: null, ctrl: null};

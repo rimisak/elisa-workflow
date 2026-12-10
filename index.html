@@ -488,7 +488,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
     </div>
     <div class="toolbar-links">
       <button type="button" class="link-btn" onclick="startTour()" title="Walk through a full analysis with sample data">▶ Guided tour</button>
-      <button type="button" class="link-btn" onclick="loadSampleData()" title="Fill both upload slots with 15 synthetic example plates and a metadata workbook">Load sample data</button>
+      <button type="button" class="link-btn" onclick="loadSampleData()" title="Fill both upload slots with 15 synthetic example plates and a plate map">Load sample data</button>
     </div>
   </div>
   <div class="toolbar-actions">
@@ -509,7 +509,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
   <div class="drop-zone" id="csvZone" onclick="browseCSV()" ondragover="onDragOver(event,'csvZone')" ondragleave="onDragLeave('csvZone')" ondrop="onDropCSV(event)">
     <div class="drop-zone-icon">📂</div>
     <div class="drop-zone-text" id="csvZoneText">Drop plate files here or click to browse</div>
-    <div class="drop-zone-sub">Tested with BMG Omega CSV exports (one plate per file). BioTek (Gen5), Tecan and SpectraMax (SoftMax Pro) import (.csv, .txt, .xlsx) is experimental, so please check the result. The metadata workbook is moved to its own slot automatically.</div>
+    <div class="drop-zone-sub">Tested with BMG Omega CSV exports (one plate per file). BioTek (Gen5), Tecan and SpectraMax (SoftMax Pro) import (.csv, .txt, .xlsx) is experimental, so please check the result. The plate-map workbook is moved to its own slot automatically.</div>
     <div class="file-list" id="csvFileList"></div>
   </div>
   <div style="margin-top:8px;display:flex;gap:8px;justify-content:space-between">
@@ -518,17 +518,16 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
   </div>
   <input type="file" id="csvInput" accept=".csv,.txt,.tsv,.xlsx,.xls" multiple style="display:none" onchange="onCSVInputChange()">
   <input type="checkbox" id="plate384Chk" style="display:none" onchange="on384Toggle()">
-  <div id="pattern384" style="margin-top:14px;border-top:1px solid #f0f0f0;padding-top:14px"></div>
 </div>
 
-<!-- Metadata -->
+<!-- Plate map -->
 <div class="card">
-  <div class="card-label">Metadata File</div>
+  <div class="card-label">Plate Map</div>
   <div class="meta-row">
     <div class="drop-zone meta-drop-zone" id="metaZone" onclick="browseMeta()" ondragover="onDragOver(event,'metaZone')" ondragleave="onDragLeave('metaZone')" ondrop="onDropMeta(event)">
       <div class="drop-zone-icon">📋</div>
-      <div class="drop-zone-text" id="metaZoneText">Drop MetaData.xlsx here or click to browse</div>
-      <div class="drop-zone-sub">Contains sample names and dilution parameters. Call your standard column <b>standard</b> and empty wells <b>blank</b>. Use a <b>plate-map</b> workbook (every well labelled <i>name@dose</i>): download the template below and edit it. A workbook with a Names and a Dilutions sheet works too.</div>
+      <div class="drop-zone-text" id="metaZoneText">Drop the plate map (.xlsx) here or click to browse</div>
+      <div class="drop-zone-sub">Every well labelled with its sample and dilution (<i>name@dose</i>). Call the standard <b>standard</b> and empty wells <b>blank</b>. Download the template below and edit it. A workbook with a Names and a Dilutions sheet still works.</div>
     </div>
   </div>
   <div style="margin-top:8px;display:flex;gap:8px;align-items:center;justify-content:space-between">
@@ -594,7 +593,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
   <label class="auto-consent" id="autoAiConsentRow" style="display:none"><input type="checkbox" id="autoAiConsent" autocomplete="off"><span class="option-text"><span class="option-title">I agree to send OD values, fit results, dilutions and standard concentrations to the Anthropic API. Sample names are not sent.</span><span class="option-sub" id="autoAiPrice" style="display:block"></span></span></label>
   <button class="btn btn-primary process-btn" id="processBtn" onclick="startProcessing()" disabled>Process and start review</button>
   <div class="status-row" id="statusRow">
-    <span id="statusText">Load CSV files and a metadata file to begin.</span>
+    <span id="statusText">Load plate files and a plate map to begin.</span>
   </div>
   <div id="progressWrap" style="display:none;margin-top:12px">
     <div class="progress-track"><div class="progress-fill" id="progressFill"></div></div>
@@ -643,8 +642,8 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 </div>
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
-<div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers, OD values, fit results, dilutions and standard concentrations (no sample names) to Anthropic, with your own key and after you tick the consent box. <b>Convert the metadata with Claude</b> (offered for a workbook the app cannot read) sends that workbook's text, <i>including sample names</i>, and the plate file names, again with your own key and its own consent box. Both can also run without a key: you copy the prompt yourself and paste the reply back, and the app sends nothing. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.99.0 &nbsp;·&nbsp; 10/12/2026</div>
+<div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers, OD values, fit results, dilutions and standard concentrations (no sample names) to Anthropic, with your own key and after you tick the consent box. <b>Convert to a plate map with Claude</b> (offered for a workbook the app cannot read) sends that workbook's text, <i>including sample names</i>, and the plate file names, again with your own key and its own consent box. Both can also run without a key: you copy the prompt yourself and paste the reply back, and the app sends nothing. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.99.1 &nbsp;·&nbsp; 10/12/2026</div>
 
 <script>
 'use strict';
@@ -883,11 +882,11 @@ function updateProcessBtn() {
   updateNewAnalysisBtn();
   const ok = csvFiles.length > 0 && metaBytes !== null;
   if (!(review && review.analysis))
-    setBadge('badgeUpload', ok ? `✓ ${csvFiles.length} CSV + metadata` : (csvFiles.length || metaBytes ? 'Waiting for the other file' : 'Waiting for files'), ok ? 'done' : 'idle');
+    setBadge('badgeUpload', ok ? `✓ ${csvFiles.length} CSV + plate map` : (csvFiles.length || metaBytes ? 'Waiting for the other file' : 'Waiting for files'), ok ? 'done' : 'idle');
   const btn = document.getElementById('processBtn'), blocked = autoAiMissing();
   btn.disabled = !ok || !!blocked || btn.textContent === 'Processing...';
-  document.getElementById('statusText').textContent = !ok ? 'Load CSV files and a metadata file to begin.'
-    : blocked || `Ready: ${csvFiles.length} CSV file(s) + metadata loaded.`;
+  document.getElementById('statusText').textContent = !ok ? 'Load plate files and a plate map to begin.'
+    : blocked || `Ready: ${csvFiles.length} CSV file(s) + plate map loaded.`;
   autoAiSync();
 }
 // ── Automatic Claude review (processing option). Off by default; whether it is on is remembered in this browser.
@@ -976,7 +975,7 @@ function onDropCSV(e) {
 // layout here, so the rest of the app only ever sees one format. An Excel file that is really the
 // metadata workbook (it has a Names sheet) is moved to the Metadata slot instead.
 let lastPlateFiles = [];  // File objects as dropped, so toggling 384-well mode can re-read them
-let plateLoadGen = 0;   // a newer load (e.g. the metadata arriving) makes an older, still reading one give up
+let plateLoadGen = 0;   // a newer load (e.g. the plate map arriving) makes an older, still reading one give up
 // The compiled plate map of the loaded metadata workbook (null when it is a Names workbook or there is none).
 let mapCache = null;
 function getMapState() {
@@ -1041,7 +1040,6 @@ async function loadCSVFiles(files, force) {  // force: true/false from the 384 t
   if (metaFile) loadMetaFile(metaFile);
   if (!results.length) return;
   document.getElementById('plate384Chk').checked = any384;
-  render384Pattern();
   csvFiles = cm ? results : results.sort(byName);
   storeSet('csvFiles', csvFiles);
   staleSession();
@@ -1110,7 +1108,7 @@ async function loadMetaBytes(bytes, name, offerAI) {
   if (hasSessionSheet(bytes)) { restoreFromWorkbook(bytes); return; }
   const prob = metaProblem(bytes);
   if (prob) {
-    const ok = offerAI && await uiConfirm(`This workbook cannot be used as metadata: ${prob}.\n\nClaude can try to read its layout and build a plate-map file from it (needs your own API key; the workbook's text, including sample names, would be sent to Anthropic). Do you want that?`, 'Convert with Claude');
+    const ok = offerAI && await uiConfirm(`This workbook cannot be used as a plate map: ${prob}.\n\nClaude can try to read its layout and build a plate-map file from it (needs your own API key; the workbook's text, including sample names, would be sent to Anthropic). Do you want that?`, 'Convert with Claude');
     if (ok) convOffer(bytes, name, prob);
     else if (!offerAI) uiAlert(`The converted file could not be used: ${prob}.`);
     return;
@@ -1176,7 +1174,7 @@ function clearMeta() {
   metaBytes = null; metaName = '';
   if (hadMap) resplitPlates();
   document.getElementById('metaZone').classList.remove('has-files');
-  document.getElementById('metaZoneText').textContent = 'Drop MetaData.xlsx here or click to browse';
+  document.getElementById('metaZoneText').textContent = 'Drop the plate map (.xlsx) here or click to browse';
   document.getElementById('metaInput').value = '';
   storeDel('meta');
   staleSession();
@@ -1253,19 +1251,19 @@ function logError(err, stage) {
   if (/no 96-well plate data|no 384-well plate data|384-well plate/.test(raw))
     hints.push('The CSV is not a plate export this tool can read. Export the plate as a grid (header row 1…12, rows A–H) from the reader software, and check the 384-well checkbox matches the plate format.');
   else if (/all fits failed|insufficient|No data/.test(raw))
-    hints.push('A curve could not be fitted. Likely causes: wells left empty or not pipetted, a flat curve (no OD change over the dilution series), the Dilutions values in the metadata not matching the plate, or fit bounds set in the review that exclude the data.');
-  else if (/Cannot read prop|undefined|null|is not iterable|reading '/.test(raw) && /metadata/i.test(stage))
-    hints.push('The metadata workbook does not match the expected layout. It needs either a plate-map sheet (every well labelled name@dose) or the sheets Names (header "Plate" in A1, one row per plate) and Dilutions (values in B2/B3 and B6/B7). Use "Download plate-map template" and fill it in.');
+    hints.push('A curve could not be fitted. Likely causes: wells left empty or not pipetted, a flat curve (no OD change over the dilution series), the dilutions in the plate map not matching the plate, or fit bounds set in the review that exclude the data.');
+  else if (/Cannot read prop|undefined|null|is not iterable|reading '/.test(raw) && /plate map/i.test(stage))
+    hints.push('The plate-map workbook does not match the expected layout. It needs either a plate-map sheet (every well labelled name@dose) or the sheets Names (header "Plate" in A1, one row per plate) and Dilutions (values in B2/B3 and B6/B7). Use "Download plate-map template" and fill it in.');
   else if (/Cannot read prop|undefined|null|is not iterable|reading '/.test(raw))
-    hints.push('An input file is missing data this step expects. Check that the CSVs are complete exports (both the 450 nm and the reference-wavelength block) and that the metadata has one Names row per plate (' + (csvFiles ? csvFiles.length : '?') + ' plate(s) loaded).');
+    hints.push('An input file is missing data this step expects. Check that the CSVs are complete exports (both the 450 nm and the reference-wavelength block) and that the plate map covers every plate (' + (csvFiles ? csvFiles.length : '?') + ' plate(s) loaded).');
   else if (/worker|Worker/.test(raw))
     hints.push('The background fitting workers failed. Reload the page; if it persists, use a current Chrome, Edge, Firefox or Safari.');
   else if (/Invalid array length|out of memory|Maximum call stack/.test(raw))
     hints.push('The browser ran out of resources. Try fewer plates per run, or close other tabs.');
   else if (/zip|xlsx|XLSX|Unsupported|corrupt|End of data|signature/i.test(raw))
-    hints.push('The workbook could not be read or written. Re-save the metadata as .xlsx (not .xls/.csv) and make sure the file is not open or password-protected.');
+    hints.push('The workbook could not be read or written. Re-save the plate map as .xlsx (not .xls/.csv) and make sure the file is not open or password-protected.');
   else
-    hints.push('Unexpected error. Check that the CSVs and the metadata match each other (same number of plates), then try again; the browser console (F12) has the full details.');
+    hints.push('Unexpected error. Check that the CSVs and the plate map match each other (same number of plates), then try again; the browser console (F12) has the full details.');
   log(`❌ Error${stage ? ' while ' + stage : ''}: ${raw}`, 'error');
   for (const h of hints) log('   Possible cause: ' + h, 'warn');
 }
@@ -1450,14 +1448,13 @@ function sampleCsvText(v, id = 'assay_platenumber', id2 = ' ', id3 = ' ') {
     '1. Raw Data (450 1)', '', cols, block(0), '', '2. Raw Data (570 2)', '', cols, block(96)].join('\r\n') + '\r\n';
 }
 async function loadSampleData(skipConfirm) {
-  if (!skipConfirm && (csvFiles.length || metaBytes) && !(await uiConfirm('Replace the loaded plate and metadata files with the sample data?', 'Replace'))) return;
+  if (!skipConfirm && (csvFiles.length || metaBytes) && !(await uiConfirm('Replace the loaded plate files and plate map with the sample data?', 'Replace'))) return;
   csvFiles = SAMPLE_PLATES.map((v, i) => ({ name: samplePlateFile(i), text: sampleCsvText(v, SAMPLE_PLATE_IDS[i], ...SAMPLE_PLATE_NOTES[i]), reader: 'BMG LABTECH', warnings: [] }));
   lastPlateFiles = [];
   document.getElementById('plate384Chk').checked = false;
-  render384Pattern();
   storeSet('csvFiles', csvFiles);
   metaBytes = new Uint8Array(XLSX.write(buildTemplateWorkbook(SAMPLE_PLATES.length, samplePlateLabel), {bookType:'xlsx', type:'array'}));
-  metaName = 'Sample_MetaData.xlsx';
+  metaName = 'Sample_PlateMap.xlsx';
   storeSet('meta', {name: metaName, bytes: metaBytes});
   staleSession();
   showCSVState();
@@ -1800,91 +1797,11 @@ function split384Text(text, fileName) {
   });
 }
 
-document.addEventListener('DOMContentLoaded', () => render384Pattern());
 function on384Toggle() {
-  render384Pattern();
   if (lastPlateFiles.length) loadCSVFiles(lastPlateFiles, document.getElementById('plate384Chk').checked);
 }
 
-// Layout guide under the plate files: a 96 / 384 switch (it is also the 384-well mode switch).
-function set384Mode(on) {
-  const chk = document.getElementById('plate384Chk');
-  if (chk.checked === on) return;
-  chk.checked = on;
-  on384Toggle();
-}
-let layoutOpen = (() => { try { return localStorage.getItem('elisaLayoutOpen') !== '0'; } catch (e) { return true; } })(), pairOpen = false;
-// Remembers (across visits) whether the layout example is open; the guided tour may open it without changing that choice.
-function saveLayoutOpen(open) {
-  if (tour) return;
-  layoutOpen = open;
-  try { localStorage.setItem('elisaLayoutOpen', open ? '1' : '0'); } catch (e) {}
-}   // remembered open state of the two collapsible upload-area blocks
-function render384Pattern() {
-  const box = document.getElementById('pattern384');
-  const on = document.getElementById('plate384Chk').checked;
-  const tab = (v, label) => `<button type="button" class="btn btn-sm ${on === v ? 'btn-black' : 'btn-secondary'}" onclick="set384Mode(${v})">${label}</button>`;
-  const dot = (cx, cy, rr, fill, op, extra = '') => `<circle cx="${cx}" cy="${cy}" r="${rr}" fill="${fill}" fill-opacity="${op}"${extra}/>`;
-  // Role colour and dilution gradient of a well: column j (0-11) of a 96-well plate, row i (0-7) = dilution step.
-  const role = (j, i) => j === 0 ? ['#aeaeb2', .5] : [j === 11 ? '#ff9500' : '#007aff', 1 - i * 0.095];
-  const sw = (c, t) => `<span style="display:inline-flex;align-items:center;gap:5px;margin-right:14px;white-space:nowrap"><span style="width:10px;height:10px;border-radius:50%;background:${c}"></span>${t}</span>`;
-  const roleLegend = `${sw('#aeaeb2', '<b>blank</b> (no sample)')}${sw('#007aff', '<b>samples</b>')}${sw('#ff9500', '<b>standard</b>')}`;
-  // One 96-well plate drawn with the given cell size; `ring` = subplate colour (used for the subplates).
-  const plate96 = (cs, labels, ring) => {
-    const x0 = labels ? 30 : 0, y0 = labels ? 44 : 0, W = x0 + 12 * cs + (labels ? 70 : 0);
-    let svg = `<svg viewBox="0 0 ${W} ${y0 + 8 * cs + 4}" style="width:100%;max-width:${labels ? 560 : 220}px;display:block" role="img" aria-label="96-well plate: blank, samples and standard columns with dilution series down the rows">`;
-    if (labels) {
-      const names = ['blank', ...Array.from({length: 10}, (_, i) => `sample ${i + 1}`), 'standard'];
-      names.forEach((n, i) => svg += `<text x="${x0 + i * cs + cs / 2}" y="${y0 - 8}" text-anchor="middle" font-size="9" fill="#6c6c70" transform="rotate(-40 ${x0 + i * cs + cs / 2} ${y0 - 8})">${n}</text>`);
-    }
-    for (let i = 0; i < 8; i++) {
-      if (labels) svg += `<text x="${x0 - 7}" y="${y0 + i * cs + cs / 2 + 3}" text-anchor="end" font-size="9" fill="#6c6c70">${'ABCDEFGH'[i]}</text>`;
-      for (let j = 0; j < 12; j++) {
-        // With a subplate colour (`ring`): that colour with the gradient, blank pale, standard outlined dark (as on the 384 plate).
-        const [col, op] = ring ? [ring, j === 0 ? .25 : 1 - i * 0.095] : role(j, i);
-        svg += dot(x0 + j * cs + cs / 2, y0 + i * cs + cs / 2, cs / 2 - (labels ? 3 : 1), col, op, ring && j === 11 ? ' stroke="#1d1d1f" stroke-width="1.2"' : '');
-      }
-    }
-    if (labels) {
-      const ax = x0 + 12 * cs + 14;
-      svg += `<line x1="${ax}" y1="${y0 + 6}" x2="${ax}" y2="${y0 + 8 * cs - 6}" stroke="#6e6e73" stroke-width="1.5"/><polygon points="${ax - 4},${y0 + 8 * cs - 10} ${ax + 4},${y0 + 8 * cs - 10} ${ax},${y0 + 8 * cs - 2}" fill="#6e6e73"/>`;
-      svg += `<text x="${ax + 8}" y="${y0 + 4 * cs}" font-size="9" fill="#6c6c70" transform="rotate(90 ${ax + 8} ${y0 + 4 * cs})" text-anchor="middle">more diluted</text>`;
-    }
-    return svg + '</svg>';
-  };
-  let body;
-  if (!on) {
-    body = plate96(30, true) + `<div style="font-size:12px;color:#6e6e73;margin-top:6px;line-height:1.7">${roleLegend}</div>
-      <div style="font-size:12px;color:#6e6e73">Each column is one dilution series: row A is the first (most concentrated) step, row H the most diluted. The fading colour shows the dilution. This is the usual layout; the metadata <i>Names</i> sheet says which column holds what, so name the standard column <b>standard</b> and empty wells <b>blank</b>.</div>`;
-  } else {
-    const cs = 22, x0 = 22, y0 = 20;
-    let svg = `<svg viewBox="0 0 ${x0 + 24 * cs + 4} ${y0 + 16 * cs + 4}" style="width:100%;max-width:560px;display:block" role="img" aria-label="384-well plate: each well coloured by its subplate, with the dilution gradient; blank columns pale, standard columns outlined">`;
-    for (let c = 0; c < 24; c++) svg += `<text x="${x0 + c * cs + cs / 2}" y="13" text-anchor="middle" font-size="9" fill="#6c6c70">${c + 1}</text>`;
-    for (let rI = 0; rI < 16; rI++) {
-      svg += `<text x="${x0 - 6}" y="${y0 + rI * cs + cs / 2 + 3}" text-anchor="end" font-size="9" fill="#6c6c70">${'ABCDEFGHIJKLMNOP'[rI]}</text>`;
-      for (let c = 0; c < 24; c++) {
-        const sp = subplateOf384(rI, c), j = c >> 1, i = rI % 8;
-        // Subplate colour with the dilution gradient; blank columns pale, standard columns outlined dark.
-        svg += dot(x0 + c * cs + cs / 2, y0 + rI * cs + cs / 2, cs / 2 - 2, SUB_COLORS[sp], j === 0 ? .25 : 1 - i * 0.095, j === 11 ? ' stroke="#1d1d1f" stroke-width="1.4"' : '');
-      }
-    }
-    svg += `<line x1="${x0}" x2="${x0 + 24 * cs}" y1="${y0 + 8 * cs}" y2="${y0 + 8 * cs}" stroke="#1d1d1f" stroke-opacity=".25" stroke-dasharray="3 3"/></svg>`;
-    const rule = [['A', 'rows A–H, odd columns'], ['B', 'rows A–H, even columns'], ['C', 'rows I–P, odd columns'], ['D', 'rows I–P, even columns']];
-    const ringLegend = rule.map((x, sp) => `<span style="display:inline-flex;align-items:center;gap:5px;margin-right:12px;white-space:nowrap"><span style="width:10px;height:10px;border-radius:50%;background:${SUB_COLORS[sp]}"></span><b>Subplate ${x[0]}</b> ${x[1]}</span>`).join('');
-    const minis = SUBPLATES.map((L, sp) => `<div style="min-width:0;border:2px solid ${SUB_COLORS[sp]};border-radius:10px;padding:6px 8px"><div style="font-size:11px;font-weight:700;color:${SUB_COLORS[sp]};margin-bottom:4px">Plate ${L}</div>${plate96(10, false, SUB_COLORS[sp])}</div>`).join('');
-    body = `<div style="display:flex;align-items:center;justify-content:flex-start;gap:12px;flex-wrap:nowrap">
-      <div style="flex:0 1 560px;min-width:0">${svg}</div>
-      <div style="flex:0 0 auto;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#6e6e73" aria-label="is split into four 96-well plates"><svg style="width:clamp(44px,8vw,96px);height:auto" viewBox="0 0 46 26"><line x1="2" y1="13" x2="34" y2="13" stroke="#6e6e73" stroke-width="3.4" stroke-linecap="round"/><polygon points="30,1.5 45,13 30,24.5" fill="#6e6e73"/></svg><span style="font-size:12px;font-weight:600;margin-top:4px;text-align:center;line-height:1.2">split into<br>4 subplates</span></div>
-      <div style="flex:0 1 450px;min-width:0;display:grid;grid-template-columns:1fr 1fr;gap:10px">${minis}</div>
-    </div>
-    <div style="font-size:12px;color:#6e6e73;margin-top:8px;line-height:1.7">${ringLegend}</div>
-      <div style="font-size:12px;color:#6e6e73;line-height:1.7">Fading colour = dilution (row A of a subplate strongest, row H most diluted) · pale column = <b>blank</b> · dark-outlined column = <b>standard</b> · the rest are <b>samples</b></div>
-      <div style="font-size:12px;color:#6e6e73;margin-top:6px"><b>Every 384-well file is split into four 96-well plates</b> (A, B on top, C, D below; in the order A, B, C, D per file), each with the same layout as a 96-well plate.</div>
-      <div style="font-size:12px;color:#6e6e73;margin-top:8px">A1 → Subplate A · A2 → Subplate B · I1 → Subplate C · I2 → Subplate D. The metadata needs four Names rows per file.</div>`;
-  }
-  box.innerHTML = `<details ${layoutOpen ? 'open' : ''} ontoggle="saveLayoutOpen(this.open)"><summary style="cursor:pointer;font-weight:600;font-size:13px;margin-bottom:10px">Plate Layout example</summary>
-    <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap">${tab(false, '96-well')}${tab(true, '384-well')}</div>${body}</details>`;
-}
+let pairOpen = false;   // remembered open state of the "Which plate belongs to…" block
 
 // ─── PLATE MAP (whole-plate metadata) ─────────────────────────────────────────
 // The second kind of metadata workbook. Instead of Names + Dilutions (one name per well-column, fixed layout) a
@@ -2126,7 +2043,7 @@ function compileFiles(items, cm, fallback) {
     const it = items[ii], plate = cm.plates[pi];
     const fail = why => fallback(it).map(r => ({...r, warnings: [...(r.warnings || []), why]}));
     if (!plate) { out.push(...fail('this file has no plate in the plate map: read with the standard layout')); continue; }
-    if (plate.errors.length || !plate.subs.length) { out.push(...fail('the plate map has problems for this plate (see the metadata box): read with the standard layout')); continue; }
+    if (plate.errors.length || !plate.subs.length) { out.push(...fail('the plate map has problems for this plate (see the plate map box): read with the standard layout')); continue; }
     if (plate.size === 384 && !it.is384) { out.push(...fail('the plate map describes a 384-well plate but this file is a 96-well plate')); continue; }
     if (plate.size === 96 && it.is384) { out.push(...fail('the plate map describes a 96-well plate but this file is a 384-well plate')); continue; }
     const parsed = it.is384 ? parse384Blocks(it.text) : parseReaderText(it.text, it.name);
@@ -2399,7 +2316,7 @@ function convHtml() {
         ${c.prompt ? `<label>Claude's reply <textarea data-aifield="convAnswer" rows="6" style="width:100%;font-size:12px" placeholder="Paste the JSON reply here">${esc(c.text || '')}</textarea></label><div class="adv-btns"><button class="btn btn-sm" data-ai="convApply">Apply pasted answer</button></div>` : ''}
       </details>`;
   }
-  return `<div class="ai-head"><b>Convert the metadata with Claude</b><button class="btn btn-secondary btn-sm" data-ai="convClose">Close</button></div><div class="ai-body">${body}${msg}</div>`;
+  return `<div class="ai-head"><b>Convert to a plate map with Claude</b><button class="btn btn-secondary btn-sm" data-ai="convClose">Close</button></div><div class="ai-body">${body}${msg}</div>`;
 }
 async function convRun() {
   const c = aiConv; if (!c || c.busy) return;
@@ -2653,7 +2570,7 @@ function currentMeta() {
     if (meta.map.errors.length) throw new Error('The plate map has problems: ' + meta.map.errors.join('; '));
     meta.names = csvFiles.map(f => f.names || Array(12).fill(''));
     meta.colors = meta.names.map(() => Array(12).fill(null));
-    if (csvFiles.some(f => !f.names)) throw new Error('The plate files were not split with this plate map: drop the plate files again (after loading the metadata).');
+    if (csvFiles.some(f => !f.names)) throw new Error('The plate files were not split with this plate map: drop the plate files again (after loading the plate map).');
   }
   return meta;
 }
@@ -5303,8 +5220,7 @@ async function restoreFromWorkbook(bytes) {
     storeSet('csvFiles', csvFiles); storeSet('meta', {name: metaName, bytes: metaBytes});
     const o = d.sess.opts || {};
     document.getElementById('plate384Chk').checked = !!d.plate384;
-    render384Pattern();
-    document.getElementById('subtractBgChk').checked = !!o.subtractBg;
+      document.getElementById('subtractBgChk').checked = !!o.subtractBg;
     document.getElementById('detectChk').checked = o.detectOutliers !== false;
     if (Number.isFinite(+o.minImpact) && o.minImpact !== '' && o.minImpact !== null) OUTLIER.MIN_IMPACT = Math.max(0, Math.min(100, +o.minImpact)) / 100;
     if (o.outputName) document.getElementById('outputName').value = o.outputName;
@@ -5412,9 +5328,9 @@ async function runProcessing(saved, autoAI) {
     }
 
 
-    stage = 'reading the metadata workbook';
-    log('Reading metadata...', 'info');
-    prog.set(4, 'Reading metadata…');
+    stage = 'reading the plate map';
+    log('Reading plate map...', 'info');
+    prog.set(4, 'Reading plate map…');
     const meta = currentMeta();
     meta.detectOutliers = document.getElementById('detectChk').checked;
     log(meta.map ? `  Plate map: ${meta.map.plates.length} plate(s), ${meta.names.length} plate(s) after cutting.` : `  ${meta.names.length} plate name row(s) found.`);
@@ -6162,7 +6078,7 @@ try { if (localStorage.getItem(TOUR_KEY) === '1') document.getElementById('tourB
 const tourCard = id => () => { const e = document.getElementById(id); return e && e.closest('.card'); };
 const tourPlate = sel => () => document.querySelector('#reviewList .plate-charts-block.current ' + sel);
 const tourWait = ms => new Promise(r => setTimeout(r, ms));
-const tourSampleLoaded = () => csvFiles.length === SAMPLE_PLATES.length && metaName === 'Sample_MetaData.xlsx';
+const tourSampleLoaded = () => csvFiles.length === SAMPLE_PLATES.length && metaName === 'Sample_PlateMap.xlsx';
 async function tourLoadSample() {
   if (!tourSampleLoaded()) loadSampleData(true);
   await tourWait(60);
@@ -6198,10 +6114,8 @@ const TOUR_STEPS = [
    next: 'Load sample data and start'},
   {view: 'setup', enter: tourLoadSample, busy: 'Loading the sample plates…', target: '#csvZone', title: '1 · Plate reader files',
    body: '<p>One export per plate. BMG, BioTek, Tecan and SpectraMax files are recognised automatically; 384-well plates are split into four 96-well plates.</p><p>The 15 sample plates are loaded here.</p>'},
-  {view: 'setup', enter: () => { const d = document.querySelector('#pattern384 details'); if (d) d.open = true; }, target: '#pattern384', title: '1 · Plate Layout example',
-   body: '<p>Shows how a plate is expected to be laid out: a <b>blank</b> column, the <b>samples</b> and the <b>standard</b>, each column a dilution series from row A (strongest) down to row H.</p><p>Switch to <b>384-well</b> to see how one 384-well plate is split into four 96-well subplates (A–D). Open or close this block as you like; the app remembers your choice.</p>'},
-  {view: 'setup', target: tourCard('metaZone'), title: '1 · Metadata workbook',
-   body: '<p>Holds the sample names for every plate, and the standard and sample dilution series.</p><p><b>Download plate-map template</b> gives you a blank workbook with a label in every well, which you edit for your own plates. Workbooks with a Names and a Dilutions sheet can still be dropped here.</p>'},
+  {view: 'setup', target: tourCard('metaZone'), title: '1 · Plate map',
+   body: '<p>Labels every well with its sample and dilution, so any plate layout can be described: the standard and sample dilution series, blanks and replicates.</p><p><b>Download plate-map template</b> gives you a blank workbook with a label in every well, which you edit for your own plates. Workbooks with a Names and a Dilutions sheet can still be dropped here.</p>'},
   {view: 'setup', target: tourCard('subtractBgChk'), title: '2 · Analysis options',
    body: '<p><b>Review with Claude automatically</b> (off by default) has Claude check every plate right after processing, with your API key.</p><p><b>Background subtraction</b> replaces each well by signal − reference read (here 450 − 570 nm) before anything is fitted.</p><p><b>Detect outliers</b> adds suggestions for points to exclude; nothing is removed until you decide.</p>'},
   {view: 'setup', target: '#processBtn', title: '2 · Process',
@@ -6233,7 +6147,7 @@ const TOUR_STEPS = [
   {view: 'download', enter: tourAcceptAll, target: () => document.querySelector('#secDownload .sec-body .card'), title: '4 · Download',
    body: '<p>Choose a file name and download a styled <b>.xlsx</b> workbook: results with colour scales, a Protocol sheet with settings and fitted curve parameters, and the excluded points.</p><p>The workbook also stores this whole review. Drop it back on the upload area later and you continue exactly where you stopped.</p>'},
   {view: 'download', title: 'You are set',
-   body: '<p>The sample analysis stays loaded so you can keep exploring.</p><p>To analyse your own plates press <b>Clear all and start new analysis</b>, then upload the plate files and a metadata workbook. This tour is always available under <b>▶ Guided tour</b>.</p>',
+   body: '<p>The sample analysis stays loaded so you can keep exploring.</p><p>To analyse your own plates press <b>Clear all and start new analysis</b>, then upload the plate files and a plate map. This tour is always available under <b>▶ Guided tour</b>.</p>',
    next: 'Finish'},
 ];
 

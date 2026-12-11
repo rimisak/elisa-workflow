@@ -28,9 +28,9 @@ function grab(name) {
   return appJs.slice(i, k + 1);
 }
 const names = ['BATCH_MAX', 'batchLabel', 'subOrigin', 'NOTE_COLS', 'TEMPLATE_YELLOW', 'MAP_SHEETS', 'MAP_ROWS', 'SUB_LETTERS', 'mapSheetOf', 'mapName', 'parseDose', 'parseWell', 'parsePlateMap', 'MAP_LABEL', 'MAP_LOOKALIKE', 'MAP_STEPS', 'STD_MIN_DOSES', 'padSteps', 'fmtDose',
-  'regionSeries', 'planRegion', 'compileMap', 'pairMapPlates', 'buildSubBlocks', 'isIdentitySub', 'compileFiles',
+  'SINGLE_MAX_REPS', 'regionSeries', 'planRegion', 'compileMap', 'pairMapPlates', 'buildSubBlocks', 'isIdentitySub', 'compileFiles',
   'SUBPLATES', 'subplateOf384', 'split384Text', 'mapAoa', 'mapWorkbook', 'mapBlocksFromNames', 'buildMapFromRecipe', 'MAP_NOTES',
-  'detectReader', 'splitReaderLine', 'readerNumber', 'pickDelimiter', 'blockWavelength', 'parseReaderText', 'readerToCanonicalText', 'normalizePlateText', 'parse384Blocks'];
+  'parseCsvText', 'detectReader', 'splitReaderLine', 'readerNumber', 'pickDelimiter', 'blockWavelength', 'parseReaderText', 'readerToCanonicalText', 'normalizePlateText', 'parse384Blocks'];
 const api = new Function('XLSX', names.map(grab).join('\n') + `\nreturn {${names.join(',')}};`)(XLSX);
 
 let failed = 0;
@@ -227,6 +227,39 @@ const rt = (n384) => {
   const up = api.buildMapFromRecipe(src, {...rc, plates: [{number: 1, regions: [{...rc.plates[0].regions[0], direction: 'up'}]}]});
   check(up.aoa.some(r => r.some((v, k) => v === 'M1 Sep-25-2026' && r[k + 1] === 109350)), 'recipe: direction "up" reverses the doses (name and dose in separate cells)');
   check(up.aoa.merges.length > 0 && up.aoa.some(r => r.includes('dose')), 'writer: dose columns with a merged column number above each pair');
+}
+
+// ---- kit layouts: unknowns in replicate wells at one dilution, read off the standard ----
+{
+  // 96-well kit plate: standard in duplicate (columns 1-2), blank in H3/H4, 39 unknowns in side-by-side duplicates at 1:2.
+  const S2 = Array.from({length: 8}, (_, i) => 1000 / Math.pow(2, i));
+  const kit = [['Plate 1'], ['', ...Array.from({length: 12}, (_, i) => i + 1)]];
+  for (let r = 0; r < 8; r++) {
+    const row = ['ABCDEFGH'[r], `Standard@${S2[r]}`, `Standard@${S2[r]}`];
+    for (let c = 3; c <= 12; c += 2) { const n = `U${((c - 3) >> 1) * 8 + r + 1}@2`; row.push(n, n); }
+    kit.push(row);
+  }
+  kit[9][3] = 'blank'; kit[9][4] = 'blank';   // H3/H4 (would be U8) hold the blank
+  const ck = api.compileMap(api.parsePlateMap(bookOf(kit))), kp = ck.plates[0];
+  const allS = kp.subs.flatMap(s => s.names.filter(n => n && n !== 'blank' && n !== 'standard'));
+  check(ck.errors.length === 0 && allS.length === 39 && kp.subs.length === 4 && kp.subs.every(s => s.names[11] === 'standard' && s.names[0] === 'blank'), 'kit layout: 39 duplicate unknowns → 4 batches with blank and standard');
+  const s0 = kp.subs[0];
+  check(s0.doses[1][0] === 2 && s0.doses[1].slice(1).every(v => v === null) && s0.cols[1][0].length === 2 && s0.cols[1].slice(1).every(x => !x), 'kit layout: an unknown is one step at its dose (1:2), both replicate wells averaged');
+  const v96 = (r, c) => 0.1 + r * 0.1 + c * 0.01;
+  const csvK = ['', '', '', 'ID1: kit,ID2: x,ID3: y,', 'Absorbance', '', '1. Raw Data (450 1)', '', ',1,2,3,4,5,6,7,8,9,10,11,12,',
+    ...Array.from({length: 8}, (_, r) => 'ABCDEFGH'[r] + ',' + Array.from({length: 12}, (_, c) => v96(r, c)).join(',')), '', '2. Raw Data (570 2)', '', ',1,2,3,4,5,6,7,8,9,10,11,12,',
+    ...Array.from({length: 8}, (_, r) => 'ABCDEFGH'[r] + ',' + Array(12).fill(0.04).join(',')), ''].join('\r\n');
+  const rk = api.compileFiles([{name: 'kit.CSV', text: csvK, is384: false}], ck, plain);
+  const gk = api.parseCsvText(rk[0].text).slice(9, 17).map(row => row.slice(1, 13));   // as the app reads it: 450 nm block
+  check(rk.length === 4 && rk[0].names[1] === 'U1' && Math.abs(gk[0][1] - (v96(0, 2) + v96(0, 3)) / 2) < 1e-4 && gk.slice(1).every(row => row[1] === ''), 'kit layout: plate data holds the replicate mean at step 1, the other steps empty');
+  // no doses: duplicates / triplicates are replicates of an undiluted sample, not dilution steps
+  const neat = [['Plate 1'], ...Array.from({length: 8}, (_, i) => ['ABCDEFGH'[i], `Standard@${S2[i]}`, i < 3 ? 'X' : i < 5 ? 'Y' : 'water'])];
+  const cn = api.compileMap(api.parsePlateMap(bookOf(neat))), ns = cn.plates[0].subs[0], xi = ns.names.indexOf('X'), yi = ns.names.indexOf('Y');
+  check(cn.errors.length === 0 && ns.doses[xi][0] === 1 && ns.cols[xi][0].length === 3 && !ns.cols[xi][1] && ns.cols[yi][0].length === 2, 'undosed triplicate / duplicate: one undiluted step (1:1), wells averaged');
+  check(cn.plates[0].notes.some(n => /2 samples \("X", "Y"\) have at most 4 wells without a dose: read as replicates of an undiluted sample/.test(n)), 'undosed replicates: the preview says how they are read');
+  const five = [['Plate 1'], ...Array.from({length: 8}, (_, i) => ['ABCDEFGH'[i], `Standard@${S2[i]}`, i < 5 ? 'Z' : ''])];
+  const cf = api.compileMap(api.parsePlateMap(bookOf(five))), fs0 = cf.plates[0].subs[0], zi = fs0.names.indexOf('Z');
+  check(cf.errors.length === 0 && fs0.cols[zi].filter(Boolean).length === 5, 'more than 4 undosed wells stay a dilution series in reading order');
 }
 
 console.log(failed ? `\n${failed} check(s) FAILED` : '\nall checks passed');

@@ -1842,21 +1842,27 @@ const MAP_ROWS = 'ABCDEFGHIJKLMNOP';
 const SUB_LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 const mapSheetOf = wb => MAP_SHEETS.find(n => wb.SheetNames.includes(n));
 
-// "Standard" / "std" → standard; water, blank…, buffer, empty → blank; anything else keeps its text.
+// "Standard" / "std" → standard; water, blank(s), buffer, empty → blank; anything else keeps its text. A label after the
+// word names one of several standards / blanks: after the full word "standard" any label ("standard IgG"); after
+// "std", "blank", "water"… only short position-like ones ("Std-B", "blank bottom", "water 2"), so "Std serum 3",
+// "Blank-ctrl" or "Blankenship" stay samples (regionSeries notes such names in the preview).
+const MAP_LABEL = /^(?:top|bottom|upper|lower|left|right|first|second|third|fourth|[a-z]|\d{1,2}|[ivx]{1,4}|half\s*[12]|rows?\s*[a-p](?:\s*[-–]\s*[a-p])?)$/i;
 function mapName(raw) {
-  const t = String(raw).replace(/\s+/g, ' ').trim(), l = t.toLowerCase();
+  const t = String(raw).replace(/\s+/g, ' ').trim();
   const sm = t.match(/^(?:standard|std)(?:\s+curve)?(?:[\s:_-]+(\S.*))?$/i);
-  if (sm) return sm[1] ? 'standard ' + sm[1].trim() : 'standard';
-  const bm = t.match(/^(?:blank\w*|water|empty|buffer|background|bkg)(?:[\s:_-]+(\S.*))?$/i);
-  if (bm) return bm[1] ? 'blank ' + bm[1].trim() : 'blank';   // "blank top" is a named blank, used only for the samples in its half
+  if (sm && (!sm[1] || /^standard/i.test(t) || MAP_LABEL.test(sm[1].trim()))) return sm[1] ? 'standard ' + sm[1].trim() : 'standard';
+  const bm = t.match(/^(?:blanks?\d{0,2}|water|empty|buffer|background|bkg)(?:[\s:_-]+(\S.*))?$/i);
+  if (bm && (!bm[1] || MAP_LABEL.test(bm[1].trim()))) return bm[1] ? 'blank ' + bm[1].trim() : 'blank';   // "blank top" is a named blank, used only for the samples in its half
   return t;
 }
-// "50", "1:50", "1/50", "0,64", "1e3" → number (null when it is not a positive number).
+// A sample name that starts like a standard or blank but was not read as one (said in the preview, never silent).
+const MAP_LOOKALIKE = /^(?:standard|std|blank|water|empty|buffer|background|bkg)(?![a-z])/i;
+// "50", "1:50", "1/50", "0,64", "1e3", "0" → number (null when it is not a number ≥ 0; 0 is only valid for a standard).
 function parseDose(s) {
   let t = String(s).trim().replace(/^1\s*[:/]\s*(?=\d)/, '').replace(/\s+/g, '');
   if (/^\d+,\d+$/.test(t)) t = t.replace(',', '.');
   const v = Number(t);
-  return t !== '' && isFinite(v) && v > 0 ? v : null;
+  return t !== '' && isFinite(v) && v >= 0 ? v : null;
 }
 // One well: "name@dose", "name 1:50", "name (1/50)", or just "name". null for an empty cell.
 function parseWell(raw) {
@@ -1930,12 +1936,19 @@ function parsePlateMap(wb) {
   return {sheet: sn, unit, plates};
 }
 
-const sameLadder = (a, b) => a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) <= 1e-3 * Math.abs(b[i]));
+// Dose steps one series can have (the 8 rows of a canonical 96-well column); a standard curve needs at least
+// STD_MIN_DOSES non-zero concentrations for a 4PL fit.
+const MAP_STEPS = 8;
+const STD_MIN_DOSES = 4;
 const fmtDose = v => String(+(+v).toPrecision(6));
+const padSteps = a => Array.from({length: MAP_STEPS}, (_, i) => i < a.length ? a[i] : null);
 // The series of one region: groups the wells by name (case-insensitive), orders each series by its doses (the standard
 // from the highest concentration, samples from the lowest dilution factor; wells without doses take reading order)
-// and averages replicates. `lad` holds the one dose ladder of the run for standards and samples (set by the first
-// series that carries doses; others must match).
+// and averages replicates. Every series keeps its own doses (`doses`, MAP_STEPS long, null-padded), so series may use
+// different dilution schemes and any number of doses from 1 to 8 (a control or QC at one dilution is a 1-dose series;
+// it gets a concentration but no ED50). A standard's dose-0 wells (zero calibrator) are returned as `zeros` and serve
+// as the blank. `lad` records the first standard and sample ladders of the run (shown in the preview, used for series
+// without doses).
 function regionSeries(cells, lad, errors, notes) {
   const groups = new Map();
   for (const w of cells.slice().sort((a, b) => a.r - b.r || a.c - b.c)) {
@@ -1943,36 +1956,47 @@ function regionSeries(cells, lad, errors, notes) {
     if (!groups.has(key)) groups.set(key, {name: w.name, wells: []});
     groups.get(key).wells.push(w);
   }
-  const out = {stds: [], blanks: [], samples: []};
+  const out = {stds: [], blanks: [], samples: [], zeros: []};
   const bandOf = ws => { const n = [0, 0]; ws.forEach(w => n[w.r >= 8 ? 1 : 0]++); return n[1] > n[0] ? 1 : 0; };   // which half of a 384-well plate (rows A-H / I-P)
   for (const g of groups.values()) {
     if (/^blank( |$)/.test(g.name)) { out.blanks.push({name: g.name, label: g.name.replace(/^blank\s*/, ''), wells: g.wells, band: bandOf(g.wells)}); continue; }
     const isStd = /^standard( |$)/.test(g.name), slot = isStd ? 'std' : 'smp';
+    if (isStd && g.name !== 'standard' && !MAP_LABEL.test(g.name.replace(/^standard\s*/, '')))
+      notes.push(`"${g.name}" is read as a standard (rename it, e.g. "reference ${g.name.replace(/^standard\s*/, '')}", if it is a sample)`);
+    if (!isStd && MAP_LOOKALIKE.test(g.name))
+      notes.push(`"${g.name}" is read as a sample (a standard is named "standard" or "standard <label>" such as "standard top", a blank "blank" or "blank <label>")`);
     const bad = g.wells.find(w => w.bad);
     if (bad) { errors.push(`"${g.name}": "${bad.bad}" is not a dose (a number such as 50 or 1:50)`); continue; }
-    const dosed = g.wells.filter(w => w.dose !== null);
-    let refs;
-    if (dosed.length === g.wells.length) {
+    let wells = g.wells;
+    if (isStd) {
+      const zero = wells.filter(w => w.dose === 0);
+      if (zero.length) { out.zeros.push({std: g.name, wells: zero, band: bandOf(zero)}); wells = wells.filter(w => w.dose !== 0); }
+    } else if (wells.some(w => w.dose === 0)) { errors.push(`"${g.name}": dose 0 is only allowed for a standard (its zero calibrator)`); continue; }
+    if (!wells.length) { errors.push(`"${g.name}" has only dose-0 wells`); continue; }
+    const dosed = wells.filter(w => w.dose !== null);
+    let refs, doses = null;
+    if (dosed.length === wells.length) {
       const byDose = new Map();
-      for (const w of g.wells) { const k = +w.dose.toPrecision(6); if (!byDose.has(k)) byDose.set(k, []); byDose.get(k).push(w); }
+      for (const w of wells) { const k = +w.dose.toPrecision(6); if (!byDose.has(k)) byDose.set(k, []); byDose.get(k).push(w); }
       const ds = [...byDose.keys()].sort((a, b) => isStd ? b - a : a - b);
-      if (ds.length !== 8) { errors.push(`"${g.name}" has ${ds.length} different doses (the analysis needs 8)`); continue; }
-      if (!lad[slot]) lad[slot] = ds;
-      else if (!sameLadder(lad[slot], ds)) {
-        errors.push(`"${g.name}" has other doses (${ds.map(fmtDose).join(', ')}) than the rest of the ${isStd ? 'standard' : 'samples'} (${lad[slot].map(fmtDose).join(', ')}); one run uses one dilution series`);
-        continue;
-      }
+      if (ds.length > MAP_STEPS) { errors.push(`"${g.name}" has ${ds.length} different doses (at most ${MAP_STEPS} per series)`); continue; }
+      if (isStd && ds.length < STD_MIN_DOSES) { errors.push(`"${g.name}" has ${ds.length} concentration${ds.length === 1 ? '' : 's'} besides 0 (a standard curve needs at least ${STD_MIN_DOSES})`); continue; }
+      if (!lad[slot] && ds.length >= 2) lad[slot] = ds;
       refs = ds.map(d => byDose.get(d));
-      const reps = g.wells.length / 8;
+      doses = ds;
+      const reps = wells.length / ds.length;
       if (reps > 1) notes.push(`"${g.name}": ${Math.round(reps * 10) / 10} wells per dose are averaged`);
+      if (!isStd && ds.length < 4) notes.push(`"${g.name}": ${ds.length} dilution${ds.length === 1 ? '' : 's'}, so a concentration but no ED50`);
     } else if (dosed.length) {
       errors.push(`"${g.name}": some wells have a dose and some do not`); continue;
     } else {
-      if (g.wells.length !== 8) { errors.push(`"${g.name}" has ${g.wells.length} wells without doses (8 needed, or give every well @dose)`); continue; }
-      refs = g.wells.map(w => [w]);   // reading order = dilution order
+      if (wells.length > MAP_STEPS) { errors.push(`"${g.name}" has ${wells.length} wells without doses (at most ${MAP_STEPS}, or give every well @dose)`); continue; }
+      if (isStd && wells.length < STD_MIN_DOSES) { errors.push(`"${g.name}" has ${wells.length} wells (a standard curve needs at least ${STD_MIN_DOSES})`); continue; }
+      refs = wells.map(w => [w]);   // reading order = dilution order
+      if (wells.length !== MAP_STEPS) notes.push(`"${g.name}": ${wells.length} wells without doses are read as the first ${wells.length} steps of the ${isStd ? 'standard' : 'sample'} dilution series`);
     }
-    const band = bandOf(g.wells);
-    if (isStd) out.stds.push({name: g.name, label: g.name.replace(/^standard\s*/, ''), refs, band}); else out.samples.push({name: g.name, refs, band});
+    const band = bandOf(wells), ser = {name: g.name, refs: padSteps(refs), doses: doses && padSteps(doses), band};
+    if (isStd) out.stds.push({...ser, label: g.name.replace(/^standard\s*/, '')}); else out.samples.push(ser);
   }
   return out;
 }
@@ -2009,6 +2033,18 @@ function planRegion(rg, lad) {
   const rowsSeen = [...new Set(rg.cells.map(w => w.r))].sort((a, b) => a - b);
   const halfRows = b => rowsSeen.filter(r => (r >= 8 ? 1 : 0) === b);
   const blanks = ser.blanks, bown = new Map();
+  // A standard's dose-0 wells (zero calibrator) are not a point on the log-dose curve; they serve as the blank. With no
+  // blank in the region they become one (one per standard, like named blanks); otherwise they join the blank of their half.
+  if (ser.zeros.length) {
+    const had = blanks.length;
+    for (const z of ser.zeros) {
+      if (!had) { blanks.push({name: 'blank ' + z.std, label: z.std, wells: z.wells, band: z.band}); continue; }
+      const same = blanks.filter(x => x.band === z.band), to = same.length === 1 ? same[0] : blanks[0];
+      to.wells = [...to.wells, ...z.wells];
+    }
+    if (!had && blanks.length > 1 && new Set(blanks.map(x => x.band)).size === 1) blanks.splice(1).forEach(x => { blanks[0].wells.push(...x.wells); });   // several zero calibrators in one half: one blank
+    notes.push(`the standard's 0 dose (${ser.zeros.reduce((a, z) => a + z.wells.length, 0)} wells) ${had ? 'is averaged with the blank' : 'is used as the blank'}; it is not a point of the standard curve`);
+  }
   for (const sr of S) {
     const same = blanks.filter(x => x.band === sr.band);
     if (blanks.length <= 1) bown.set(sr, 0);
@@ -2032,12 +2068,12 @@ function planRegion(rg, lad) {
     for (let b = 0; b < nSub; b++) {
       const n = base + (b < extra ? 1 : 0), mine = g.mine.slice(k, k + n);
       k += n;
-      const cols = Array(12).fill(null), names = Array(12).fill('');
+      const cols = Array(12).fill(null), names = Array(12).fill(''), doses = Array(12).fill(null);
       let c0 = 0;
       if (blanks.length) { cols[0] = g.bl ? blankCol(g.bl.wells) : allBlank; names[0] = 'blank'; c0 = 1; }
-      mine.forEach((sr, i) => { cols[c0 + i] = sr.refs; names[c0 + i] = sr.name; });
-      if (g.st) { cols[11] = g.st.refs; names[11] = 'standard'; }
-      subs.push({names, cols, nSamples: mine.length, blank: !!blanks.length, std: !!g.st, label: batchLabel(mine.map(m => m.name)), stdLabel: many ? g.st.label || g.st.name : ''});
+      mine.forEach((sr, i) => { cols[c0 + i] = sr.refs; names[c0 + i] = sr.name; doses[c0 + i] = sr.doses; });
+      if (g.st) { cols[11] = g.st.refs; names[11] = 'standard'; doses[11] = g.st.doses; }
+      subs.push({names, cols, doses, nSamples: mine.length, blank: !!blanks.length, std: !!g.st, label: batchLabel(mine.map(m => m.name)), stdLabel: many ? g.st.label || g.st.name : ''});
     }
   }
   if (blankSplit) notes.push(`${blanks.length} named blanks (${blanks.map(x => x.label || x.name).join(', ')}): each sample uses the blank in its own half of the plate`);
@@ -2046,7 +2082,7 @@ function planRegion(rg, lad) {
   if (many) notes.push(`${stds.length} standards (${stds.map(x => x.label || x.name).join(', ')}): each sample uses the standard in its own half of the plate`);
   return {subs, errors, notes, nSamples: S.length, stdNames: stds.map(x => x.label || x.name), blankSplit};
 }
-// Whole workbook: every plate's regions → subplates, one shared dose ladder. Returns the compiled state used by the
+// Whole workbook: every plate's regions → subplates, each series with its own doses. Returns the compiled state used by the
 // loader, the preview and parseMetadata: {plates, ladders, unit, errors}. Nothing here touches plate data.
 function compileMap(pm) {
   const lad = {std: null, smp: null}, errors = [], plates = [];
@@ -2068,13 +2104,7 @@ function compileMap(pm) {
     plates.push({num: p.num, hint: p.hint, size: maxR >= 8 || maxC >= 12 ? 384 : 96, subs, errors: pErr, notes: pNotes, regions: p.regions, regionInfo: pRegions});
     pErr.forEach(e => errors.push(`${p.num ? 'Plate ' + p.num : 'All plates'}: ${e}`));
   }
-  for (const [k, lab] of [['std', 'standard'], ['smp', 'sample']]) {
-    const a = lad[k];
-    if (!a) continue;
-    const ratios = a.slice(1).map((v, i) => k === 'std' ? a[i] / v : v / a[i]);
-    if (Math.max(...ratios) / Math.min(...ratios) > 1.003)
-      errors.push(`The ${lab} doses (${a.map(fmtDose).join(', ')}) are not a regular dilution series (the same factor at every step), which the analysis needs`);
-  }
+  // Every series carries its own doses (fitted as given), so ladders may differ between series and need not be regular.
   if (!plates.length) errors.push('the plate map sheet has no plate block (a row "Plate 1" followed by rows A, B, C …)');
   return {plates, ladders: {std: lad.std, smp: lad.smp}, unit: pm.unit, errors, sheet: pm.sheet};
 }
@@ -2153,7 +2183,7 @@ function compileFiles(items, cm, fallback) {
         res = {name: it.name + tail, text: r.text,
                reader: `plate map${several ? ', batch ' + sub.label : ''}`, warnings: s === 0 ? [...r.warnings, ...plate.notes] : []};
       }
-      out.push({...res, names: sub.names, src: it.name, mapPlate: pi, sub: s, how, batch: several ? sub.label : '', region: sub.region || '', size: plate.size, origin: subOrigin(sub)});
+      out.push({...res, names: sub.names, doses: sub.doses, src: it.name, mapPlate: pi, sub: s, how, batch: several ? sub.label : '', region: sub.region || '', size: plate.size, origin: subOrigin(sub)});
     });
   }
   return out;
@@ -2191,7 +2221,7 @@ function mapPlateSvg(plate) {
 function mapInfoHtml(meta) {
   const cm = meta.map, esc = escapeXml;
   const warn = t => `<div style="color:#b26a00">⚠ ${esc(t)}</div>`, bad = t => `<div style="color:#c0392b">✕ ${esc(t)}</div>`;
-  let h = `<div><b>Plate map</b> (sheet “${esc(cm.sheet)}”) · ${cm.plates.length} plate${cm.plates.length === 1 ? '' : 's'} · standard ${fmtDose(meta.stdStart)} ${esc(meta.unit)} ÷${fmtDose(meta.stdDil)} · samples 1:${fmtDose(meta.sampleStart)} ×${fmtDose(meta.sampleDil)}</div>`;
+  let h = `<div><b>Plate map</b> (sheet “${esc(cm.sheet)}”) · ${cm.plates.length} plate${cm.plates.length === 1 ? '' : 's'} · unit ${esc(meta.unit)} · every series uses the doses written in its wells</div>`;
   cm.errors.forEach(e => { h += bad(e); });
   const split = csvFiles.length && csvFiles.every(f => f.mapPlate !== undefined);
   if (csvFiles.length && !split) h += warn('The plate files were not cut with this map: drop the plate files again (or change the 96/384 setting) so it can be applied.');
@@ -2701,6 +2731,7 @@ function currentMeta() {
   if (meta.map) {
     if (meta.map.errors.length) throw new Error('The plate map has problems: ' + meta.map.errors.join('; '));
     meta.names = csvFiles.map(f => f.names || Array(12).fill(''));
+    meta.colDoses = csvFiles.map(f => f.doses || null);   // per plate, per well-column: that series' own doses (null = the run's default ladder)
     meta.colors = meta.names.map(() => Array(12).fill(null));
     if (csvFiles.some(f => !f.names)) throw new Error('The plate files were not split with this plate map: drop the plate files again (after loading the plate map).');
   }
@@ -2711,9 +2742,25 @@ function currentMeta() {
 // Exclusion keys identify one well: "plate|col(1-12)|doseIndex(0-7)".
 function exKey(p, c, i) { return `${p}|${c}|${i}`; }
 
+// Dose steps of well-column c (1-12) of a plate: a plate map series may have fewer than 8 (`colDoses` = meta.colDoses[p]).
+function colSteps(colDoses, c) {
+  const d = colDoses && colDoses[c - 1];
+  return d ? Math.max(1, d.filter(v => v !== null && v !== undefined).length) : 8;
+}
+// Dose of a well: the series' own doses from the plate map, else the run's ladder. `step` = dilution step (not row).
+function doseAt(meta, p, c, step, isStd) {
+  const d = meta.colDoses && meta.colDoses[p] && meta.colDoses[p][c - 1];
+  return (d || (isStd ? meta.seriesST : meta.seriesSA))[step];
+}
+// Row of a dilution step (they differ on an inverted sample, whose steps run up from its last dose).
+function stepRow(meta, p, c, step) {
+  return review && review.inv.has(p + '|' + c) ? colSteps(meta.colDoses && meta.colDoses[p], c) - 1 - step : step;
+}
+
 // `excl` (optional Set of exKeys) blanks excluded wells so they drop out of every fit.
-// The returned Map also carries `colOf` (series key → well column 1-12).
-function getSeries(grid, plateIdx, excl) {
+// The returned Map also carries `colOf` (series key → well column 1-12). `colDoses` (optional, meta.colDoses[p]) tells
+// how many dose steps a column has, so an inverted short series is reversed over its own steps only.
+function getSeries(grid, plateIdx, excl, colDoses) {
   const offset = plateIdx * 14;
   const result = new Map();  // preserves insertion order
   result.colOf = new Map();
@@ -2734,7 +2781,10 @@ function getSeries(grid, plateIdx, excl) {
     }
     // Inverted: row H holds the first dilution, so the series is handed on reversed (index = dilution step, as
     // everywhere). Exclusion keys stay by row, i.e. by well. The standard is never inverted.
-    if (excl && excl.has(`${plateIdx}|${c}|inv`) && name !== 'standard') { vals.reverse(); result.inverted.add(key); }
+    if (excl && excl.has(`${plateIdx}|${c}|inv`) && name !== 'standard') {
+      const n = colSteps(colDoses, c);
+      vals.splice(0, n, ...vals.slice(0, n).reverse()); result.inverted.add(key);
+    }
     result.set(key, vals);
     result.colOf.set(key, c);
   }
@@ -2828,9 +2878,16 @@ function* ec50Gen(series, seriesSA, fc) {
   const fits = [];  // per-series geometry for on-page charts (series order)
   for (const [name, vals] of series) {
     const isSample = !(name === 'standard' || name.startsWith('blank'));
+    const xs = (series.doses && series.doses.get(name)) || seriesSA;   // the series' own doses (plate map), else the run's ladder
     const points = vals
-      .map((v,i)=>({x:seriesSA[i], y:v, i}))
-      .filter(p=>p.y!==null&&isFinite(p.y));
+      .map((v,i)=>({x:xs[i], y:v, i}))
+      .filter(p=>p.y!==null&&isFinite(p.y)&&p.x>0);
+    if (isSample && xs.filter(v => v > 0).length < 4) {   // a control / QC / single-dilution sample: concentration only, no ED50 curve
+      row.push('/');
+      fits.push({name, isSample:true, params:null, points, col: series.colOf.get(name), fewDoses:true});
+      yield 1;
+      continue;
+    }
     if (!isSample) {
       row.push('/');
       fits.push({name, isSample:false, params:null, points});
@@ -2858,7 +2915,7 @@ function calculateEC50s(series, seriesSA, fc) { return drain(ec50Gen(series, ser
 // Points the standard-curve fit uses: every valid reading (no OD ceiling).
 function stdFitPoints(vals, seriesST) {
   return vals.map((v,i)=>({x:seriesST[i], y:v, i}))
-             .filter(p=>p.y!==null&&isFinite(p.y));
+             .filter(p=>p.y!==null&&isFinite(p.y)&&p.x>0);
 }
 
 // Reading used to interpolate a sample: the least-diluted reading at or below `ceil`, the top of the standard's
@@ -2891,7 +2948,9 @@ function calculateConcentrations(series, seriesST, seriesSA, fc, universalStd, c
   const userMinCon = Number.isFinite(fc.minCon) ? fc.minCon : null;   // null = automatic (lowest quantifiable value per sample)
   const userFloor = Number.isFinite(fc.odFloor) ? fc.odFloor : null, userCeil = Number.isFinite(fc.odCeiling) ? fc.odCeiling : null;   // review / sheet override of the quantifiable range
   fc = stdFitConfig(fc);
-  const stdPts = stdFitPoints(series.get('standard') || [], seriesST);
+  const xsOf = name => (series.doses && series.doses.get(name)) || (name === 'standard' ? seriesST : seriesSA);
+  const stX = xsOf('standard');
+  const stdPts = stdFitPoints(series.get('standard') || [], stX);
   const xST = stdPts.map(p=>p.x), stdVals = stdPts.map(p=>p.y);
   let params;
   if (universalStd) {
@@ -2928,15 +2987,15 @@ function calculateConcentrations(series, seriesST, seriesSA, fc, universalStd, c
       if (!first) {
         conRow.push('/'); choValRow.push('/'); choDilRow.push('/');
       } else {
-        const con = inverse4PL(first.y, top, bottom, hill, ic50) * (seriesST[0] / seriesST[first.i]) / conDiv;
+        const con = inverse4PL(first.y, top, bottom, hill, ic50) * (stX[0] / stX[first.i]) / conDiv;
         conRow.push(Math.max(userMinCon != null ? userMinCon : 0, roundCon(con)));
         choValRow.push(first.y);
-        choDilRow.push(String(seriesST[first.i]) + ' (Con)');
+        choDilRow.push(String(stX[first.i]) + ' (Con)');
       }
       sampleChoices.push({name, isSample:false, chosenVal:null, intersectionX:null});
     } else {
       const ch = sampleChoicePoint(vals, choiceCeil);
-      const dilFactor = seriesSA[Math.min(ch.i, seriesSA.length-1)];
+      const sx = xsOf(name), dilFactor = sx[Math.min(ch.i, sx.length-1)];
       const con = inverse4PL(ch.y, top, bottom, hill, ic50) * dilFactor / conDiv;
       // No automatic floor: values outside the standard's reliable range are reported as fitted and marked < / > in the warning row.
       conRow.push(Math.max(userMinCon != null ? userMinCon : 0, roundCon(con)));
@@ -3158,7 +3217,7 @@ function plateSig(p, excl, std) {
 }
 
 function fitWorkerSource() {
-  const fns = [model4PL, solveGaussian, levenbergMarquardt, inverse4PL, exKey, getSeries, estimateIC50,
+  const fns = [model4PL, solveGaussian, levenbergMarquardt, inverse4PL, exKey, colSteps, getSeries, estimateIC50,
                fitBest4PL, fitImpact, clampED50, roundCon, ec50Gen, stdFitPoints, sampleChoicePoint, stdFitConfig, calculateConcentrations,
                plateBounds, plateEntryGen, suggestOutliers, suggestEdgeEffect];
   return `const OUTLIER = ${JSON.stringify(OUTLIER)};
@@ -3199,7 +3258,7 @@ function createFitPool(grid, meta, fc, maxWorkers) {
   const size = Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 4) - 1, maxWorkers || 8));
   const workers = [], idle = [], queue = [], running = new Map();
   let url = null, closed = false, nextId = 1;
-  const slim = {seriesST: meta.seriesST, seriesSA: meta.seriesSA, universalStd: meta.universalStd || null, conDiv: meta.conDiv, detectOutliers: meta.detectOutliers !== false};
+  const slim = {seriesST: meta.seriesST, seriesSA: meta.seriesSA, colDoses: meta.colDoses || null, universalStd: meta.universalStd || null, conDiv: meta.conDiv, detectOutliers: meta.detectOutliers !== false};
   const pump = () => {
     while (idle.length && queue.length) {
       const w = idle.pop(), job = queue.shift();
@@ -3386,13 +3445,16 @@ function plateBounds(series, fc) {
 
 function* plateEntryGen(grid, p, meta, fc, excl, logFn, stdOverride) {
   const {seriesST, seriesSA} = meta;
-  const series = getSeries(grid, p, excl);
-  const rawSeries = getSeries(grid, p, new Set([...excl].filter(k => k.endsWith('|inv'))));   // includes excluded wells, for the charts
+  const cd = (meta.colDoses && meta.colDoses[p]) || null;   // per well-column doses from the plate map
+  const series = getSeries(grid, p, excl, cd);
+  const rawSeries = getSeries(grid, p, new Set([...excl].filter(k => k.endsWith('|inv'))), cd);   // includes excluded wells, for the charts
+  const xsOf = (s, name) => { const c = s.colOf.get(name), d = cd && c != null && cd[c - 1]; return d || (name === 'standard' ? seriesST : seriesSA); };
+  series.doses = new Map([...series.keys()].map(k => [k, xsOf(series, k)]));
   const mkPts = (vals, xs, pred) => vals
     .map((v,i)=>({x:xs[i], y:v, i}))
-    .filter(q=>q.y!==null&&isFinite(q.y)&&(!pred||pred(q)));
+    .filter(q=>q.y!==null&&isFinite(q.y)&&q.x>0&&(!pred||pred(q)));
   const flag = (q, col, inverted) => {
-    const row = inverted ? 7 - q.i : q.i, key = exKey(p, col, row);   // q.i = dilution step, row = the well's row
+    const row = inverted ? colSteps(cd, col) - 1 - q.i : q.i, key = exKey(p, col, row);   // q.i = dilution step, row = the well's row
     return {...q, row, key, excluded: excl.has(key), suggested: false};
   };
   // This plate's bounds: the user's own for this plate (marker "plate|fit|{json}" in `excl`), else see plateBounds.
@@ -3413,7 +3475,8 @@ function* plateEntryGen(grid, p, meta, fc, excl, logFn, stdOverride) {
     const f = ec50Fits[i];
     if (!f.isSample) continue;
     const inverted = rawSeries.inverted.has(f.name);
-    const allPts = mkPts(rawSeries.get(f.name), seriesSA).map(q => flag(q, f.col, inverted));
+    const doses = xsOf(rawSeries, f.name);
+    const allPts = mkPts(rawSeries.get(f.name), doses).map(q => flag(q, f.col, inverted));
     if (allPts.length === 0) continue;
     const c = sampleChoices[i] || {};
     samples.push({
@@ -3427,11 +3490,13 @@ function* plateEntryGen(grid, p, meta, fc, excl, logFn, stdOverride) {
       intersectionX: c.intersectionX != null ? c.intersectionX : null,
       dil: c.dil != null ? c.dil : null,
       over: !!c.over,
+      doses: doses.filter(v => v > 0),   // the series' tested doses (for "ED50 outside the dilutions")
+      fewDoses: !!f.fewDoses,            // fewer than 4 doses: concentration only, no ED50
     });
   }
   const stdCol = rawSeries.colOf.get('standard');
   const stdAll = (stdCol == null || stdOverride) ? [] :
-    mkPts(rawSeries.get('standard'), seriesST).map(q => flag(q, stdCol));
+    mkPts(rawSeries.get('standard'), xsOf(rawSeries, 'standard')).map(q => flag(q, stdCol));
   const plateChart = {
     plateIndex: p,
     samples,
@@ -3645,6 +3710,20 @@ function buildProtocolSheet(meta, plateFits, plateCharts, fit) {
   data.push([{v:'Lowest reported ED50', t:'s', s:lblS}, {v: Number.isFinite(fit.minED50) ? fit.minED50 : 'none (fitted value reported)', t: Number.isFinite(fit.minED50) ? 'n' : 's'}]);
   data.push([{v:`Lowest reported concentration (${meta.outUnit || meta.unit})`, t:'s', s:lblS}, {v: Number.isFinite(fit.minCon) ? fit.minCon : 'none (fitted value reported)', t: Number.isFinite(fit.minCon) ? 'n' : 's'}]);
   data.push([]);
+  // Plate map series whose doses differ from the run's lists above (own dilution scheme, fewer doses, controls / QCs).
+  if (meta.colDoses && meta.colDoses.some(Boolean)) {
+    const same = (a, b) => a.every((v, i) => v === null ? true : Math.abs(v - b[i]) <= 1e-6 * Math.abs(b[i]));
+    const rows = [];
+    meta.colDoses.forEach((cd, p) => (cd || []).forEach((d, j) => {
+      const nm = meta.names[p] && meta.names[p][j];
+      if (!d || !nm || same(d, nm === 'standard' ? seriesST : seriesSA)) return;
+      rows.push([{v:plateLabel(p), t:'s', s:lblS}, {v:String(nm), t:'s'}, ...d.filter(v => v !== null).map(v => ({v:r4(v), t:'n'}))]);
+    }));
+    if (rows.length) {
+      data.push([{v:'Series with their own doses (plate map)', t:'s', s:hdrS}, {v:'concentration (standard) or dilution factor (samples), by dilution step; fewer than 4 doses: concentration only, no ED50', t:'s', s:{font:{sz:9}}}]);
+      data.push(...rows, []);
+    }
+  }
 
   if (meta.universalStd) {
     const [bottom, top, ic50, hill] = meta.universalStd;
@@ -3949,7 +4028,7 @@ function plateFlags(pc) {
     const live = s.points.filter(q => !q.excluded);
     const open = live.filter(q => r.suggested.has(q.key)).length;
     if (open) add(s.name, 'outlier', `${open} suggested outlier${open > 1 ? 's' : ''}`, open);
-    if (!s.params) { if (live.length) add(s.name, 'failed', 'fit failed'); continue; }
+    if (!s.params) { if (live.length && !s.fewDoses) add(s.name, 'failed', 'fit failed'); continue; }
     const ys = live.map(q => q.y);
     // Results that should not be trusted even though the fit itself may be fine (category 4): no signal,
     // ED50 outside the dilutions tested, concentration outside the standard curve's reliable range.
@@ -4158,10 +4237,11 @@ function catWarnNames(pc) {
 function ed50Warnings(pc, s) {
   if (!s) return [];
   const live = s.points.filter(q => !q.excluded), ys = live.map(q => q.y), out = [];
+  if (s.fewDoses) return [];   // a control / QC with fewer than 4 doses has no curve by design
   if (!s.params) return live.length ? [{kind: 'failed', short: 'fit failed', full: 'The curve fit failed, so there is no ED50'}] : [];
   if (ys.length < 3 || Math.max(...ys) - Math.min(...ys) < FLAG.MIN_RANGE)
     return [{kind: 'nosignal', short: 'no signal', full: `The readings are flat (OD range under ${FLAG.MIN_RANGE}), so the ED50 is meaningless`}];
-  const fc = pc.fc || fitConfig, sa = (pc.axes.seriesSA || []).filter(isFinite), ed = s.params[2];
+  const fc = pc.fc || fitConfig, sa = (s.doses || pc.axes.seriesSA || []).filter(isFinite), ed = s.params[2];
   if (atBound(ed, fc.lower[2]) || atBound(ed, fc.upper[2])) out.push({kind: 'bound', short: 'ED50 at bound', full: 'The ED50 sits at its fit bound, so it was not determined by the data'});
   else if (atBound(s.params[3], fc.lower[3]) || atBound(s.params[3], fc.upper[3])) out.push({kind: 'bound', short: 'slope at bound', full: 'The slope sits at its fit bound; the ED50 is uncertain'});
   if (sa.length) {
@@ -5347,7 +5427,7 @@ function buildExcludedSheet() {
     .sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
   for (const [p, c, i] of keys) {
     const name = String(r.grid[7][off(p) + c] ?? '');
-    const x = name === 'standard' ? r.meta.seriesST[i] : r.meta.seriesSA[r.inv.has(p + '|' + c) ? 7 - i : i];
+    const x = name === 'standard' ? doseAt(r.meta, p, c, i, true) : doseAt(r.meta, p, c, stepRow(r.meta, p, c, i), false);   // row ↔ step is symmetric
     const od = r.grid[9 + i][off(p) + c];
     const aiWhy = r.aiReasons && r.aiReasons.get(exKey(p, c, i));
     const row = [p + 1, name, 'ABCDEFGH'[i] + c, Math.round(x * 100) / 100,
@@ -5718,7 +5798,7 @@ const aiState = (() => {
 })();
 const AI_SYSTEM = `You review one 96-well ELISA plate for a lab analysis tool. Your job is to decide which individual readings are technical outliers and should be excluded from curve fitting, so the scientist has less manual work.
 
-Data you get (JSON): per series (a sample dilution series, or the standard) the OD readings by dose_index 0-7 (row A to H of the plate; null = no reading), the 4PL fit (bottom, top, ed50, hill, r2), the points the software already suggests as outliers (with the relative ED50 shift their removal causes), and the software's flags for the plate.
+Data you get (JSON): per series (a sample dilution series, or the standard) the OD readings by dose_index 0-7 (row A to H of the plate; null = no reading), the 4PL fit (bottom, top, ed50, hill, r2), the points the software already suggests as outliers (with the relative ED50 shift their removal causes), and the software's flags for the plate. A series with its own doses (doses_by_dose_index) uses those instead of the plate-wide lists; a sample with fewer than 4 doses is a control read at one or a few dilutions and has no curve fit by design.
 
 How the data behaves:
 - Samples fall with increasing dilution (OD decreases from dose_index 0 to 7). The standard rises (it is diluted the other way round).
@@ -5777,7 +5857,8 @@ function aiPlatePayload(p) {
     }
     const live = s.points.filter(q => !q.excluded);
     const r2 = s.params ? r2Of(live, s.params) : null;
-    return {name, column, is_standard: isStd, inverted: !!s.inverted, od_by_dose_index: od, already_excluded: already,
+    const own = column && r.meta.colDoses && r.meta.colDoses[p] && r.meta.colDoses[p][column - 1];
+    return {name, column, is_standard: isStd, inverted: !!s.inverted, od_by_dose_index: od, ...(own ? {doses_by_dose_index: own.map(v => rnd(v, 6))} : {}), already_excluded: already,
       fit: s.params ? {bottom: rnd(s.params[0]), top: rnd(s.params[1]), ed50: rnd(s.params[2], 2), hill: rnd(s.params[3], 3), r2: rnd(r2, 4)} : null,
       software_suggested_outliers: sug};
   };
@@ -5877,7 +5958,7 @@ function aiInterpret(p, payload, out, data, t0, chars) {
   for (const x of out.decisions || []) {
     if (flipCols.has(x.column)) continue;   // those points are judged again once the series is reversed
     // The answer counts in dilution steps; keys count rows, which differ on an inverted sample.
-    const row = review.inv.has(p + '|' + x.column) ? 7 - x.dose_index : x.dose_index;
+    const row = stepRow(review.meta, p, x.column, x.dose_index);
     const key = exKey(p, x.column, row), q = pts.get(key);
     if (!q || q.excluded || seen.has(key)) { skipped++; continue; }
     seen.add(key);

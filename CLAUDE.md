@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Working rules for every change
 
-- **Update the footer on every change.** The page footer in `index.html` (`.page-footer`, near the end of the markup) reads `Kasimir Reich · v<version> · <DD/MM/YYYY>`. Set the date to today's date and bump the version in the same edit. Version scheme: `MAJOR.MINOR.PATCH` — patch for fixes and tweaks, minor for new features, major for breaking changes to the workflow or output layout. Current: v1.102.13
+- **Update the footer on every change.** The page footer in `index.html` (`.page-footer`, near the end of the markup) reads `Kasimir Reich · v<version> · <DD/MM/YYYY>`. Set the date to today's date and bump the version in the same edit. Version scheme: `MAJOR.MINOR.PATCH` — patch for fixes and tweaks, minor for new features, major for breaking changes to the workflow or output layout. Current: v1.102.14
 - **Commit after each edit.** When a change is finished, commit it straight away (small, focused commits; message explains the why). Don't let edits pile up uncommitted.
 
 ## What this is
@@ -170,3 +170,5 @@ The notes block at the top of the plate map is laid out for reading (v1.100.1): 
 **Thumbnail placement (v1.102.10):** the batch thumbnail sits in the review sidebar (`#plateThumb`, under the tile strip in `reviewHeaderHtml`) and follows the current plate (updated where `r.cur` changes, next to the tile highlight), no longer in the plate header.
 
 **Thumbnail colours (v1.102.11):** `batchThumbHtml` uses the plate map preview's colours (`SUB_COLORS[sub]`, fading with the dose step, standard orange with a dark outline, blank grey); the batch itself is drawn in full colour, the other batches of the same source plate faintly in their own colours. `review.thumbs[p]` carries `sub`.
+
+**Thumbnail position (v1.102.14):** `#plateThumb` is rendered inside the tile strip, right after the `.pgroup` (source plate · region) holding the current plate (`plateTilesHtml`), and `setCurrent` moves it to the new plate's group.

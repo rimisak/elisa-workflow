@@ -649,7 +649,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers, OD values, fit results, dilutions and standard concentrations (no sample names) to Anthropic, with your own key and after you tick the consent box. <b>Convert to a plate map with Claude</b> (offered for a workbook the app cannot read) sends that workbook's text, <i>including sample names</i>, and the plate file names, again with your own key and its own consent box. Both can also run without a key: you copy the prompt yourself and paste the reply back, and the app sends nothing. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.102.15 &nbsp;·&nbsp; 11/12/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.102.16 &nbsp;·&nbsp; 11/12/2026</div>
 
 <script>
 'use strict';
@@ -4329,13 +4329,19 @@ function batchThumbHtml(p) {
   });
   r.thumbs.forEach(t => { if (t && t !== mine && t.src === mine.src && t.mapPlate === mine.mapPlate) put(t, false); });
   put(mine, true);
-  let svg = `<svg viewBox="0 0 ${C * cs} ${R * cs}" role="img" aria-label="Where this batch sits on the ${size}-well plate">`;
+  let svg = `<svg viewBox="-2 -2 ${C * cs + 4} ${R * cs + 4}" role="img" aria-label="Where this batch sits on the ${size}-well plate">`;
   for (let rr = 0; rr < R; rr++) for (let cc = 0; cc < C; cc++) {
     const d = dots.get(rr + ',' + cc), x = cc * cs + cs / 2, y = rr * cs + cs / 2;
     if (!d) { svg += `<circle cx="${x}" cy="${y}" r="1.6" fill="#e5e5ea"/>`; continue; }
     const fill = d.role === 1 ? '#ff9500' : d.role === 2 ? '#aeaeb2' : d.col;
     const op = (d.role === 0 ? 1 - d.i * 0.095 : d.role === 2 ? .6 : 1 - d.i * 0.07) * (d.mine ? 1 : 0.28);
     svg += `<circle cx="${x}" cy="${y}" r="2.1" fill="${fill}" fill-opacity="${op.toFixed(2)}"${d.role === 1 && d.mine ? ' stroke="#1d1d1f" stroke-width=".5"' : ''}/>`;
+  }
+  // a frame around this batch's samples, so it is clear which ones are selected
+  const sm = mine.origin.filter(w => w[2] === 0);
+  if (sm.length) {
+    const r0 = Math.min(...sm.map(w => w[0])), r1 = Math.max(...sm.map(w => w[0])), c0 = Math.min(...sm.map(w => w[1])), c1 = Math.max(...sm.map(w => w[1]));
+    svg += `<rect x="${c0 * cs}" y="${r0 * cs}" width="${(c1 - c0 + 1) * cs}" height="${(r1 - r0 + 1) * cs}" rx="1.5" fill="none" stroke="#1d1d1f" stroke-width="1"/>`;
   }
   return `<span class="batch-thumb">${svg + '</svg>'}<span>${escapeXml(f.region ? f.region + ' · ' : '')}samples ${escapeXml(f.batch)}</span></span>`;
 }

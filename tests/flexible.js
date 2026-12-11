@@ -32,7 +32,7 @@ const names = ['BATCH_MAX', 'batchLabel', 'MAP_SHEETS', 'MAP_ROWS', 'SUB_LETTERS
   'parsePlateMap', 'MAP_STEPS', 'STD_MIN_DOSES', 'fmtDose', 'padSteps', 'regionSeries', 'planRegion', 'compileMap', 'buildSubBlocks',
   'DEFAULT_FIT', 'STD_CON_FLOOR', 'model4PL', 'solveGaussian', 'levenbergMarquardt', 'inverse4PL', 'exKey', 'colSteps', 'getSeries', 'estimateIC50',
   'fitBest4PL', 'clampED50', 'roundCon', 'ec50Gen', 'drain', 'stdFitPoints', 'sampleChoicePoint', 'stdFitConfig', 'calculateConcentrations',
-  'plateBounds', 'plateEntryGen'];
+  'assayDirection', 'spearman', 'competitiveFc', 'plateBounds', 'plateEntryGen'];
 const api = new Function('XLSX', names.map(grab).join('\n') + `\nreturn {${names.join(',')}};`)(XLSX);
 
 let failed = 0;

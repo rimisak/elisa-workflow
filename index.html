@@ -128,8 +128,6 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 button,input,select,textarea{font-family:inherit}
 body{font-family:'Jost Embedded',-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;background:#f2f2f7;color:#1c1c1e;min-height:100vh;padding:24px}
 h1{font-size:20px;font-weight:600;letter-spacing:-.3px}
-.browser-warning{display:flex;align-items:center;gap:12px;justify-content:space-between;background:#fff4d6;border:1px solid #ffd666;color:#7a5200;border-radius:10px;padding:10px 14px;font-size:13px;margin-bottom:16px}
-.browser-warning button{background:none;border:none;font-size:20px;line-height:1;color:#7a5200;cursor:pointer}
 .toolbar{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:14px}
 .toolbar-links{display:flex;flex-wrap:wrap;gap:18px;margin-top:14px;font-size:14px}
 .toolbar-links .link-btn{color:#0062cc;text-decoration:none}
@@ -482,11 +480,6 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 </head>
 <body>
 
-<div class="browser-warning" id="browserWarning" style="display:none">
-  <span>⚠️ This app is optimized for Google Chrome. Other browsers may show display or download problems.</span>
-  <button onclick="this.parentNode.style.display='none'" aria-label="Dismiss">×</button>
-</div>
-
 <div class="tour-banner" id="tourBanner">
   <span class="tour-banner-text"><b>New here?</b> Take a guided tour through a complete analysis (upload, fit, review, download) using built-in sample data.</span>
   <button class="btn btn-primary btn-sm" onclick="startTour()">Start the tour</button>
@@ -662,15 +655,10 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers, OD values, fit results, dilutions and standard concentrations (no sample names) to Anthropic, with your own key and after you tick the consent box. <b>Convert to a plate map with Claude</b> (offered for a workbook the app cannot read) sends that workbook's text, <i>including sample names</i>, and the plate file names, again with your own key and its own consent box. Both can also run without a key: you copy the prompt yourself and paste the reply back, and the app sends nothing. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.111.0 &nbsp;·&nbsp; 11/12/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.111.1 &nbsp;·&nbsp; 11/12/2026</div>
 
 <script>
 'use strict';
-
-// Chrome and Chromium-based browsers (Edge, Brave, Opera…) carry "Chrome" in the UA; Safari and Firefox don't.
-if (!/Chrome|CriOS|Chromium/.test(navigator.userAgent))
-  document.getElementById('browserWarning').style.display = 'flex';
-
 
 // ─── COLLAPSIBLE SECTIONS ─────────────────────────────────────────────────────
 function setSection(id, open) { document.getElementById(id).classList.toggle('open', !!open); syncReviewLock(); }

@@ -31,7 +31,7 @@ const names = ['BATCH_MAX', 'batchLabel', 'subOrigin', 'NOTE_COLS', 'TEMPLATE_YE
   'SINGLE_MAX_REPS', 'regionSeries', 'planRegion', 'compileMap', 'pairMapPlates', 'buildSubBlocks', 'subReplicates', 'isIdentitySub', 'compileFiles',
   'exKey', 'getSeries', 'REP_CV_WARN', 'repStats', 'repMarkers',
   'SUBPLATES', 'subplateOf384', 'split384Text', 'mapAoa', 'mapWorkbook', 'mapBlocksFromNames', 'buildMapFromRecipe', 'MAP_NOTES',
-  'parseCsvText', 'detectReader', 'splitReaderLine', 'readerNumber', 'pickDelimiter', 'blockWavelength', 'parseReaderText', 'readerToCanonicalText', 'normalizePlateText', 'parse384Blocks'];
+  'parseCsvText', 'detectReader', 'splitReaderLine', 'readerNumber', 'pickDelimiter', 'blockWavelength', 'parseReaderText', 'readerToCanonicalText', 'normalizePlateText', 'parse384Blocks', 'parseWellList', 'plateReadProblem', 'READER_PATTERNS'];
 const api = new Function('XLSX', names.map(grab).join('\n') + `\nreturn {${names.join(',')}};`)(XLSX);
 
 let failed = 0;
@@ -286,6 +286,29 @@ const rt = (n384) => {
   const five = [['Plate 1'], ...Array.from({length: 8}, (_, i) => ['ABCDEFGH'[i], `Standard@${S2[i]}`, i < 5 ? 'Z' : ''])];
   const cf = api.compileMap(api.parsePlateMap(bookOf(five))), fs0 = cf.plates[0].subs[0], zi = fs0.names.indexOf('Z');
   check(cf.errors.length === 0 && fs0.cols[zi].filter(Boolean).length === 5, 'more than 4 undosed wells stay a dilution series in reading order');
+}
+
+// ── reader files that are not a plain matrix ──
+{
+  const R = 'ABCDEFGHIJKLMNOP', od = (r, c) => +(0.1 + r * 0.05 + c * 0.01).toFixed(3);
+  // BMG well list across (Well Row / Well Col / Content / Raw Data), after a hand-edited matrix without a 1…24 header.
+  const wells = []; for (let r = 0; r < 16; r++) for (let c = 0; c < 24; c++) wells.push([R[r], c + 1]);
+  const list = ['User: USER', 'Raw Data (450)', ',301,,,,,,,,,,302', ...Array.from({length: 16}, (_, r) => `${r < 8 ? 100 * 4 ** r : R[r]},` + Array.from({length: 24}, (_, c) => od(r, c)).join(',')), '',
+    'Well Row,' + wells.map(w => w[0]).join(','), 'Well Col,' + wells.map(w => w[1]).join(','), 'Content,' + wells.map((w, k) => 'Sample X' + (k + 1)).join(','),
+    'Raw Data (450),' + wells.map(w => od(R.indexOf(w[0]), w[1] - 1)).join(',')].join('\n');
+  const b = api.parse384Blocks(list).blocks;
+  check(b.length === 1 && b[0].wl === 450 && b[0].rows[15][23] === od(15, 23) && b[0].rows[3][7] === od(3, 7), 'a 384-well BMG well list is read (wavelength from the label)');
+  check(api.split384Text(list, 'x.csv').length === 4, 'the well list is cut into four subplates');
+  // The same list running down the sheet, 96 wells, two reads.
+  const w96 = wells.filter(w => R.indexOf(w[0]) < 8 && w[1] <= 12);
+  const down = ['Well Row,Well Col,Content,Raw Data (450),Raw Data (570)', ...w96.map(w => `${w[0]},${w[1]},S,${od(R.indexOf(w[0]), w[1] - 1)},0.05`)].join('\n');
+  const n = api.normalizePlateText(down, 'd.csv'), g = api.parseCsvText(n.text);
+  check(g[9][1] === od(0, 0) && g[16][12] === od(7, 11) && g[21][1] === 0.05, 'a 96-well well list running down the sheet is read with both reads');
+  // A labelled matrix row with only a few wells left (others deleted by hand) still counts.
+  const gaps = [',1,2,3,4,5,6,7,8,9,10,11,12', ...R.slice(0, 8).split('').map((l, r) => l + ',' + Array.from({length: 12}, (_, c) => r === 2 && c > 1 ? '' : od(r, c)).join(','))].join('\n');
+  check(api.parseReaderText(gaps, 'g.csv').blocks.length === 1, 'a labelled row with gaps keeps the block');
+  let msg = ''; try { api.normalizePlateText('a,b\n,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24\nA,x', 'h.csv'); } catch (e) { msg = e.message; }
+  check(/384-well header/.test(msg) && !/switch on/.test(msg), 'an unreadable 384 file says what is missing: ' + msg.slice(0, 60));
 }
 
 console.log(failed ? `\n${failed} check(s) FAILED` : '\nall checks passed');

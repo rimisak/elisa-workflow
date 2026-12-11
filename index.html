@@ -656,7 +656,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers, OD values, fit results, dilutions and standard concentrations (no sample names) to Anthropic, with your own key and after you tick the consent box. <b>Convert to a plate map with Claude</b> (offered for a workbook the app cannot read) sends that workbook's text, <i>including sample names</i>, and the plate file names, again with your own key and its own consent box. Both can also run without a key: you copy the prompt yourself and paste the reply back, and the app sends nothing. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.109.0 &nbsp;·&nbsp; 11/12/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.109.1 &nbsp;·&nbsp; 11/12/2026</div>
 
 <script>
 'use strict';
@@ -1055,7 +1055,7 @@ async function readPlateFiles(files, force) {
       sources.push({name: f.name, text});   // kept so a changed plate map can cut the plates again after a reload
       const is384 = force === undefined ? parse384Blocks(text).blocks.length > 0 : force;
       if (cm) {   // a plate map decides how the plates are cut: done below, once every file is known
-        if (!is384 && /(^|[,;\t])12[,;\t]13[,;\t]14[,;\t]/m.test(text)) throw new Error('this looks like a 384-well plate: switch on "384-well plates" under the file zone');
+        if (!is384) normalizePlateText(text, f.name);   // throws, with the reason, when the file holds no plate
         if (is384) any384 = true;
         pending.push({name: f.name, text, is384});
         continue;
@@ -1727,7 +1727,7 @@ function parseReaderText(text, fileName) {
       if (letter && letter.toUpperCase() !== 'ABCDEFGH'[r]) break;
       const vals = cells.slice(k, k + 12).map(v => readerNumber(v, decComma));
       while (vals.length < 12) vals.push(null);
-      if (vals.filter(v => v !== null).length < 4) break;
+      if (vals.filter(v => v !== null).length < (letter ? 1 : 4)) break;   // a labelled row may have gaps (wells left empty or deleted by hand)
       rows.push(vals);
       tails.push(cells[k + 12]);
     }
@@ -1739,6 +1739,7 @@ function parseReaderText(text, fileName) {
     prevEnd = i + 9;
     i += 8;
   }
+  if (!blocks.length) { const wl = parseWellList(lines, delim, decComma); if (wl && wl.size === 96) blocks.push(...wl.blocks); }
   // "Wavelengths: 450, 570" list when the blocks carry no label of their own.
   const listLine = lines.map(l => l.match(/wavelengths?\b[^\d]*((?:\d{3}\s*[,;/ \t]*)+)/i))
     .find(m => m && (m[1].match(/\d{3}/g) || []).length >= 2);
@@ -1785,15 +1786,70 @@ function readerToCanonicalText(parsed) {
 
 // Entry point: BMG files pass through untouched; anything else is converted. Throws when no plate is found.
 function normalizePlateText(text, fileName) {
-  if (/(^|[,;\t])12[,;\t]13[,;\t]14[,;\t]/m.test(text))
-    throw new Error('this looks like a 384-well plate: switch on "384-well plates" under the file zone');
   if (/Raw Data \(/.test(text) && /^\s*,1,2,3,4,5,6,7,8,9,10,11,12/m.test(text))
     return { text, reader: 'BMG LABTECH', warnings: [], wavelengths: [] };
   const parsed = parseReaderText(text, fileName);
-  if (!parsed.blocks.length)
-    throw new Error('no 96-well plate data found (expected a header row 1…12 followed by rows A–H)');
+  if (!parsed.blocks.length) throw new Error(plateReadProblem(text));
   const r = readerToCanonicalText(parsed);
   return { text: r.text, reader: parsed.reader, warnings: r.warnings, wavelengths: r.wavelengths };
+}
+// BMG "well list" (table view): one row "Well Row" (A, A, …), one "Well Col" (1, 2, …), optionally "Content", then one row
+// per read ("Raw Data (450)", …), every well in its own column. Also read when the list runs down the sheet (the labels as
+// column headers). → {size: 96 | 384, blocks: [{wl, rows}]} or null.
+function parseWellList(lines, delim, decComma) {
+  const grid = lines.map(l => splitReaderLine(l, delim));
+  const isLab = (c, re) => re.test(String(c || '').trim());
+  const ROW = /^well\s*row$/i, COL = /^well\s*col(umn)?$/i, READ = /raw data|\(\d{3}\b|\b\d{3}\s*nm\b|^(od|abs(orbance)?)\b/i;
+  const build = (wells, reads) => {   // wells: [{r, c}], reads: [{label, vals}]
+    const ok = wells.filter(w => w);
+    if (ok.length < 12 || !reads.length) return null;
+    const size = ok.some(w => w.r > 7 || w.c > 11) ? 384 : 96, nr = size === 384 ? 16 : 8, nc = size === 384 ? 24 : 12;
+    const blocks = reads.map(rd => {
+      const rows = Array.from({length: nr}, () => Array(nc).fill(null));
+      wells.forEach((w, k) => { if (w && w.r < nr && w.c < nc) rows[w.r][w.c] = readerNumber(rd.vals[k], decComma); });
+      const m = rd.label.match(/\((\d{3})\b/) || rd.label.match(/\b(\d{3})\s*nm\b/i);
+      return {wl: m && +m[1] >= 300 && +m[1] <= 900 ? +m[1] : null, rows};
+    }).filter(b => b.rows.some(r => r.some(v => v !== null)));
+    return blocks.length ? {size, blocks} : null;
+  };
+  const well = (r, c) => { const ri = 'ABCDEFGHIJKLMNOP'.indexOf(String(r || '').trim().toUpperCase()), ci = parseInt(c, 10) - 1;
+    return ri >= 0 && ci >= 0 && ci < 24 ? {r: ri, c: ci} : null; };
+  for (let i = 0; i < grid.length; i++) {
+    const k = grid[i].findIndex(c => isLab(c, ROW));
+    if (k < 0) continue;
+    // Across: the next labelled row is "Well Col", then reads in the same columns.
+    const ci = grid.findIndex((g, j) => j > i && j <= i + 3 && isLab(g[k], COL));
+    if (ci > 0) {
+      const wells = grid[i].slice(k + 1).map((r, x) => well(r, grid[ci][k + 1 + x]));
+      const reads = [];
+      for (let j = ci + 1; j < grid.length && j <= ci + 12; j++) {
+        const lab = String(grid[j][k] || '').trim();
+        if (READ.test(lab) && !/^content/i.test(lab)) reads.push({label: lab, vals: grid[j].slice(k + 1)});
+        else if (lab && !/^content|^well/i.test(lab) && reads.length) break;
+      }
+      const res = build(wells, reads);
+      if (res) return res;
+    }
+    // Down: "Well Row" and "Well Col" are column headers, the reads are the columns labelled with a wavelength.
+    const kc = grid[i].findIndex(c => isLab(c, COL));
+    if (kc >= 0) {
+      const cols = grid[i].map((c, x) => ({x, label: String(c || '').trim()})).filter(h => READ.test(h.label));
+      const body = grid.slice(i + 1).filter(g => well(g[k], g[kc]));
+      const res = build(body.map(g => well(g[k], g[kc])), cols.map(h => ({label: h.label, vals: body.map(g => g[h.x])})));
+      if (res) return res;
+    }
+  }
+  return null;
+}
+// Why no plate was found in a file, in words a user can act on.
+function plateReadProblem(text) {
+  const lines = text.replace(/\r\n?/g, '\n').split('\n'), delim = pickDelimiter(lines);
+  const seq = n => lines.some(l => { const c = splitReaderLine(l, delim); for (let s = 0; s + n <= c.length; s++) if (c.slice(s, s + n).every((v, j) => v === String(j + 1))) return true; return false; });
+  const what = 'the app looks for a header row 1…12 (or 1…24) with rows A–H (A–P) of readings below it, or a BMG well list (Well Row / Well Col / Raw Data)';
+  if (seq(24)) return `a 384-well header (columns 1–24) was found, but not 16 rows A–P of readings under it; ${what}`;
+  if (seq(12)) return `a column header 1…12 was found, but not 8 rows A–H of readings under it; ${what}`;
+  if (/well\s*row/i.test(text)) return `a well list was found, but no readings in it; ${what}`;
+  return `no plate readings found: ${what}`;
 }
 // ─── 384-WELL PLATES ──────────────────────────────────────────────────────────
 // A 384-well plate (rows A–P, columns 1–24) holds four 96-well subplates, pipetted into every other
@@ -1825,7 +1881,7 @@ function parse384Blocks(text) {
       if (letter && letter.toUpperCase() !== 'ABCDEFGHIJKLMNOP'[r]) break;
       const vals = cells.slice(k, k + 24).map(v => readerNumber(v, decComma));
       while (vals.length < 24) vals.push(null);
-      if (vals.filter(v => v !== null).length < 8) break;
+      if (vals.filter(v => v !== null).length < (letter ? 1 : 8)) break;   // a labelled row may have gaps
       rows.push(vals);
     }
     if (rows.length !== 16) continue;
@@ -1833,6 +1889,7 @@ function parse384Blocks(text) {
     prevEnd = i + 17;
     i += 16;
   }
+  if (!blocks.length) { const wl = parseWellList(lines, delim, decComma); if (wl && wl.size === 384) blocks.push(...wl.blocks); }
   return { lines, blocks };
 }
 
@@ -1840,7 +1897,7 @@ function parse384Blocks(text) {
 function split384Text(text, fileName) {
   const { lines, blocks } = parse384Blocks(text);
   if (!blocks.length)
-    throw new Error('no 384-well plate data found (expected a header row 1…24 followed by rows A–P)');
+    throw new Error(plateReadProblem(text));
   const base = String(fileName || '').replace(/\.[^.]+$/, '');
   const reader = detectReader(text);
   return SUBPLATES.map((letter, s) => {

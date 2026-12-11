@@ -649,7 +649,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers, OD values, fit results, dilutions and standard concentrations (no sample names) to Anthropic, with your own key and after you tick the consent box. <b>Convert to a plate map with Claude</b> (offered for a workbook the app cannot read) sends that workbook's text, <i>including sample names</i>, and the plate file names, again with your own key and its own consent box. Both can also run without a key: you copy the prompt yourself and paste the reply back, and the app sends nothing. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.102.17 &nbsp;·&nbsp; 11/12/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.102.18 &nbsp;·&nbsp; 11/12/2026</div>
 
 <script>
 'use strict';
@@ -863,7 +863,12 @@ function remapSession(sess, files) {
 
 async function restoreFiles() {
   const csv = await storeGet('csvFiles');
-  if (Array.isArray(csv) && csv.length && !csvFiles.length) { csvFiles = csv; showCSVState(); }
+  if (Array.isArray(csv) && csv.length && !csvFiles.length) {
+    csvFiles = csv;
+    const src = await storeGet('plateSources');   // the plate files as dropped: lets a new plate map re-cut them
+    if (Array.isArray(src) && src.length) lastPlateFiles = src.map(x => ({name: x.name, text: async () => x.text}));
+    showCSVState();
+  }
   const meta = await storeGet('meta');
   if (meta && meta.bytes && !metaBytes) { metaBytes = meta.bytes; metaName = meta.name; showMetaState(); }
 
@@ -994,7 +999,7 @@ function getMapState() {
 }
 // Read the dropped plate files again (a plate map was loaded, removed or changed: it decides how plates are split).
 function resplitPlates() {
-  if (lastPlateFiles.length) loadCSVFiles(lastPlateFiles, document.getElementById('plate384Chk').checked);
+  if (lastPlateFiles.length) loadCSVFiles(lastPlateFiles);   // auto-detect 96/384 per file: the (hidden) checkbox is not restored after a reload
   else if (csvFiles.some(f => f.mapPlate !== undefined)) uiAlert('The plate files restored from the last visit were cut with the previous plate map. Drop the plate files again so the new map can be applied.');
 }
 async function loadCSVFiles(files, force) {  // force: true/false from the 384 toggle, undefined = auto-detect per file
@@ -1002,7 +1007,7 @@ async function loadCSVFiles(files, force) {  // force: true/false from the 384 t
   lastPlateFiles = files;
   const gen = ++plateLoadGen, cm = getMapState(), pending = [];
   let any384 = false;
-  const results = [], problems = [];
+  const results = [], problems = [], sources = [];
   let metaFile = null;
   for (const f of files) {
     try {
@@ -1014,6 +1019,7 @@ async function loadCSVFiles(files, force) {  // force: true/false from the 384 t
         text = workbookToText(bytes);
       } else {
         text = await f.text();
+        sources.push({name: f.name, text});   // kept so a changed plate map can cut the plates again after a reload
       }
       const is384 = force === undefined ? parse384Blocks(text).blocks.length > 0 : force;
       if (cm) {   // a plate map decides how the plates are cut: done below, once every file is known
@@ -1052,6 +1058,7 @@ async function loadCSVFiles(files, force) {  // force: true/false from the 384 t
   document.getElementById('plate384Chk').checked = any384;
   csvFiles = cm ? results : results.sort(byName);
   storeSet('csvFiles', csvFiles);
+  if (sources.length === files.length) storeSet('plateSources', sources); else storeDel('plateSources');
   staleSession();
   showCSVState();
 }
@@ -1092,7 +1099,7 @@ function showCSVState() {
   updateMetaInfo();
 }
 function clearCSV() {
-  csvFiles = []; lastPlateFiles = [];
+  csvFiles = []; lastPlateFiles = []; storeDel('plateSources');
   document.getElementById('csvZone').classList.remove('has-files');
   document.getElementById('csvZoneText').textContent = 'Drop plate files here or click to browse';
   updateBgLabels();
@@ -1467,7 +1474,7 @@ function sampleCsvText(v, id = 'assay_platenumber', id2 = ' ', id3 = ' ') {
 async function loadSampleData(skipConfirm) {
   if (!skipConfirm && (csvFiles.length || metaBytes) && !(await uiConfirm('Replace the loaded plate files and plate map with the sample data?', 'Replace'))) return;
   csvFiles = SAMPLE_PLATES.map((v, i) => ({ name: samplePlateFile(i), text: sampleCsvText(v, SAMPLE_PLATE_IDS[i], ...SAMPLE_PLATE_NOTES[i]), reader: 'BMG LABTECH', warnings: [] }));
-  lastPlateFiles = [];
+  lastPlateFiles = []; storeDel('plateSources');
   document.getElementById('plate384Chk').checked = false;
   storeSet('csvFiles', csvFiles);
   metaBytes = new Uint8Array(XLSX.write(buildTemplateWorkbook(SAMPLE_PLATES.length, samplePlateLabel), {bookType:'xlsx', type:'array'}));
@@ -5402,7 +5409,7 @@ async function restoreFromWorkbook(bytes) {
     document.getElementById('detectChk').checked = o.detectOutliers !== false;
     if (Number.isFinite(+o.minImpact) && o.minImpact !== '' && o.minImpact !== null) OUTLIER.MIN_IMPACT = Math.max(0, Math.min(100, +o.minImpact)) / 100;
     if (o.outputName) document.getElementById('outputName').value = o.outputName;
-    lastPlateFiles = [];
+    lastPlateFiles = []; storeDel('plateSources');
     showCSVState(); showMetaState();
     storeSet('session', d.sess);
     await runProcessing({...d.sess, fit: d.fit});

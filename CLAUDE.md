@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Working rules for every change
 
-- **Update the footer on every change.** The page footer in `index.html` (`.page-footer`, near the end of the markup) reads `Kasimir Reich · v<version> · <DD/MM/YYYY>`. Set the date to today's date and bump the version in the same edit. Version scheme: `MAJOR.MINOR.PATCH` — patch for fixes and tweaks, minor for new features, major for breaking changes to the workflow or output layout. Current: v1.102.17
+- **Update the footer on every change.** The page footer in `index.html` (`.page-footer`, near the end of the markup) reads `Kasimir Reich · v<version> · <DD/MM/YYYY>`. Set the date to today's date and bump the version in the same edit. Version scheme: `MAJOR.MINOR.PATCH` — patch for fixes and tweaks, minor for new features, major for breaking changes to the workflow or output layout. Current: v1.102.18
 - **Commit after each edit.** When a change is finished, commit it straight away (small, focused commits; message explains the why). Don't let edits pile up uncommitted.
 
 ## What this is
@@ -176,3 +176,5 @@ The notes block at the top of the plate map is laid out for reading (v1.100.1): 
 **Blanks, revised (v1.102.15):** blanks follow the standards' rule. All wells named `blank` (or water/buffer…) are one blank, averaged per dose step and used for every sample. Differently named blanks (`blank top`, `blank bottom`; `mapName`) are separate series, each sample using the one in its own half (error when ambiguous); batches are then built per standard × blank. This replaces the v1.102.9 rule that split by half automatically.
 
 **Thumbnail frame (v1.102.16):** `batchThumbHtml` draws a dark rounded frame around each contiguous block of the batch's sample wells (same plate half, neighbouring columns), so a batch that wraps from the top to the bottom half gets two frames.
+
+**Re-cutting after a reload (v1.102.18):** `loadCSVFiles` stores the plate files as dropped (name + text, CSV only) in IndexedDB `plateSources`; `restoreFiles` turns them back into `lastPlateFiles`, so a plate map changed after a reload (or in a later visit) re-cuts the plates (`resplitPlates`) instead of leaving the stale cut in `csvFiles`. Cleared with the files, the sample data and a workbook restore. Previously only plates dropped in the same visit could be re-cut. `resplitPlates` now lets `loadCSVFiles` auto-detect 96/384 per file instead of forcing the hidden checkbox (which is false after a reload and made the re-cut read 384 files as 96-well, failing silently).

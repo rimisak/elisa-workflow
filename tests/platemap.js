@@ -28,9 +28,9 @@ function grab(name) {
   return appJs.slice(i, k + 1);
 }
 const names = ['BATCH_MAX', 'batchLabel', 'subOrigin', 'NOTE_COLS', 'TEMPLATE_YELLOW', 'MAP_SHEETS', 'MAP_ROWS', 'SUB_LETTERS', 'mapSheetOf', 'mapName', 'parseDose', 'parseWell', 'parsePlateMap', 'sameLadder', 'fmtDose',
-  'regionSeries', 'planRegion', 'compileMap', 'pairMapPlates', 'buildSubBlocks', 'isIdentitySub', 'compileFiles',
+  'SINGLE_MAX_REPS', 'regionSeries', 'planRegion', 'compileMap', 'pairMapPlates', 'buildSubBlocks', 'isIdentitySub', 'compileFiles',
   'SUBPLATES', 'subplateOf384', 'split384Text', 'mapAoa', 'mapWorkbook', 'mapBlocksFromNames', 'buildMapFromRecipe', 'MAP_NOTES',
-  'detectReader', 'splitReaderLine', 'readerNumber', 'pickDelimiter', 'blockWavelength', 'parseReaderText', 'readerToCanonicalText', 'normalizePlateText', 'parse384Blocks'];
+  'parseCsvText', 'detectReader', 'splitReaderLine', 'readerNumber', 'pickDelimiter', 'blockWavelength', 'parseReaderText', 'readerToCanonicalText', 'normalizePlateText', 'parse384Blocks'];
 const api = new Function('XLSX', names.map(grab).join('\n') + `\nreturn {${names.join(',')}};`)(XLSX);
 
 let failed = 0;
@@ -179,6 +179,49 @@ const csv96 = ['', '', '', 'ID1: keep me,ID2: x,ID3: y,', 'Absorbance', '', '1. 
 const r96 = api.compileFiles([{name: 'p.CSV', text: csv96, is384: false}], cu96, plain);
 check(r96.length === 1 && r96[0].name === 'p.CSV' && /ID1: keep me/.test(r96[0].text) && r96[0].names[1] === 'S1', '96-well identity plate keeps its file, IDs and name');
 check(api.compileFiles([{name: 'p.CSV', text: csv96, is384: false}], cm, plain)[0].warnings.some(w => /384-well plate/.test(w)) , 'a 96-well file against a 384 map falls back with a warning');
+
+// ---- single-dilution unknowns (kit layout): replicate wells at one dose, read off the standard ----
+{
+  // 96-well kit plate: standard in duplicate (columns 1-2), blank in H3/H4, 39 unknowns in side-by-side duplicates at 1:2 in columns 3-12.
+  const kit = [['Plate 1'], ['', ...Array.from({length: 12}, (_, i) => i + 1)]];
+  for (let r = 0; r < 8; r++) {
+    const row = ['ABCDEFGH'[r], `Standard@${STD[r]}`, `Standard@${STD[r]}`];
+    for (let c = 3; c <= 12; c += 2) { const n = `U${((c - 3) >> 1) * 8 + r + 1}@2`; row.push(n, n); }
+    kit.push(row);
+  }
+  kit[9][3] = 'blank'; kit[9][4] = 'blank';   // H3/H4 (would be U8) hold the blank, so 39 unknowns remain
+  const ck = api.compileMap(api.parsePlateMap(bookOf(kit)));
+  const kp = ck.plates[0], allS = kp.subs.flatMap(s => s.names.filter((n, j) => n && n !== 'blank' && n !== 'standard'));
+  check(ck.errors.length === 0, 'kit layout: no errors' + (ck.errors.length ? ' (' + ck.errors.join(' | ') + ')' : ''));
+  check(allS.length === 39 && kp.subs.length === 4 && kp.subs.every(s => s.nSamples <= 10 && s.names[11] === 'standard' && s.names[0] === 'blank'), 'kit layout: 39 unknowns in duplicate → 4 batches with blank and standard');
+  check(ck.ladders.smpSingle && ck.ladders.smp[0] === 2 && ck.ladders.nSingle === 39, 'kit layout: the sample ladder starts at the single dilution (1:2)');
+  const s0 = kp.subs[0], col = s0.cols[1];
+  check(col[0] && col[0].length === 2 && col[0][0].r === 0 && col[0][1].c === col[0][0].c + 1 && col.slice(1).every(x => x === null), 'kit layout: a single-dilution sample fills dose step 0 with both replicate wells, nothing else');
+  check(kp.notes.some(n => /single dilution: read off the standard/.test(n) && /replicate wells are averaged/.test(n)), 'kit layout: the preview says how the unknowns are read');
+  check(s0.cols[11].every(r => r && r.length === 2), 'kit layout: duplicate standard columns are averaged');
+  // the data: 96-well file, replicate wells averaged into dose step 0, other steps empty
+  const v96 = (r, c) => 0.1 + r * 0.1 + c * 0.01;
+  const csvK = ['', '', '', 'ID1: kit,ID2: x,ID3: y,', 'Absorbance', '', '1. Raw Data (450 1)', '', ',1,2,3,4,5,6,7,8,9,10,11,12,',
+    ...Array.from({length: 8}, (_, r) => 'ABCDEFGH'[r] + ',' + Array.from({length: 12}, (_, c) => v96(r, c)).join(',')), '', '2. Raw Data (570 2)', '', ',1,2,3,4,5,6,7,8,9,10,11,12,',
+    ...Array.from({length: 8}, (_, r) => 'ABCDEFGH'[r] + ',' + Array(12).fill(0.04).join(',')), ''].join('\r\n');
+  const rk = api.compileFiles([{name: 'kit.CSV', text: csvK, is384: false}], ck, plain);
+  const gk = api.parseCsvText(rk[0].text).slice(9, 17).map(row => row.slice(1, 13));   // as the app reads it: 450 nm block, rows A-H
+  check(rk.length === 4 && rk[0].names[1] === 'U1' && Math.abs(gk[0][1] - (v96(0, 2) + v96(0, 3)) / 2) < 1e-4 && gk.slice(1).every(row => row[1] === ''), 'kit layout: plate data holds the replicate mean at step 0, the other steps empty');
+  // without doses: triplicates are undiluted samples
+  const neat = [['Plate 1'], ...Array.from({length: 8}, (_, i) => ['ABCDEFGH'[i], `Standard@${STD[i]}`, i < 3 ? 'X' : i < 6 ? 'Y' : 'water'])];
+  const cn = api.compileMap(api.parsePlateMap(bookOf(neat)));
+  check(cn.errors.length === 0 && cn.ladders.smp[0] === 1 && cn.plates[0].subs[0].cols[1][0].length === 3 && cn.plates[0].notes.some(n => /without a dose read as undiluted/.test(n)), 'kit layout: replicate wells without a dose are undiluted (1:1) single-dilution samples');
+  // mixed with diluted series: the single dose must be a step of their ladder
+  const mixed = d => [['Plate 1'], ...Array.from({length: 8}, (_, i) => ['ABCDEFGH'[i], `S@${SMP[i]}`, i < 2 ? `K@${d}` : '', `Standard@${STD[i]}`])];
+  const cmx = api.compileMap(api.parsePlateMap(bookOf(mixed(450))));
+  check(cmx.errors.length === 0 && eq(cmx.ladders.smp, SMP) && !cmx.ladders.smpSingle && cmx.plates[0].subs[0].cols[1][2].length === 2 && cmx.plates[0].subs[0].cols[1][0] === null, 'mixed: a single dilution on the samples\' series sits at its step (1:450 → step 3)');
+  check(api.compileMap(api.parsePlateMap(bookOf(mixed(100)))).errors.some(e => /single dilution 1:100 is not one of the samples' dilutions/.test(e)), 'mixed: a single dilution off the series is an error');
+  // two single dilutions that form a series (1:2 and 1:4) share one ladder
+  const two = [['Plate 1'], ...Array.from({length: 8}, (_, i) => ['ABCDEFGH'[i], `Standard@${STD[i]}`, i < 2 ? 'A@2' : i < 4 ? 'B@4' : ''])];
+  const ct = api.compileMap(api.parsePlateMap(bookOf(two)));
+  check(ct.errors.length === 0 && ct.ladders.smp[1] === 4 && ct.plates[0].subs[0].names[1] === "B" && ct.plates[0].subs[0].cols[1][1].length === 2, 'two single dilutions (1:2, 1:4) form the ladder');
+  check(api.compileMap(api.parsePlateMap(bookOf([['Plate 1'], ...Array.from({length: 8}, (_, i) => ['ABCDEFGH'[i], 'Standard@1', `S@${SMP[i]}`])]))).errors.length > 0, 'a standard at one dose is still an error (the standard needs 8)');
+}
 
 // ---- export of ordinary Names metadata as a plate map reproduces the standard cut byte for byte ----
 const rt = (n384) => {

@@ -649,7 +649,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers, OD values, fit results, dilutions and standard concentrations (no sample names) to Anthropic, with your own key and after you tick the consent box. <b>Convert to a plate map with Claude</b> (offered for a workbook the app cannot read) sends that workbook's text, <i>including sample names</i>, and the plate file names, again with your own key and its own consent box. Both can also run without a key: you copy the prompt yourself and paste the reply back, and the app sends nothing. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.102.18 &nbsp;·&nbsp; 11/12/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.103.0 &nbsp;·&nbsp; 11/12/2026</div>
 
 <script>
 'use strict';
@@ -1956,6 +1956,9 @@ function regionSeries(cells, lad, errors, notes) {
       const byDose = new Map();
       for (const w of g.wells) { const k = +w.dose.toPrecision(6); if (!byDose.has(k)) byDose.set(k, []); byDose.get(k).push(w); }
       const ds = [...byDose.keys()].sort((a, b) => isStd ? b - a : a - b);
+      // Kit layout: a sample measured at one dilution only (replicate wells with one dose) is read off the standard
+      // (no curve of its own); compileMap puts it at the step of the sample ladder that equals its dose.
+      if (!isStd && ds.length === 1) { out.samples.push({name: g.name, refs: Array(8).fill(null), single: ds[0], wells: g.wells, band: bandOf(g.wells)}); continue; }
       if (ds.length !== 8) { errors.push(`"${g.name}" has ${ds.length} different doses (the analysis needs 8)`); continue; }
       if (!lad[slot]) lad[slot] = ds;
       else if (!sameLadder(lad[slot], ds)) {
@@ -1968,14 +1971,26 @@ function regionSeries(cells, lad, errors, notes) {
     } else if (dosed.length) {
       errors.push(`"${g.name}": some wells have a dose and some do not`); continue;
     } else {
+      if (!isStd && g.wells.length <= SINGLE_MAX_REPS) {   // a few wells without a dose: an undiluted single-dilution sample
+        out.samples.push({name: g.name, refs: Array(8).fill(null), single: 1, wells: g.wells, band: bandOf(g.wells), neat: true});
+        continue;
+      }
       if (g.wells.length !== 8) { errors.push(`"${g.name}" has ${g.wells.length} wells without doses (8 needed, or give every well @dose)`); continue; }
       refs = g.wells.map(w => [w]);   // reading order = dilution order
     }
     const band = bandOf(g.wells);
     if (isStd) out.stds.push({name: g.name, label: g.name.replace(/^standard\s*/, ''), refs, band}); else out.samples.push({name: g.name, refs, band});
   }
+  const one = out.samples.filter(x => x.single);
+  if (one.length) {
+    const reps = one.filter(x => x.wells.length > 1).length, neat = one.filter(x => x.neat).length;
+    notes.push(`${one.length} sample${one.length > 1 ? 's' : ''} at a single dilution: read off the standard (concentration only, no ED50)`
+      + (reps ? `; replicate wells are averaged` : '') + (neat ? `; ${neat} without a dose read as undiluted (1:1)` : ''));
+  }
   return out;
 }
+// A sample with at most this many wells and no doses is a single-dilution sample (kit layout: duplicates, triplicates).
+const SINGLE_MAX_REPS = 4;
 // A batch label from its sample names: "EQ1–EQ10"; words every name ends with (a shared date) are dropped.
 function batchLabel(names) {
   if (!names.length) return 'standard only';
@@ -2035,9 +2050,10 @@ function planRegion(rg, lad) {
       const cols = Array(12).fill(null), names = Array(12).fill('');
       let c0 = 0;
       if (blanks.length) { cols[0] = g.bl ? blankCol(g.bl.wells) : allBlank; names[0] = 'blank'; c0 = 1; }
-      mine.forEach((sr, i) => { cols[c0 + i] = sr.refs; names[c0 + i] = sr.name; });
+      const single = [];
+      mine.forEach((sr, i) => { cols[c0 + i] = sr.refs.slice(); names[c0 + i] = sr.name; if (sr.single) single.push({j: c0 + i, dose: sr.single, wells: sr.wells, name: sr.name}); });
       if (g.st) { cols[11] = g.st.refs; names[11] = 'standard'; }
-      subs.push({names, cols, nSamples: mine.length, blank: !!blanks.length, std: !!g.st, label: batchLabel(mine.map(m => m.name)), stdLabel: many ? g.st.label || g.st.name : ''});
+      subs.push({names, cols, single, nSamples: mine.length, blank: !!blanks.length, std: !!g.st, label: batchLabel(mine.map(m => m.name)), stdLabel: many ? g.st.label || g.st.name : ''});
     }
   }
   if (blankSplit) notes.push(`${blanks.length} named blanks (${blanks.map(x => x.label || x.name).join(', ')}): each sample uses the blank in its own half of the plate`);
@@ -2068,6 +2084,26 @@ function compileMap(pm) {
     plates.push({num: p.num, hint: p.hint, size: maxR >= 8 || maxC >= 12 ? 384 : 96, subs, errors: pErr, notes: pNotes, regions: p.regions, regionInfo: pRegions});
     pErr.forEach(e => errors.push(`${p.num ? 'Plate ' + p.num : 'All plates'}: ${e}`));
   }
+  // Single-dilution samples: each sits at the step of the sample ladder that equals its dose. Without any diluted sample
+  // series in the run the ladder is made from their doses (one dose: that dose ×3 per step, the Dilutions default).
+  const singles = [];
+  plates.forEach(p => p.subs.forEach(s => (s.single || []).forEach(x => singles.push({p, s, x}))));
+  let smpSingle = false;
+  if (singles.length && !lad.smp) {
+    const ds = [...new Set(singles.map(o => +o.x.dose.toPrecision(6)))].sort((a, b) => a - b);
+    const f = ds.length > 1 ? ds[1] / ds[0] : 3;
+    lad.smp = Array.from({length: 8}, (_, i) => +(ds[0] * Math.pow(f, i)).toPrecision(6));
+    smpSingle = true;
+  }
+  const badSingle = new Set();
+  for (const {p, s, x} of singles) {
+    const k = lad.smp.findIndex(v => Math.abs(v - x.dose) <= 1e-3 * v);
+    if (k >= 0) { s.cols[x.j][k] = x.wells; continue; }
+    const e = `"${x.name}": its single dilution 1:${fmtDose(x.dose)} is not one of the samples' dilutions (${lad.smp.map(fmtDose).join(', ')}); one run uses one dilution series`;
+    if (badSingle.has(e)) continue;
+    badSingle.add(e); p.errors.push(e);
+    errors.push(`${p.num ? 'Plate ' + p.num : 'All plates'}: ${e}`);
+  }
   for (const [k, lab] of [['std', 'standard'], ['smp', 'sample']]) {
     const a = lad[k];
     if (!a) continue;
@@ -2076,7 +2112,7 @@ function compileMap(pm) {
       errors.push(`The ${lab} doses (${a.map(fmtDose).join(', ')}) are not a regular dilution series (the same factor at every step), which the analysis needs`);
   }
   if (!plates.length) errors.push('the plate map sheet has no plate block (a row "Plate 1" followed by rows A, B, C …)');
-  return {plates, ladders: {std: lad.std, smp: lad.smp}, unit: pm.unit, errors, sheet: pm.sheet};
+  return {plates, ladders: {std: lad.std, smp: lad.smp, smpSingle, nSingle: singles.length}, unit: pm.unit, errors, sheet: pm.sheet};
 }
 // Which map plate belongs to which plate file. Tried in turn: the file name written in the title row, the plate
 // number in the file name or ID fields ("p3", "plate 3"), and finally the order (plate files by name, map by position).
@@ -2191,7 +2227,7 @@ function mapPlateSvg(plate) {
 function mapInfoHtml(meta) {
   const cm = meta.map, esc = escapeXml;
   const warn = t => `<div style="color:#b26a00">⚠ ${esc(t)}</div>`, bad = t => `<div style="color:#c0392b">✕ ${esc(t)}</div>`;
-  let h = `<div><b>Plate map</b> (sheet “${esc(cm.sheet)}”) · ${cm.plates.length} plate${cm.plates.length === 1 ? '' : 's'} · standard ${fmtDose(meta.stdStart)} ${esc(meta.unit)} ÷${fmtDose(meta.stdDil)} · samples 1:${fmtDose(meta.sampleStart)} ×${fmtDose(meta.sampleDil)}</div>`;
+  let h = `<div><b>Plate map</b> (sheet “${esc(cm.sheet)}”) · ${cm.plates.length} plate${cm.plates.length === 1 ? '' : 's'} · standard ${fmtDose(meta.stdStart)} ${esc(meta.unit)} ÷${fmtDose(meta.stdDil)} · samples ${cm.ladders.smpSingle ? 'at a single dilution, read off the standard' : `1:${fmtDose(meta.sampleStart)} ×${fmtDose(meta.sampleDil)}`}${cm.ladders.nSingle && !cm.ladders.smpSingle ? ` (${cm.ladders.nSingle} at a single dilution)` : ''}</div>`;
   cm.errors.forEach(e => { h += bad(e); });
   const split = csvFiles.length && csvFiles.every(f => f.mapPlate !== undefined);
   if (csvFiles.length && !split) h += warn('The plate files were not cut with this map: drop the plate files again (or change the 96/384 setting) so it can be applied.');
@@ -2215,7 +2251,7 @@ const MAP_NOTES = [
   'How to read this sheet',
   '1.  Fill the yellow cells: the standard unit and, for every well, a name and a dose.',
   '2.  Each plate region is one block, titled "Plate 1" or "Plate 1 top" (column B of the title row may hold the plate file\'s name). Every plate column has two sheet columns, name and dose, under one merged column number.',
-  '3.  Dose = dilution factor for samples (50 means 1:50), concentration for the standard (in the unit above). Wells with the same name form one series of 8 doses; the doses set the order, so a series may run in any direction. The dose column copies and pastes as a whole.',
+  '3.  Dose = dilution factor for samples (50 means 1:50), concentration for the standard (in the unit above). Wells with the same name form one series of 8 doses; the doses set the order, so a series may run in any direction. The dose column copies and pastes as a whole. A sample tested at one dilution only (kit style, e.g. duplicate wells with the same name and dose; no dose = undiluted) is read off the standard: it gets a concentration but no ED50.',
   '4.  Call the standard "standard" and empty wells "blank" (water and buffer work too; no dose needed). Leave unused wells empty. Different standards on one plate (say top and bottom half)? Name them "standard top", "standard bottom": every sample is fitted against the standard in its own half of the plate (rows A–H or I–P). All wells called "blank" are averaged and used for every sample; name them "blank top" and "blank bottom" to use them half by half.',
   '5.  All sample series share one dilution series and all standard series another (a constant factor per step). Wells with the same name and dose are replicates and are averaged.',
   '6.  A plate is cut into 96-well plates of at most 11 samples + the standard (copied into each). Use several blocks for one plate ("Plate 1 top", "Plate 1 bottom") when its parts have their own standard or are different assays; names are only compared inside a block.'
@@ -3427,6 +3463,7 @@ function* plateEntryGen(grid, p, meta, fc, excl, logFn, stdOverride) {
       intersectionX: c.intersectionX != null ? c.intersectionX : null,
       dil: c.dil != null ? c.dil : null,
       over: !!c.over,
+      single: allPts.length === 1,   // one reading only (a kit-style single-dilution sample): read off the standard, no curve or ED50
     });
   }
   const stdCol = rawSeries.colOf.get('standard');
@@ -3677,7 +3714,7 @@ function buildProtocolSheet(meta, plateFits, plateCharts, fit) {
         const [bottom, top, ic50, hill] = smp.params;
         data.push([...head, {v:r4(bottom), t:'n'}, {v:r4(top), t:'n'}, {v:r4(ic50), t:'n'}, {v:r4(hill), t:'n'}, {v:used, t:'n'}]);
       } else {
-        data.push([...head, {v:'fit failed', t:'s'}, {v:'', t:'s'}, {v:'', t:'s'}, {v:'', t:'s'}, {v:used, t:'n'}]);
+        data.push([...head, {v: smp.single ? 'single dilution (read off the standard)' : 'fit failed', t:'s'}, {v:'', t:'s'}, {v:'', t:'s'}, {v:'', t:'s'}, {v:used, t:'n'}]);
       }
     }
   });
@@ -3949,7 +3986,7 @@ function plateFlags(pc) {
     const live = s.points.filter(q => !q.excluded);
     const open = live.filter(q => r.suggested.has(q.key)).length;
     if (open) add(s.name, 'outlier', `${open} suggested outlier${open > 1 ? 's' : ''}`, open);
-    if (!s.params) { if (live.length) add(s.name, 'failed', 'fit failed'); continue; }
+    if (!s.params && !s.single) { if (live.length) add(s.name, 'failed', 'fit failed'); continue; }
     const ys = live.map(q => q.y);
     // Results that should not be trusted even though the fit itself may be fine (category 4): no signal,
     // ED50 outside the dilutions tested, concentration outside the standard curve's reliable range.
@@ -4066,8 +4103,9 @@ function toggleInvert(key) {
   refreshReview(p);
 }
 function invertBarHtml(pc) {
-  if (!pc.samples.length) return '';
-  const btns = pc.samples.map(smp => `<button class="rowbtn invbtn${smp.inverted ? ' on' : ''}" data-invert="${pc.plateIndex}|${smp.col}" aria-pressed="${!!smp.inverted}" title="${smp.inverted ? 'Restore the dilution order of' : 'Read the dilutions of'} ${escapeXml(smp.name)}${smp.inverted ? '' : ' from row H to row A (pipetted the wrong way round)'}">${smp.inverted ? '⇅ ' : ''}${escapeXml(smp.name)}</button>`).join('');
+  const list = pc.samples.filter(smp => !smp.single);   // a single-dilution sample has no order to invert
+  if (!list.length) return '';
+  const btns = list.map(smp => `<button class="rowbtn invbtn${smp.inverted ? ' on' : ''}" data-invert="${pc.plateIndex}|${smp.col}" aria-pressed="${!!smp.inverted}" title="${smp.inverted ? 'Restore the dilution order of' : 'Read the dilutions of'} ${escapeXml(smp.name)}${smp.inverted ? '' : ' from row H to row A (pipetted the wrong way round)'}">${smp.inverted ? '⇅ ' : ''}${escapeXml(smp.name)}</button>`).join('');
   return `<div class="row-bar"><span>Invert a sample pipetted the wrong way:</span>${btns}</div>`;
 }
 function reanalyze() {
@@ -4156,7 +4194,7 @@ function catWarnNames(pc) {
 }
 // ED50 QC: reasons (short label for the table, full text for the tooltip / Excel) why a sample's ED50 should not be trusted.
 function ed50Warnings(pc, s) {
-  if (!s) return [];
+  if (!s || s.single) return [];   // a single-dilution sample has no ED50 to judge
   const live = s.points.filter(q => !q.excluded), ys = live.map(q => q.y), out = [];
   if (!s.params) return live.length ? [{kind: 'failed', short: 'fit failed', full: 'The curve fit failed, so there is no ED50'}] : [];
   if (ys.length < 3 || Math.max(...ys) - Math.min(...ys) < FLAG.MIN_RANGE)
@@ -5523,7 +5561,8 @@ async function runProcessing(saved, autoAI) {
     log(meta.map ? `  Plate map: ${meta.map.plates.length} plate(s), ${meta.names.length} plate(s) after cutting.` : `  ${meta.names.length} plate name row(s) found.`);
     for (const m of metaCheck(meta.names, meta.map ? i => csvFiles[i].name : undefined)) log(`  ${m}`, 'warn');
     log(`  Standard: ${meta.stdStart} ${meta.unit}, 1:${meta.stdDil} dilution. Concentrations are reported in ${meta.outUnit}.`);
-    log(`  Samples: 1:${meta.sampleStart} start, 1:${meta.sampleDil} dilution.`);
+    const smpTxt = meta.map && meta.map.ladders.smpSingle ? `1:${meta.sampleStart}, single dilution (read off the standard, no ED50)` : `1:${meta.sampleStart} start, 1:${meta.sampleDil} dilution`;
+    log(`  Samples: ${smpTxt}.`);
     const adaptNote = adaptFitDefaults(meta, grid, numPlates);
     if (adaptNote) { meta.fitSource += ' (adapted to data)'; log('  Fit bounds: ' + adaptNote + '. Change them under Advanced fit settings in the review.', 'warn'); }
     meta.fitDefault = JSON.parse(JSON.stringify(meta.fit));
@@ -5532,7 +5571,7 @@ async function runProcessing(saved, autoAI) {
     if (fitConfig.dataBounds !== false && !(fitConfig.userSet || []).slice(0, 2).every(Boolean)) meta.fitSource += ' + per-plate bottom/top from blanks and signal';
     runInfoHtml =
       `<h4>Standard</h4><div>${meta.stdStart} ${escapeXml(meta.unit)}, 1:${meta.stdDil} dilution</div>` +
-      `<h4>Samples</h4><div>1:${meta.sampleStart} start, 1:${meta.sampleDil} dilution</div>` +
+      `<h4>Samples</h4><div>${smpTxt}</div>` +
       `<h4>Curve-fit settings</h4><div>${meta.fitSource}</div>`;
     const ri = document.getElementById('reviewRunInfo');
     if (ri) ri.innerHTML = runInfoHtml;

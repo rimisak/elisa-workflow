@@ -24,7 +24,8 @@ function grab(name) {
   return appJs.slice(i, k + 1);
 }
 const names = ['DEFAULT_FIT', 'ADAPT_MAX_OD', 'STD_CON_FLOOR', 'roundCon', 'clampED50', 'model4PL', 'solveGaussian', 'levenbergMarquardt', 'inverse4PL',
-  'estimateIC50', 'fitBest4PL', 'stdFitConfig', 'stdFitPoints', 'sampleChoicePoint', 'calculateConcentrations', 'adaptFitDefaults'];
+  'estimateIC50', 'fitBest4PL', 'stdFitConfig', 'stdFitPoints', 'sampleChoicePoint', 'calculateConcentrations', 'adaptFitDefaults',
+  'exKey', 'getSeries', 'ec50Gen', 'drain', 'plateBounds', 'plateEntryGen'];
 const api = new Function(names.map(grab).join('\n') + `\nreturn {${names.join(',')}};`)();
 
 let failed = 0;
@@ -80,6 +81,23 @@ for (const dil of [2, 3, 5]) {
   check(over.sampleChoices[1].over && over.sampleChoices[1].chosenVal === over.stdRange.highOD, 'all readings above the ceiling: the ceiling is the stand-in');
   const fc = clone(api.DEFAULT_FIT); fc.odCeiling = 1.5;
   check(run(3.0, [2.6, 2.0, 1.2, 0.6, 0.3, 0.15, 0.08, 0.05], fc).sampleChoices[1].chosenVal === 1.2, 'an explicit ceiling OD overrides the automatic one');
+}
+
+// 5. Single-dilution samples (kit layout): one reading at dose step 0, read off the standard, no ED50 and no failed fit.
+{
+  const seriesST = Array.from({length: 8}, (_, i) => 1000 / Math.pow(2, i)), SA = Array.from({length: 8}, (_, i) => 2 * Math.pow(3, i));
+  const std = [0.05, 2.6, 300, -1.1], od = c => std[0] + (std[1] - std[0]) / (1 + Math.pow(c / std[2], std[3]));
+  const grid = Array.from({length: 29}, () => Array(14).fill(''));
+  grid[7] = ['', 'blank', 'U1', 'U2', '', '', '', '', '', '', '', '', 'standard', ''];
+  seriesST.forEach((c, i) => { grid[9 + i][12] = od(c); grid[9 + i][1] = 0.05; });
+  grid[9][2] = od(125);   // U1 reads like 125 ng/mL at 1:2 → 250 ng/mL = 0.25 µg/mL
+  grid[9][3] = od(60);
+  const meta = {seriesST, seriesSA: SA, conDiv: 1000, universalStd: null};
+  const e = api.drain(api.plateEntryGen(grid, 0, meta, api.DEFAULT_FIT, new Set(), () => {}));
+  const u1 = e.plateChart.samples.find(q => q.name === 'U1');
+  check(u1 && u1.single && !u1.params && u1.points.length === 1, 'single-dilution sample: one point, marked single, no curve');
+  check(near(e.conRow[2], 0.25, 0.03), `single-dilution sample read off the standard x its dilution: ${e.conRow[2]} ug/mL (expected 0.25)`);
+  check(e.ec50Row[2] === '/' && near(e.conRow[3], 0.12, 0.03), `second unknown: ED50 "/", concentration ${e.conRow[3]} (expected 0.12)`);
 }
 
 console.log(failed ? `\n${failed} check(s) failed` : '\nall checks passed');

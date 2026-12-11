@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Working rules for every change
 
-- **Update the footer on every change.** The page footer in `index.html` (`.page-footer`, near the end of the markup) reads `Kasimir Reich · v<version> · <DD/MM/YYYY>`. Set the date to today's date and bump the version in the same edit. Version scheme: `MAJOR.MINOR.PATCH` — patch for fixes and tweaks, minor for new features, major for breaking changes to the workflow or output layout. Current: v1.102.18
+- **Update the footer on every change.** The page footer in `index.html` (`.page-footer`, near the end of the markup) reads `Kasimir Reich · v<version> · <DD/MM/YYYY>`. Set the date to today's date and bump the version in the same edit. Version scheme: `MAJOR.MINOR.PATCH` — patch for fixes and tweaks, minor for new features, major for breaking changes to the workflow or output layout. Current: v1.103.0
 - **Commit after each edit.** When a change is finished, commit it straight away (small, focused commits; message explains the why). Don't let edits pile up uncommitted.
 
 ## What this is
@@ -19,7 +19,7 @@ Two runtime dependencies, inlined in `<script>` tags at the top of `index.html` 
 
 ## Running / developing
 
-There is no build or lint; `node tests/run.js` runs a small regression suite for the fitting core. To preview, serve the directory statically (config in `.claude/launch.json`):
+There is no build or lint; `node tests/run.js` runs a small regression suite for the fitting core (also `tests/bounds.js`, `tests/platemap.js`, `tests/competitive.js`). To preview, serve the directory statically (config in `.claude/launch.json`):
 
 ```
 npx serve -p 7823 .
@@ -178,3 +178,5 @@ The notes block at the top of the plate map is laid out for reading (v1.100.1): 
 **Thumbnail frame (v1.102.16):** `batchThumbHtml` draws a dark rounded frame around each contiguous block of the batch's sample wells (same plate half, neighbouring columns), so a batch that wraps from the top to the bottom half gets two frames.
 
 **Re-cutting after a reload (v1.102.18):** `loadCSVFiles` stores the plate files as dropped (name + text, CSV only) in IndexedDB `plateSources`; `restoreFiles` turns them back into `lastPlateFiles`, so a plate map changed after a reload (or in a later visit) re-cuts the plates (`resplitPlates`) instead of leaving the stale cut in `csvFiles`. Cleared with the files, the sample data and a workbook restore. Previously only plates dropped in the same visit could be re-cut. `resplitPlates` now lets `loadCSVFiles` auto-detect 96/384 per file instead of forcing the hidden checkbox (which is false after a reload and made the re-cut read 384 files as 96-well, failing silently).
+
+**Competitive ELISAs (v1.103.0):** the fit no longer assumes a rising standard. `assayDirection` decides per plate (in `plateEntryGen`, so also in the workers): `fitConfig.assay` (`'auto'` default, `'sandwich'`, `'competitive'`; the "Assay type" select in the Advanced card, not saved in the session, like the other run-wide fit settings) wins; a borrowed standard brings the sign of its Hill; otherwise the standard wells decide (Spearman rank correlation of OD with concentration ≤ −0.6, ≥ 4 readings spanning ≥ 0.1 OD); without a usable standard the samples decide (≥ 3 clear trends, 3 in 4 rising with dilution); anything unclear stays sandwich. `competitiveFc` mirrors the sample Hill range to negative (sets `fc.competitive`; `stdFitConfig` then gives the standard a positive Hill) and frees Bottom (0 … lowest reading + 25 % of the range) unless the user, the plate's own settings or the blanks (`blankBottom` from `plateBounds`) set it. The plate's fc is then always on `plateChart.fc`. Downstream: `sampleChoicePoint(vals, ceil, floor)` reads a competitive sample at its least-diluted reading at or above the floor (`over` = all below it), `std.range.competitive` makes `limitInfo` swap `<`/`>`, the edge-effect rule is off for competitive samples, `userFc` shows the per-plate card's Hill positive, the Protocol sheet has an "Assay type" line, Claude's payload carries `assay`. Tests: `node tests/competitive.js` (falling standard, detection, recovery, forced-sandwich misfit, sandwich unchanged).

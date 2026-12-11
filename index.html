@@ -649,7 +649,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers, OD values, fit results, dilutions and standard concentrations (no sample names) to Anthropic, with your own key and after you tick the consent box. <b>Convert to a plate map with Claude</b> (offered for a workbook the app cannot read) sends that workbook's text, <i>including sample names</i>, and the plate file names, again with your own key and its own consent box. Both can also run without a key: you copy the prompt yourself and paste the reply back, and the app sends nothing. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.102.18 &nbsp;·&nbsp; 11/12/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.103.0 &nbsp;·&nbsp; 11/12/2026</div>
 
 <script>
 'use strict';
@@ -765,6 +765,7 @@ drawPlateLogo();
 const DEFAULT_FIT = {
   // Hill is the sample-curve slope (> 0: OD falls with dilution). The standard curve
   // uses the mirrored range (< 0: OD rises with concentration) — see stdFitConfig().
+  // A competitive plate swaps both signs (see assayDirection / competitiveFc).
   lower: [0.029, 1.9,  0.0,  0.3],
   upper: [0.031, 3.5,  1e6,  4.0],
   p0:    [0.03,  2.8,  50.0, 1.0]
@@ -2864,7 +2865,19 @@ function stdFitPoints(vals, seriesST) {
 // Reading used to interpolate a sample: the least-diluted reading at or below `ceil`, the top of the standard's
 // quantifiable range (default 1.5 OD only when a plate's standard has no usable range). If everything is above it,
 // the ceiling itself is used as a stand-in at the last populated dilution.
-function sampleChoicePoint(vals, ceil) {
+// Competitive plates pass `floor` instead: the least-diluted reading at or above the bottom of the window (OD rises
+// with dilution there); if every reading is below it, the floor is the stand-in (`over`: concentration above range).
+function sampleChoicePoint(vals, ceil, floor) {
+  if (floor != null && isFinite(floor)) {
+    let last = 0;
+    for (let i = 0; i < vals.length; i++) {
+      const v = vals[i];
+      if (v === null || !isFinite(v)) continue;
+      last = i;
+      if (v >= floor) return {y:v, i};
+    }
+    return {y:floor, i:last, over:true};
+  }
   if (!(ceil > 0)) ceil = 1.5;
   let last = 0;
   for (let i = 0; i < vals.length; i++) {
@@ -2876,11 +2889,72 @@ function sampleChoicePoint(vals, ceil) {
   return {y:ceil, i:last, over:true};   // every reading above the ceiling: the value is a stand-in
 }
 
-// Standard-curve config: same Bottom/Top/IC50, Hill mirrored to negative so the curve rises.
+// Standard-curve config: same Bottom/Top/IC50, Hill mirrored against the samples' so the curve runs the other way:
+// negative (OD rises with concentration) for a sandwich / direct ELISA, positive (OD falls) for a competitive one
+// (fc.competitive, see competitiveFc).
 function stdFitConfig(fc) {
   const lo = fc.lower.slice(), hi = fc.upper.slice(), p0 = fc.p0.slice();
-  lo[3] = -Math.abs(fc.upper[3]); hi[3] = -Math.abs(fc.lower[3]); p0[3] = -Math.abs(fc.p0[3]);
+  const a = Math.min(Math.abs(fc.lower[3]), Math.abs(fc.upper[3])), b = Math.max(Math.abs(fc.lower[3]), Math.abs(fc.upper[3]));
+  if (fc.competitive) { lo[3] = a; hi[3] = b; p0[3] = Math.abs(fc.p0[3]); }
+  else { lo[3] = -b; hi[3] = -a; p0[3] = -Math.abs(fc.p0[3]); }
   return {lower: lo, upper: hi, p0};
+}
+
+// Assay direction of one plate. Sandwich / direct ELISA: OD rises with the standard's concentration and a sample
+// falls with dilution. Competitive ELISA: the other way round. Fixed by fc.assay ('sandwich' / 'competitive', set
+// in the Advanced card); otherwise ('auto') read from the standard wells: a clear falling trend of OD with
+// concentration (Spearman rank correlation <= -0.6, at least 4 readings spanning >= 0.1 OD) means competitive.
+// A borrowed standard curve brings its own direction (the sign of its Hill). Without a usable standard (missing,
+// flat), `series` (the plate's samples) decides: competitive when at least 3 samples have a clear trend and 3 in 4
+// of those rise with dilution. Anything unclear stays sandwich.
+function assayDirection(stdVals, seriesST, fc, stdOverride, series) {
+  if (fc.assay === 'sandwich' || fc.assay === 'competitive') return fc.assay;
+  if (stdOverride) return stdOverride[3] > 0 ? 'competitive' : 'sandwich';
+  const trend = (vals, xs) => {   // Spearman rank correlation of OD with x; null when there is too little to judge
+    const pts = (vals || []).map((y, i) => [xs[i], y]).filter(([x, y]) => x > 0 && y !== null && y !== undefined && isFinite(y));
+    if (pts.length < 4) return null;
+    const ys = pts.map(q => q[1]);
+    if (Math.max(...ys) - Math.min(...ys) < 0.1) return null;
+    return spearman(pts.map(q => q[0]), ys);
+  };
+  const st = trend(stdVals, seriesST);
+  if (st !== null) return st <= -0.6 ? 'competitive' : 'sandwich';
+  if (!series || !fc.sampleAxis) return 'sandwich';
+  let up = 0, down = 0;
+  for (const [name, vals] of series) {
+    if (name === 'standard' || name.startsWith('blank')) continue;
+    const t = trend(vals, fc.sampleAxis);
+    if (t === null) continue;
+    if (t >= 0.6) up++; else if (t <= -0.6) down++;
+  }
+  return up + down >= 3 && up >= 3 * down ? 'competitive' : 'sandwich';
+}
+function spearman(xs, ys) {
+  const rank = v => { const o = v.map((x, i) => [x, i]).sort((m, n) => m[0] - n[0]), r = new Array(v.length);
+    for (let i = 0; i < o.length;) { let j = i; while (j + 1 < o.length && o[j + 1][0] === o[i][0]) j++; for (let k = i; k <= j; k++) r[o[k][1]] = (i + j) / 2; i = j + 1; }
+    return r; };
+  const rx = rank(xs), ry = rank(ys), n = xs.length, m = (n - 1) / 2;
+  let sxy = 0, sxx = 0, syy = 0;
+  for (let i = 0; i < n; i++) { sxy += (rx[i] - m) * (ry[i] - m); sxx += (rx[i] - m) ** 2; syy += (ry[i] - m) ** 2; }
+  return sxx && syy ? sxy / Math.sqrt(sxx * syy) : 0;
+}
+// Fit config of a competitive plate: the samples' Hill range mirrored to negative (OD rises with dilution, so the
+// standard's becomes positive in stdFitConfig), and, unless the user or the plate's blanks set it, a free Bottom
+// (the high-concentration plateau of a competitive assay is non-specific binding, well above the 0.03 OD pin built
+// for sandwich assays). Idempotent.
+function competitiveFc(fc, series) {
+  if (fc.competitive) return fc;
+  const out = {...fc, lower: fc.lower.slice(), p0: fc.p0.slice(), upper: fc.upper.slice(), competitive: true};
+  const a = Math.min(Math.abs(fc.lower[3]), Math.abs(fc.upper[3])), b = Math.max(Math.abs(fc.lower[3]), Math.abs(fc.upper[3]));
+  out.lower[3] = -b; out.upper[3] = -a; out.p0[3] = -Math.abs(fc.p0[3]);
+  if (!fc.own && !fc.blankBottom && !(fc.userSet && fc.userSet[0])) {
+    const all = [];
+    for (const [, vals] of series || []) for (const v of vals) if (v !== null && v !== undefined && isFinite(v)) all.push(v);
+    const hi = all.length ? Math.max(...all) : fc.upper[1], lo = all.length ? Math.min(...all) : fc.p0[0];
+    out.lower[0] = 0; out.upper[0] = Math.round(Math.max(fc.upper[0], lo + 0.25 * (hi - lo)) * 1000) / 1000;
+    out.p0[0] = Math.round(Math.min(Math.max(lo, 0), out.upper[0]) * 1000) / 1000;
+  }
+  return out;
 }
 
 // Lowest concentration reported in the Interp. Con. row, for standard and samples alike.
@@ -2890,6 +2964,7 @@ function calculateConcentrations(series, seriesST, seriesSA, fc, universalStd, c
   if (!(conDiv > 0)) conDiv = 1000;   // reported concentrations: ng/mL standards -> µg/mL
   const userMinCon = Number.isFinite(fc.minCon) ? fc.minCon : null;   // null = automatic (lowest quantifiable value per sample)
   const userFloor = Number.isFinite(fc.odFloor) ? fc.odFloor : null, userCeil = Number.isFinite(fc.odCeiling) ? fc.odCeiling : null;   // review / sheet override of the quantifiable range
+  const competitive = !!fc.competitive;   // OD falls with concentration: samples are read upwards from the floor
   fc = stdFitConfig(fc);
   const stdPts = stdFitPoints(series.get('standard') || [], seriesST);
   const xST = stdPts.map(p=>p.x), stdVals = stdPts.map(p=>p.y);
@@ -2917,7 +2992,7 @@ function calculateConcentrations(series, seriesST, seriesSA, fc, universalStd, c
   // Quantifiable window [lowOD, highOD]: 5-95 % of the span unless a floor / ceiling OD is set. A sample is read off at its
   // least-diluted reading inside it; without a usable standard range the old fixed 1.5 OD ceiling applies.
   const lowOD = userFloor != null ? userFloor : bottom + 0.05 * span, highOD = userCeil != null ? userCeil : bottom + 0.95 * span;
-  const choiceCeil = rangeOk ? highOD : 1.5;
+  const choiceCeil = rangeOk ? highOD : 1.5, choiceFloor = competitive ? (rangeOk ? lowOD : 0.1) : null;
 
   for (const [name, vals] of series) {
     if (name.startsWith('blank')) {
@@ -2935,7 +3010,7 @@ function calculateConcentrations(series, seriesST, seriesSA, fc, universalStd, c
       }
       sampleChoices.push({name, isSample:false, chosenVal:null, intersectionX:null});
     } else {
-      const ch = sampleChoicePoint(vals, choiceCeil);
+      const ch = sampleChoicePoint(vals, choiceCeil, choiceFloor);
       const dilFactor = seriesSA[Math.min(ch.i, seriesSA.length-1)];
       const con = inverse4PL(ch.y, top, bottom, hill, ic50) * dilFactor / conDiv;
       // No automatic floor: values outside the standard's reliable range are reported as fitted and marked < / > in the warning row.
@@ -2950,7 +3025,7 @@ function calculateConcentrations(series, seriesST, seriesSA, fc, universalStd, c
   }
   conRow.push(''); choValRow.push(''); choDilRow.push('');
   return {conRow, choValRow, choDilRow, fittedParams: [bottom, top, ic50, hill], STindex,
-          stdPoints, stdParams: [bottom, top, ic50, hill], sampleChoices, stdRange: {ok: rangeOk, lowOD, highOD}};
+          stdPoints, stdParams: [bottom, top, ic50, hill], sampleChoices, stdRange: {ok: rangeOk, lowOD, highOD, competitive}};
 }
 
 // ─── OUTLIER SUGGESTION ───────────────────────────────────────────────────────
@@ -3015,7 +3090,7 @@ function fitImpact(a, b, isStd) {
 // to suggest. Clean series cost nothing — refits only happen for series with a large residual.
 function suggestOutliers(pts, fit, fc, isStd, ceil) {
   if (!(ceil > 0)) ceil = 1.5;
-  const edge = isStd ? [] : suggestEdgeEffect(pts);   // the edge-effect rule describes falling sample curves, not the rising standard
+  const edge = isStd || fc.competitive ? [] : suggestEdgeEffect(pts);   // the edge-effect rule describes falling sample curves, not the rising standard or a competitive assay's rising samples
   const out = [];   // {key, impact}: every candidate, with how much removing it moves the result; the review level filters them
   // Edge points sit on the plateaus where they barely move the curve. Their impact is that of removing the
   // whole group; it is unbounded when one is the reading a sample's concentration is interpolated from.
@@ -3160,7 +3235,7 @@ function plateSig(p, excl, std) {
 function fitWorkerSource() {
   const fns = [model4PL, solveGaussian, levenbergMarquardt, inverse4PL, exKey, getSeries, estimateIC50,
                fitBest4PL, fitImpact, clampED50, roundCon, ec50Gen, stdFitPoints, sampleChoicePoint, stdFitConfig, calculateConcentrations,
-               plateBounds, plateEntryGen, suggestOutliers, suggestEdgeEffect];
+               assayDirection, spearman, competitiveFc, plateBounds, plateEntryGen, suggestOutliers, suggestEdgeEffect];
   return `const OUTLIER = ${JSON.stringify(OUTLIER)};
 const EDGE = ${JSON.stringify(EDGE)};
 const STD_CON_FLOOR = ${STD_CON_FLOOR};
@@ -3373,7 +3448,7 @@ function plateBounds(series, fc) {
     if (m < 0.3 && m <= 0.25 * hi && mad < 0.05) {
       const hw = Math.max(3 * mad, 0.01);
       out.lower[0] = rnd(m - hw); out.upper[0] = rnd(m + hw + 0.02); out.p0[0] = rnd(Math.min(Math.max(m, out.lower[0]), out.upper[0]));
-      changed = true;
+      out.blankBottom = true; changed = true;
     }
   }
   if (!set[1] && q > 0 && hi > 0) {
@@ -3397,7 +3472,11 @@ function* plateEntryGen(grid, p, meta, fc, excl, logFn, stdOverride) {
   };
   // This plate's bounds: the user's own for this plate (marker "plate|fit|{json}" in `excl`), else see plateBounds.
   const own = [...excl].find(k => k.startsWith(p + '|fit|'));
-  const fcp = own ? {...fc, ...JSON.parse(own.slice(own.indexOf('{'))), plateBounds: true, own: true} : plateBounds(series, fc);
+  let fcp = own ? {...fc, ...JSON.parse(own.slice(own.indexOf('{'))), plateBounds: true, own: true} : plateBounds(series, fc);
+  if (assayDirection(series.get('standard'), seriesST, {...fcp, sampleAxis: seriesSA}, stdOverride, series) === 'competitive') {
+    fcp = competitiveFc(fcp, series);
+    logFn(`  Plate ${p+1}: competitive assay (OD falls with concentration)`);
+  }
   logFn(`  Plate ${p+1}: fitting EC50...`);
   const {row: ec50Row, fits: ec50Fits} = yield* ec50Gen(series, seriesSA, fcp);
   logFn(`  Plate ${p+1}: calculating concentrations...`);
@@ -3437,7 +3516,7 @@ function* plateEntryGen(grid, p, meta, fc, excl, logFn, stdOverride) {
     samples,
     std: {points: stdAll, params: stdParams, borrowed: !!stdOverride, range: stdRange},
     axes: {seriesSA, seriesST},
-    fc: fcp.plateBounds ? fcp : null,   // this plate's own bounds, used by the screening and the bound-hit warnings
+    fc: fcp.plateBounds || fcp.competitive ? fcp : null,   // this plate's own bounds / direction, used by the screening and the bound-hit warnings
   };
   return {ec50Row, conRow, choValRow, choDilRow, plateFit: {params: fittedParams, STindex}, plateChart};
 }
@@ -3637,6 +3716,10 @@ function buildProtocolSheet(meta, plateFits, plateCharts, fit) {
   for (let i = 0; i < 4; i++) data.push(bnd(nameOf[i], fit.lower[i], fit.p0[i], fit.upper[i]));
   data.push(bnd('Hill (standard)', std.lower[3], std.p0[3], std.upper[3]));
   data.push([{v:'Standard curve uses the mirrored (negative) Hill range so it rises with concentration.', t:'s', s:{font:{sz:9}}}]);
+  const compPlates = plateCharts.map((pc, i) => pc && pc.fc && pc.fc.competitive ? String(i + 1) : null).filter(Boolean);
+  data.push([{v:'Assay type', t:'s', s:lblS}, {v: (fit.assay === 'competitive' ? 'competitive (set by user)' : fit.assay === 'sandwich' ? 'sandwich / direct (set by user)' : 'automatic from each plate\'s standard')
+    + (compPlates.length === plateCharts.filter(Boolean).length ? ' · every plate fitted as competitive (OD falls with concentration, Hill signs swapped)'
+      : compPlates.length ? ` · fitted as competitive (OD falls with concentration, Hill signs swapped): plate ${compPlates.join(', ')}` : ' · every plate fitted as sandwich / direct'), t:'s'}]);
   if (plateCharts.some(pc => pc && pc.fc)) {
     data.push([{v:'Bounds that differ per plate (blank wells and plate signal, or values set for one plate) are listed below; the table above applies to the rest.', t:'s', s:{font:{sz:9}}}]);
     data.push(['Plate','Bottom lower','Bottom upper','Top lower','Top upper','ED50 lower','ED50 upper','Hill lower','Hill upper','Set for this plate'].map(v=>({v,t:'s',s:boldS})));
@@ -4136,9 +4219,11 @@ function limitInfo(pc, s) {
   if (!R || !R.ok || s.chosenVal == null || s.dil == null || !pc.std.params) return null;
   const lo = R.lowOD, hi = R.highOD;   // the quantifiable window the fit used (5-95 % of the span, or the floor / ceiling OD)
   const y = s.chosenVal, [bottom, top, ic50, hill] = pc.std.params;
-  const limit = y <= lo ? '<' : (s.over || y >= hi) ? '>' : '';
+  // Competitive: a low OD means much analyte, so the floor is the upper concentration limit and the ceiling the lower one.
+  const comp = !!R.competitive;
+  const limit = comp ? ((s.over || y <= lo) ? '>' : y >= hi ? '<' : '') : (y <= lo ? '<' : (s.over || y >= hi) ? '>' : '');
   if (!limit) return null;
-  const at = limit === '<' ? lo : y;
+  const at = limit === '<' ? (comp ? hi : lo) : y;
   return {limit, limitCon: Math.max(Number.isFinite(fitConfig.minCon) ? fitConfig.minCon : 0, roundCon(inverse4PL(at, top, bottom, hill, ic50) * s.dil / ((review.meta && review.meta.conDiv) || 1000)))};
 }
 const warnKey = (pc, s) => pc.plateIndex + '|' + s.name;
@@ -4535,15 +4620,22 @@ function fitBoundsError(fc) {
 }
 // ── One plate's own fit settings (under its results table). They replace both the run-wide values and the
 // automatic bottom / top bounds for that plate only.
+// A fit config as the user enters it: Hill positive. A competitive plate's config holds the mirrored (negative) range.
+function userFc(fc) {
+  if (!fc.competitive) return fc;
+  const out = {...fc, lower: fc.lower.slice(), p0: fc.p0.slice(), upper: fc.upper.slice()};
+  out.lower[3] = -fc.upper[3]; out.upper[3] = -fc.lower[3]; out.p0[3] = -fc.p0[3];
+  return out;
+}
 function plateAdvHtml(pc) {
-  const p = pc.plateIndex, r = review, own = !!r.plateFit[p], use = pc.fc || fitConfig;
+  const p = pc.plateIndex, r = review, own = !!r.plateFit[p], use = userFc(pc.fc || fitConfig);
   const show = v => +v.toFixed(6);
   const row = (name, i) => `<tr><td>${name}</td>` + ['lower', 'p0', 'upper'].map(k =>
     `<td><input type="text" inputmode="decimal" aria-label="${name} ${k === 'p0' ? 'initial' : k}" data-pfield="${k}|${i}" value="${show(use[k][i])}"></td>`).join('') + '</tr>';
   const err = r.plateFitErr && r.plateFitErr.p === p ? r.plateFitErr.text : '';
   return `<details class="adv-fit plate-adv" data-padv="${p}" ${r.plateAdvOpen.has(p) ? 'open' : ''}><summary>Advanced: curve-fit settings for this plate${own ? ' · own values' : ''}</summary>
     <table><tr><th></th><th>Lower</th><th>Initial</th><th>Upper</th></tr>${['Bottom', 'Top', 'ED50', 'Hill (slope)'].map(row).join('')}</table>
-    <div class="adv-note">${own ? 'This plate is fitted with your values above.' : 'Shown: the values this plate is fitted with now.'} Applying changes this plate only.</div>
+    <div class="adv-note">${own ? 'This plate is fitted with your values above.' : 'Shown: the values this plate is fitted with now.'} Applying changes this plate only.${pc.fc && pc.fc.competitive ? ' Competitive assay: the sample curves rise with dilution (Hill is mirrored).' : ''}</div>
     <div class="adv-btns"><button class="btn btn-secondary btn-sm" data-pfit="apply|${p}">Apply to this plate</button>
     <button class="btn btn-secondary btn-sm" data-pfit="reset|${p}" ${own ? '' : 'disabled'}>Back to automatic</button></div>
     ${err ? `<div class="adv-err">${escapeXml(err)}</div>` : ''}
@@ -4560,7 +4652,7 @@ function setPlateFit(p, values) {   // values = {lower, p0, upper}, or null for 
   refreshReview(p);
 }
 function applyPlateFit(p) {
-  const r = review, pc = r.analysis.plateCharts[p], use = pc.fc || fitConfig;
+  const r = review, pc = r.analysis.plateCharts[p], use = userFc(pc.fc || fitConfig);
   if (r.busy) return;
   const v = {lower: [], p0: [], upper: []};
   let changed = false;
@@ -4590,6 +4682,10 @@ function advFitHtml(err) {
     `<td><input type="text" inputmode="decimal" data-fit="${k}|${i}" value="${fitConfig[k][i]}"></td>`).join('') + '</tr>';
   return `<summary>Advanced: curve-fit settings</summary>
     <table><tr><th></th><th>Lower</th><th>Initial</th><th>Upper</th></tr>${[0, 1, 2, 3].map(row).join('')}</table>
+    <label class="adv-note" style="display:block">Assay type <select data-assay>
+      <option value="auto"${!fitConfig.assay || fitConfig.assay === 'auto' ? ' selected' : ''}>Automatic (from each plate's standard)</option>
+      <option value="sandwich"${fitConfig.assay === 'sandwich' ? ' selected' : ''}>Sandwich / direct: OD rises with concentration</option>
+      <option value="competitive"${fitConfig.assay === 'competitive' ? ' selected' : ''}>Competitive: OD falls with concentration</option></select>${assaySummary()}</label>
     <label class="adv-note" style="display:block"><input type="checkbox" data-databounds ${fitConfig.dataBounds === false ? '' : 'checked'}> Set <b>Bottom</b> and <b>Top</b> for each plate from its own blanks and signal (the rows above are the fallback, and any value you change here is used for every plate).</label>
     <div class="adv-lim"><b>Lowest reported values (all plates)</b><br>
       <label>Min. ED50 <input type="text" inputmode="decimal" data-clamp="minED50" placeholder="auto" value="${Number.isFinite(fitConfig.minED50) ? fitConfig.minED50 : ''}"></label>
@@ -4604,6 +4700,14 @@ function advFitHtml(err) {
       <div class="adv-note">Each sample is read off at its least-diluted reading inside this window; at or below the floor (above the ceiling) it gets a &lt; (&gt;) warning. Empty = automatic: 5 % / 95 % of each plate's fitted standard span. Applying refits all plates.</div></div>
     ${err ? `<div class="adv-err">${escapeXml(err)}</div>` : ''}
     <div class="adv-note">Hill is entered positive (the standard curve mirrors it). Applying refits all plates, recomputes outlier suggestions and un-accepts every plate. Your excluded points are kept. Settings last until the next Process run.</div>`;
+}
+// Which plates were fitted as competitive (shown under the assay type).
+function assaySummary() {
+  const pcs = (review && review.analysis && review.analysis.plateCharts || []).filter(Boolean);
+  if (!pcs.length) return '';
+  const comp = pcs.filter(pc => pc.fc && pc.fc.competitive).map(pc => pc.plateIndex + 1);
+  const txt = !comp.length ? 'All plates are fitted as sandwich / direct.' : comp.length === pcs.length ? 'All plates are fitted as competitive.' : `Fitted as competitive: plate ${comp.join(', ')}.`;
+  return `<br><span style="color:#6c6c70">${escapeXml(txt)}</span>`;
 }
 // The floor / ceiling OD (review.odLimits) are part of the fit config: they set the quantifiable window the sample
 // readings are chosen in, so changing them refits.
@@ -5101,6 +5205,8 @@ document.addEventListener('click', e => {
         for (const i of [0, 1]) if (['lower', 'p0', 'upper'].some(k => fc[k][i] !== fitConfig[k][i])) fc.userSet[i] = true;
         const cb = document.querySelector('#reviewAdv input[data-databounds]');
         fc.dataBounds = cb ? cb.checked : true;
+        const as = document.querySelector('#reviewAdv select[data-assay]');
+        fc.assay = as ? as.value : 'auto';
       }
       if (act.dataset.act === 'applyFit')
         document.querySelectorAll('#reviewAdv input[data-clamp]').forEach(inp => { fc[inp.dataset.clamp] = inp.value.trim() === '' ? null : fitNum(inp.value); });
@@ -5721,7 +5827,7 @@ const AI_SYSTEM = `You review one 96-well ELISA plate for a lab analysis tool. Y
 Data you get (JSON): per series (a sample dilution series, or the standard) the OD readings by dose_index 0-7 (row A to H of the plate; null = no reading), the 4PL fit (bottom, top, ed50, hill, r2), the points the software already suggests as outliers (with the relative ED50 shift their removal causes), and the software's flags for the plate.
 
 How the data behaves:
-- Samples fall with increasing dilution (OD decreases from dose_index 0 to 7). The standard rises (it is diluted the other way round).
+- Samples fall with increasing dilution (OD decreases from dose_index 0 to 7). The standard rises (it is diluted the other way round). Exception: when the plate's assay is "competitive", both directions are reversed (samples rise with dilution, the standard falls with concentration).
 - A reading is an outlier when it breaks the monotone dose-response shape or sits far from the fitted curve for no biological reason (pipetting error, bubble, spill).
 - Edge effects: readings in rows G/H (dose_index 6, 7) that are higher than the lower dilutions suggest, and rows A/B (dose_index 0, 1) that are lower than later readings, are typical plate-edge artefacts. Exclude such points when they distort the fit.
 - Wrong pipetting direction: a sample whose OD clearly and steadily RISES with dose_index (the mirror image of the other samples) was diluted the wrong way round. List its name in invert and the software reverses its dilution order. Do this only for samples (never the standard) and only when the trend is unambiguous; a flat or noisy curve is not a reason. Give no decisions for points of a series you invert. A series with inverted: true is already reversed: list it again only if that reversal was clearly wrong. Otherwise return an empty list.
@@ -5783,6 +5889,7 @@ function aiPlatePayload(p) {
   };
   return {
     plate: p + 1,
+    assay: pc.fc && pc.fc.competitive ? 'competitive' : 'sandwich',
     sample_dilution_factors: r.meta.seriesSA, standard_concentrations: r.meta.seriesST,
     series: [...pc.samples.map((s, i) => mk(aiAlias(i), s, false)), mk('standard', pc.std, true)],
     poor_fit_curves: aiPoorFits(pc, fl),

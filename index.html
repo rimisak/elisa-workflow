@@ -527,7 +527,10 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
   </div>
   <div style="margin-top:8px;display:flex;gap:8px;justify-content:space-between">
     <button class="btn btn-secondary btn-sm" onclick="createCsvTemplate()">Download plate CSV template file</button>
-    <button class="btn btn-secondary btn-sm" onclick="clearCSV()">Clear</button>
+    <div style="display:flex;gap:8px">
+      <button class="btn btn-secondary btn-sm" id="csvDlBtn" onclick="downloadLoadedPlates()" title="Download the loaded plate files (several as one .zip)" disabled>Download</button>
+      <button class="btn btn-secondary btn-sm" onclick="clearCSV()">Clear</button>
+    </div>
   </div>
   <input type="file" id="csvInput" accept=".csv,.txt,.tsv,.xlsx,.xls" multiple style="display:none" onchange="onCSVInputChange()">
   <input type="checkbox" id="plate384Chk" style="display:none" onchange="on384Toggle()">
@@ -547,7 +550,10 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
     <div class="num-plates-row">
       <button class="btn btn-secondary btn-sm" onclick="downloadPlateMap()" title="A picture of the plate(s) with a name and a dose for every well: edit it to describe any plate layout">Download plate map template</button>
     </div>
-    <button class="btn btn-secondary btn-sm" onclick="clearMeta()">Clear</button>
+    <div style="display:flex;gap:8px">
+      <button class="btn btn-secondary btn-sm" id="metaDlBtn" onclick="downloadLoadedMeta()" title="Download the loaded plate map" disabled>Download</button>
+      <button class="btn btn-secondary btn-sm" onclick="clearMeta()">Clear</button>
+    </div>
   </div>
   <input type="file" id="metaInput" accept=".xlsx,.XLSX" style="display:none" onchange="onMetaInputChange()">
   <div id="metaInfo" style="margin-top:10px;font-size:12px;color:#6e6e73;line-height:1.6"></div>
@@ -656,7 +662,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers, OD values, fit results, dilutions and standard concentrations (no sample names) to Anthropic, with your own key and after you tick the consent box. <b>Convert to a plate map with Claude</b> (offered for a workbook the app cannot read) sends that workbook's text, <i>including sample names</i>, and the plate file names, again with your own key and its own consent box. Both can also run without a key: you copy the prompt yourself and paste the reply back, and the app sends nothing. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.109.0 &nbsp;·&nbsp; 11/12/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.111.0 &nbsp;·&nbsp; 11/12/2026</div>
 
 <script>
 'use strict';
@@ -898,6 +904,8 @@ async function restoreFiles() {
 // "Clear all and start new analysis" becomes available as soon as any file is uploaded.
 function updateNewAnalysisBtn() {
   document.getElementById('newAnalysisBtn').disabled = document.getElementById('newAnalysisBtn2').disabled = !(csvFiles.length || metaBytes || review);
+  document.getElementById('csvDlBtn').disabled = !csvFiles.length;
+  document.getElementById('metaDlBtn').disabled = !metaBytes;
 }
 function updateProcessBtn() {
   updateNewAnalysisBtn();
@@ -1341,7 +1349,7 @@ function log(msg, cls='') {
 // carries the real MIME type to get at least the right extension; over http(s) it may open a typed
 // blob in a tab instead of saving it, so blobs are octet-stream (the filename gives the extension);
 // and it can drop the download if the link leaves the page in the same tick, so removal is deferred.
-const DOWNLOAD_MIME = {xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', csv: 'text/csv'};
+const DOWNLOAD_MIME = {xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', csv: 'text/csv', zip: 'application/zip'};
 function bytesToBase64(u8) {
   let s = '';
   for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
@@ -1359,6 +1367,46 @@ function downloadData(data, filename) {
   a.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true, view: window}));
   setTimeout(() => a.remove(), 1000);
   if (!useDataUrl) setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+// ─── DOWNLOAD THE LOADED FILES ("Download" beside each Clear button) ─────────────────────────────
+// Plate files as they were dropped (this visit's File objects, or the stored text copies after a reload:
+// an Excel plate file then comes back as its text, saved as .csv). Without those (sample data, a restored
+// workbook) the loaded plates as the app reads them (canonical BMG text). One file is saved as is, several
+// as one .zip. A Names workbook dropped among the plate files is the plate map, so it is left out here.
+async function loadedPlateFiles() {
+  const out = [];
+  if (lastPlateFiles.length) {
+    for (const f of lastPlateFiles) {
+      if (/\.xlsx?$/i.test(f.name) && f.arrayBuffer) {
+        const bytes = new Uint8Array(await f.arrayBuffer());
+        try { if (XLSX.read(bytes, {type: 'array', bookSheets: true}).SheetNames.includes('Names')) continue; } catch (e) {}
+        out.push({name: f.name, data: bytes});
+      } else out.push({name: /\.xlsx?$/i.test(f.name) ? f.name.replace(/\.xlsx?$/i, '.csv') : f.name, data: await f.text()});
+    }
+  }
+  if (!out.length) for (const f of csvFiles)
+    out.push({name: /\.(csv|txt|tsv)$/i.test(f.name) ? f.name : f.name.replace(/[\\/:*?"<>|]+/g, '_') + '.csv', data: f.text});
+  const seen = new Map();   // a .zip cannot hold two files of the same name
+  for (const f of out) {
+    const k = f.name.toLowerCase(), n = (seen.get(k) || 0) + 1;
+    seen.set(k, n);
+    if (n > 1) f.name = f.name.replace(/(\.[^.]*)?$/, m => ` (${n})${m}`);
+  }
+  return out;
+}
+async function downloadLoadedPlates() {
+  if (!csvFiles.length) return;
+  try {
+    const files = await loadedPlateFiles();
+    if (files.length === 1) { downloadData(files[0].data, files[0].name); return; }
+    const zip = new JSZip();
+    files.forEach(f => zip.file(f.name, f.data));
+    downloadData(await zip.generateAsync({type: 'uint8array'}), 'Plate files.zip');
+  } catch (err) { uiAlert('The plate files could not be downloaded: ' + err.message); }
+}
+function downloadLoadedMeta() {
+  if (metaBytes) downloadData(metaBytes, /\.xlsx?$/i.test(metaName || '') ? metaName : 'Plate map.xlsx');
 }
 
 // ─── NAMES-STYLE METADATA WORKBOOK (sample data) ─────────────────────────────────────────────────

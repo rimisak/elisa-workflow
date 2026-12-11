@@ -282,11 +282,25 @@ h1{font-size:20px;font-weight:600;letter-spacing:-.3px}
 .rv-tab{border:1px solid #d1d1d6;background:#fff;border-radius:999px;padding:4px 12px;font-size:12px;cursor:pointer;color:#3a3a3c}
 .rv-tab.on{background:#007aff;border-color:#007aff;color:#fff}
 .keycap{font:inherit;font-size:10px;font-weight:600;margin-left:6px;padding:0 5px;border-radius:4px;border:1px solid currentColor;border-bottom-width:2px;opacity:.85}
-.pt-strip{display:flex;flex-wrap:wrap;gap:3px;margin-top:4px;padding:4px;max-height:182px;overflow-y:auto}
+.pt-strip{display:flex;flex-wrap:wrap;gap:3px;margin-top:4px;padding:4px;max-height:300px;overflow-y:auto}
 .pgroup{display:flex;flex-wrap:wrap;align-items:center;gap:3px;width:100%;margin-top:3px}
 .pg-label{font-size:12px;color:#6c6c70;margin-right:4px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.batch-thumb{display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin:10px 0 2px;font-weight:400;color:#6c6c70;font-size:12px}
-.batch-thumb svg{width:100%;max-width:230px;height:auto;display:block}
+.ptile96{min-width:0;width:58px;height:auto;padding:3px 3px 2px;position:relative;display:inline-block;line-height:0}
+.ptile96 svg{width:100%;height:auto;display:block}
+.ptile96 circle{fill:#d1d1d6}
+.ptile96.flag circle{fill:#ffc266}.ptile96.edit circle{fill:#8cc2ff}.ptile96.res circle,.ptile96.acc circle{fill:#8fdfa5}.ptile96.aiacc circle{fill:#c4ebcf}.ptile96.fin circle{fill:#1f9d44}
+.ptile96 .pnum{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:600;line-height:1;text-shadow:0 0 3px #fff,0 0 3px #fff}
+.ptile96.fin .pnum{text-shadow:0 0 3px #1c6b33}
+.pgroup.big{display:block}
+.bigplate{width:100%;max-width:300px;height:auto;display:block;margin-top:2px}
+.bigplate .bg{fill:#ececf0}.bigplate .role1{fill:#ffcc80}.bigplate .role2{fill:#c7c7cc}
+.bsel{cursor:pointer;outline:none}
+.bsel .hit{fill:transparent;stroke:none}
+.bsel circle{fill:#d1d1d6}
+.bsel text{font-size:12px;font-weight:700;text-anchor:middle;dominant-baseline:central;fill:#1c1c1e;paint-order:stroke;stroke:#fff;stroke-width:2.5px;pointer-events:none}
+.bsel.flag circle{fill:#ffb340}.bsel.edit circle{fill:#5aa9ff}.bsel.res circle{fill:#9ee0b0}.bsel.acc circle{fill:#7fdc98}.bsel.aiacc circle{fill:#bfe9cb}.bsel.fin circle{fill:#34c759}.bsel.pend circle{fill:#e5e5ea}
+.bsel.cur .hit,.bsel:focus-visible .hit{stroke:#1c1c1e;stroke-width:1.6}
+.bsel:hover .hit{stroke:#8e8e93;stroke-width:1}
 .ptile{min-width:30px;height:24px;padding:0 4px;border-radius:5px;border:1px solid #d1d1d6;background:#f2f2f7;font-size:12px;cursor:pointer;color:#636366}
 .ptile.flag{background:#fff0d6;border-color:#ff9500;color:#a35c00}
 .ptile.edit{background:#e4f0ff;border-color:#007aff;color:#0050b3}
@@ -648,7 +662,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers, OD values, fit results, dilutions and standard concentrations (no sample names) to Anthropic, with your own key and after you tick the consent box. <b>Convert to a plate map with Claude</b> (offered for a workbook the app cannot read) sends that workbook's text, <i>including sample names</i>, and the plate file names, again with your own key and its own consent box. Both can also run without a key: you copy the prompt yourself and paste the reply back, and the app sends nothing. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.102.10 &nbsp;·&nbsp; 11/12/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.103.0 &nbsp;·&nbsp; 11/12/2026</div>
 
 <script>
 'use strict';
@@ -4306,41 +4320,50 @@ function plateBlockHtml(pc) {
 
 // A small map of the source plate for a batch: this batch's wells coloured (samples blue, standard orange, blank grey), the
 // other batches of the same plate faint. '' for plates that were not cut by a plate map.
-function batchThumbHtml(p) {
-  const r = review, f = r.files && r.files[p];
-  if (!f || !f.batch) return '';
-  const mine = r.thumbs && r.thumbs[p];
-  if (!mine) return '';
-  const size = mine.size === 384 ? 384 : 96, R = size === 384 ? 16 : 8, C = size === 384 ? 24 : 12, cs = 5;
-  const own = new Map(mine.origin.map(([rr, cc, role]) => [rr + ',' + cc, role]));
-  const others = new Set();
-  r.thumbs.forEach(c => { if (c && c !== mine && c.src === mine.src && c.mapPlate === mine.mapPlate) c.origin.forEach(([rr, cc]) => others.add(rr + ',' + cc)); });
-  let svg = `<svg viewBox="0 0 ${C * cs} ${R * cs}" role="img" aria-label="Where this batch sits on the ${size}-well plate">`;
-  for (let rr = 0; rr < R; rr++) for (let cc = 0; cc < C; cc++) {
-    const k = rr + ',' + cc, role = own.get(k), x = cc * cs + cs / 2, y = rr * cs + cs / 2;
-    const fill = role === 1 ? '#ff9500' : role === 2 ? '#8e8e93' : role === 0 ? '#007aff' : others.has(k) ? '#c7c7cc' : '#ececf0';
-    svg += `<circle cx="${x}" cy="${y}" r="${role !== undefined ? 2.1 : 1.6}" fill="${fill}"/>`;
-  }
-  return `<span class="batch-thumb">${svg + '</svg>'}<span>${escapeXml(f.region ? f.region + ' · ' : '')}samples ${escapeXml(f.batch)}</span></span>`;
-}
+// The plate strip of the review. 96-well plates are small plate pictures (the plate number on top); the batches cut from one
+// 384-well plate are shown together on that plate, each batch's sample wells selectable with its number on them.
 function plateTilesHtml() {
-  const r = review;
-  const groupOf = p => { const f = r.files && r.files[p]; return f && f.batch ? (f.src || f.name).replace(/\.[^.]+$/, '') + (f.region ? ' · ' + f.region : '') : null; };
-  let last = null;
-  return [...Array(r.numPlates).keys()].map(p => {
-    const g = groupOf(p), head = g !== last && g ? `<span class="pg-label" title="${escapeXml(g)}">${escapeXml(g)}</span>` : '', foot = g !== last && last ? '</div>' : '';
-    const open = g !== last && g ? '<div class="pgroup">' : '';
-    last = g;
-    return foot + open + head + tileHtml(p);
-  }).join('') + (last ? '</div>' : '');
-  function tileHtml(p) {
-    if (!r.analysis.plateCharts[p]) return `<button class="ptile pend" disabled title="${escapeXml(plateLabel(p))} — still fitting…">${p + 1}</button>`;
-    const f = plateFlags(r.analysis.plateCharts[p]), ex = plateExclCount(p);
-    const res = !r.accepted.has(p) && plateResolved(p);
+  const r = review, T = r.thumbs || [];
+  const state = p => {
+    if (!r.analysis.plateCharts[p]) return {cls: 'pend', tip: plateLabel(p) + ' — still fitting…', mark: ''};
+    const f = plateFlags(r.analysis.plateCharts[p]), ex = plateExclCount(p), res = !r.accepted.has(p) && plateResolved(p);
     const cls = r.accepted.has(p) ? (r.aiAcc.has(p) ? 'aiacc' : 'fin') : f.count ? 'flag' : res ? 'res' : ex ? 'edit' : 'acc';
     const tip = plateLabel(p) + (r.accepted.has(p) ? (r.aiAcc.has(p) ? ' — accepted by Claude (not yet confirmed by you)' : ' — accepted') : f.count ? ' — ' + f.reasons.slice(0, 4).join('; ') : res ? ' — resolved by exclusion' : ex ? ' — edited' : ' — clean');
-    return `<button class="ptile ${cls}${r.cur === p ? ' cur' : ''}${r.fresh && r.fresh.has(p) ? ' pop' : ''}" data-goto="${p}" title="${escapeXml(tip)}">${p + 1}${r.accepted.has(p) ? (r.aiAcc.has(p) ? '✓' : '✓✓') : ''}</button>`;
+    return {cls, tip, mark: r.accepted.has(p) ? (r.aiAcc.has(p) ? '✓' : '✓✓') : ''};
+  };
+  const big = p => T[p] && T[p].size === 384;
+  const small = p => {
+    const st = state(p), cs = 6, dots = [];
+    for (let rr = 0; rr < 8; rr++) for (let cc = 0; cc < 12; cc++) dots.push(`<circle cx="${cc * cs + cs / 2}" cy="${rr * cs + cs / 2}" r="2.2"/>`);
+    return `<button class="ptile ptile96 ${st.cls}${r.cur === p ? ' cur' : ''}${r.fresh && r.fresh.has(p) ? ' pop' : ''}"${st.cls === 'pend' ? ' disabled' : ` data-goto="${p}"`} title="${escapeXml(st.tip)}"><svg viewBox="0 0 72 48" aria-hidden="true">${dots.join('')}</svg><span class="pnum">${p + 1}${st.mark}</span></button>`;
+  };
+  const cs = 8;
+  const bigPlate = ps => {   // ps: the batches (plate numbers) cut from one 384-well plate
+    const first = T[ps[0]], base = [], extra = new Map();
+    for (let rr = 0; rr < 16; rr++) for (let cc = 0; cc < 24; cc++) base.push(`<circle cx="${cc * cs + cs / 2}" cy="${rr * cs + cs / 2}" r="2.6" class="bg"/>`);
+    ps.forEach(p => T[p].origin.forEach(([rr, cc, role]) => { if (role) extra.set(rr + ',' + cc, role); }));
+    const shared = [...extra].map(([k, role]) => { const [rr, cc] = k.split(','); return `<circle cx="${cc * cs + cs / 2}" cy="${rr * cs + cs / 2}" r="2.6" class="role${role}"/>`; });
+    const groups = ps.map(p => {
+      const st = state(p), wells = T[p].origin.filter(w => w[2] === 0);
+      if (!wells.length) return '';
+      const r0 = Math.min(...wells.map(w => w[0])), r1 = Math.max(...wells.map(w => w[0])), c0 = Math.min(...wells.map(w => w[1])), c1 = Math.max(...wells.map(w => w[1]));
+      const x = c0 * cs, y = r0 * cs, w = (c1 - c0 + 1) * cs, h = (r1 - r0 + 1) * cs;
+      const dots = wells.map(([rr, cc]) => `<circle cx="${cc * cs + cs / 2}" cy="${rr * cs + cs / 2}" r="3.2"/>`).join('');
+      return `<g class="bsel ptile-g ${st.cls}${r.cur === p ? ' cur' : ''}"${st.cls === 'pend' ? '' : ` data-goto="${p}" tabindex="0" role="button"`} aria-label="${escapeXml(st.tip)}"><title>${escapeXml(st.tip)}</title><rect class="hit" x="${x}" y="${y}" width="${w}" height="${h}" rx="3"/>${dots}<text x="${x + w / 2}" y="${y + h / 2}">${p + 1}${st.mark}</text></g>`;
+    }).join('');
+    const name = (first.src || '').replace(/\.[^.]+$/, '');
+    return `<div class="pgroup big"><span class="pg-label" title="${escapeXml(first.src || '')}">${escapeXml(name)} · 384-well plate</span><svg class="bigplate" viewBox="0 0 ${24 * cs} ${16 * cs}" role="group" aria-label="384-well plate with its batches">${base.join('')}${shared.join('')}${groups}</svg></div>`;
+  };
+  const out = [], done = new Set();
+  for (let p = 0; p < r.numPlates; p++) {
+    if (done.has(p)) continue;
+    if (big(p)) {
+      const ps = [...Array(r.numPlates).keys()].filter(q => big(q) && T[q].src === T[p].src && T[q].mapPlate === T[p].mapPlate);
+      ps.forEach(q => done.add(q));
+      out.push(bigPlate(ps));
+    } else { done.add(p); out.push(small(p)); }
   }
+  return out.join('');
 }
 
 function reviewHeaderHtml() {
@@ -4351,7 +4374,6 @@ function reviewHeaderHtml() {
   const fitting = r.fitting ? `<div class="rv-fitting"><span class="spin"></span>${r.restoring ? 'Restoring your previous review' : 'Fitting'} — ${r.ready.size} of ${n} plates ready. You can start reviewing the finished ones; the rest appear as they complete.</div>` : '';
   return `${fitting}<div class="rv-toprow"><span class="rv-label">Filter:</span><div class="rv-tabs">${tab('all', `All plates (${n})`)}${tab('todo', `Needs review (${todo})`)}</div></div>
     <div class="pt-strip" id="plateStrip">${plateTilesHtml()}</div>
-    <div id="plateThumb">${r.cur != null ? batchThumbHtml(r.cur) : ''}</div>
     ${rowBarHtml(null)}`;
 }
 
@@ -4668,14 +4690,12 @@ function setCurrent(p, scroll) {
   document.querySelectorAll('.plate-charts-block.current').forEach(e => e.classList.remove('current'));
   const el = document.getElementById('plateBlock' + p);
   if (el) { el.classList.add('current'); if (scroll) el.scrollIntoView({block: 'center', behavior: 'smooth'}); }
-  const th = document.getElementById('plateThumb');
-  if (th) th.innerHTML = batchThumbHtml(p);
-  document.querySelectorAll('#plateStrip .ptile.cur').forEach(e => e.classList.remove('cur'));
-  const tile = document.querySelector(`#plateStrip .ptile[data-goto="${p}"]`);
+  document.querySelectorAll('#plateStrip .cur').forEach(e => e.classList.remove('cur'));
+  const tile = document.querySelector(`#plateStrip [data-goto="${p}"]`);
   if (tile) {
     tile.classList.add('cur');
     // Scroll only the strip's own box; scrollIntoView would drag the whole page up to the strip.
-    const strip = tile.parentElement;
+    const strip = document.getElementById('plateStrip');
     const tr = tile.getBoundingClientRect(), sr = strip.getBoundingClientRect();
     if (tr.top < sr.top) strip.scrollTop += tr.top - sr.top;
     else if (tr.bottom > sr.bottom) strip.scrollTop += tr.bottom - sr.bottom;

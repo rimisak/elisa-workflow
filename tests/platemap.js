@@ -27,7 +27,7 @@ function grab(name) {
   }
   return appJs.slice(i, k + 1);
 }
-const names = ['BATCH_MAX', 'batchLabel', 'subOrigin', 'NOTE_COLS', 'TEMPLATE_YELLOW', 'MAP_SHEETS', 'MAP_ROWS', 'SUB_LETTERS', 'mapSheetOf', 'mapName', 'parseDose', 'parseWell', 'parsePlateMap', 'sameLadder', 'fmtDose',
+const names = ['BATCH_MAX', 'batchLabel', 'subOrigin', 'NOTE_COLS', 'TEMPLATE_YELLOW', 'MAP_SHEETS', 'MAP_ROWS', 'SUB_LETTERS', 'mapSheetOf', 'mapName', 'parseDose', 'parseWell', 'parsePlateMap', 'MAP_LABEL', 'MAP_LOOKALIKE', 'MAP_STEPS', 'STD_MIN_DOSES', 'padSteps', 'fmtDose',
   'regionSeries', 'planRegion', 'compileMap', 'pairMapPlates', 'buildSubBlocks', 'subReplicates', 'isIdentitySub', 'compileFiles',
   'exKey', 'getSeries', 'REP_CV_WARN', 'repStats', 'repMarkers',
   'SUBPLATES', 'subplateOf384', 'split384Text', 'mapAoa', 'mapWorkbook', 'mapBlocksFromNames', 'buildMapFromRecipe', 'MAP_NOTES',
@@ -123,12 +123,16 @@ check(api.batchLabel(['A 1', 'A 2', 'A 3']) === 'A 1–A 3' && api.batchLabel(['
 }
 
 // ---- errors ----
-const bad1 = api.compileMap(api.parsePlateMap(bookOf([['Plate 1'], ['A', 'S1@50', 'S1@150', 'S1@450'], ['B', 'S1@1350']])));
-check(bad1.errors.some(e => /4 different doses|3 different doses/.test(e) || /needs 8/.test(e)), 'a series with the wrong number of doses is an error');
+// Since v1.103.0 a series may have 1-8 doses, its own ladder and an irregular one; more than 8 is still an error.
+const four = api.compileMap(api.parsePlateMap(bookOf([['Plate 1'], ['A', 'S1@50', 'S1@150', 'S1@450'], ['B', 'S1@1350']])));
+check(four.errors.length === 0 && api.compileMap(api.parsePlateMap(bookOf([['Plate 1'], ['A', ...Array.from({length: 9}, (_, k) => 'S1@' + (50 * 2 ** k))]]))).errors.some(e => /9 different doses/.test(e)),
+  'a 4-dose series is fine, a 9-dose series is an error');
 const mismatch = [['Plate 1'], ...Array.from({length: 8}, (_, i) => ['ABCDEFGH'[i], `X@${50 * Math.pow(3, i)}`, `Y@${100 * Math.pow(3, i)}`])];
-check(api.compileMap(api.parsePlateMap(bookOf(mismatch))).errors.some(e => /other doses/.test(e)), 'two sample series with different dose ladders are an error');
+const cmm = api.compileMap(api.parsePlateMap(bookOf(mismatch)));
+check(cmm.errors.length === 0 && cmm.plates[0].subs[0].doses[0][1] === 150 && cmm.plates[0].subs[0].doses[1][1] === 300, 'two sample series with different dose ladders keep their own doses');
 const irregular = [['Plate 1'], ...Array.from({length: 8}, (_, i) => ['ABCDEFGH'[i], `X@${[50, 150, 450, 800, 4050, 12150, 36450, 109350][i]}`])];
-check(api.compileMap(api.parsePlateMap(bookOf(irregular))).errors.some(e => /regular dilution series/.test(e)), 'a dilution series that is not geometric is an error');
+const cir = api.compileMap(api.parsePlateMap(bookOf(irregular)));
+check(cir.errors.length === 0 && cir.plates[0].subs[0].doses[0][3] === 800, 'a dilution series that is not geometric is fitted with the doses as written');
 const noDose = [['Plate 1'], ...Array.from({length: 8}, (_, i) => ['ABCDEFGH'[i], 'X', i === 0 ? 'Standard' : 'Standard'])];
 check(api.compileMap(api.parsePlateMap(bookOf(noDose))).errors.length === 0, 'wells without doses are fine when a series has 8 wells (reading order)');
 check(api.parsePlateMap(bookOf([['Plate 1'], ['A', '', '']])) .plates.length === 0, 'an empty block is not a plate');

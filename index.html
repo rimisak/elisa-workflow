@@ -222,6 +222,13 @@ h1{font-size:20px;font-weight:600;letter-spacing:-.3px}
 #chartTip .tip-acts{display:flex;gap:6px;margin-top:6px}
 #chartTip button{border:1px solid #ff9500;border-radius:999px;padding:3px 12px;font-size:12px;cursor:pointer;background:#fff6e8;color:#a35c00}
 #chartTip button:hover{background:#ffe3bd}
+#chartTip .tip-reps{align-items:center;flex-wrap:wrap}
+#chartTip .tip-reps button{border-color:#af52de;background:#f7eefc;color:#6e2a8c;padding:3px 9px}
+#chartTip .tip-reps button:hover{background:#ecd8f7}
+#chartTip .tip-reps button.out{text-decoration:line-through;border-style:dashed;background:#fff;color:#8e8e93}
+#chartTip .tip-reps button:disabled{opacity:.55;cursor:default}
+.repchip{border:1px dashed #af52de;border-radius:6px;padding:2px 8px;background:#fbf6fe;color:#6e2a8c;cursor:default}
+.repchip.out{border-style:solid}
 .res-wrap{overflow-x:auto;margin-top:10px}
 .res-table{border-collapse:collapse;font-size:12px;margin:0 auto}
 .res-table th,.res-table td{border:1px solid #e5e5ea;padding:4px 10px;text-align:center;white-space:nowrap}
@@ -649,7 +656,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers, OD values, fit results, dilutions and standard concentrations (no sample names) to Anthropic, with your own key and after you tick the consent box. <b>Convert to a plate map with Claude</b> (offered for a workbook the app cannot read) sends that workbook's text, <i>including sample names</i>, and the plate file names, again with your own key and its own consent box. Both can also run without a key: you copy the prompt yourself and paste the reply back, and the app sends nothing. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.102.18 &nbsp;·&nbsp; 11/12/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.103.0 &nbsp;·&nbsp; 11/12/2026</div>
 
 <script>
 'use strict';
@@ -699,7 +706,8 @@ function updateSections() {
   if (r.out) {
     setBadge('badgeDownload', 'Ready', 'done');
     btn.disabled = false; btn.textContent = 'Download ' + name;
-    hint.textContent = r.excl.size ? `${r.excl.size} excluded point(s) will be listed on the "Excluded Points" sheet.` : '';
+    const nRep = r.repExcl ? r.repExcl.size : 0;
+    hint.textContent = r.excl.size || nRep ? `${[r.excl.size ? r.excl.size + ' excluded point(s)' : '', nRep ? nRep + ' left-out replicate(s)' : ''].filter(Boolean).join(' and ')} will be listed on the "Excluded Points" sheet.` : '';
   } else {
     setBadge('badgeDownload', 'Preparing…', 'busy');
     btn.disabled = true; btn.textContent = 'Preparing…';
@@ -819,7 +827,7 @@ function saveSession() {
   if (!r || r.stale) return;
   histCommit();
   storeSet('session', {
-    excl: [...r.excl], inv: [...(r.inv || [])], plateFit: r.plateFit || {}, ignored: [...(r.ignored || [])], warnIgnored: [...(r.warnIgnored || [])], odLimits: r.odLimits || {}, accepted: [...r.accepted], hidden: [...r.hidden], stdFrom: r.stdFrom || {}, ...aiSessionPart(r),
+    excl: [...r.excl], inv: [...(r.inv || [])], repExcl: [...(r.repExcl || [])], plateFit: r.plateFit || {}, ignored: [...(r.ignored || [])], warnIgnored: [...(r.warnIgnored || [])], odLimits: r.odLimits || {}, accepted: [...r.accepted], hidden: [...r.hidden], stdFrom: r.stdFrom || {}, ...aiSessionPart(r),
     files: r.files,
     opts: {
       subtractBg: document.getElementById('subtractBgChk').checked,
@@ -856,7 +864,7 @@ function remapSession(sess, files) {
   const byPlate = o => Object.fromEntries(Object.entries(o || {}).filter(([i]) => map[i] != null).map(([i, v]) => [map[i], v]));
   const byKey = o => Object.fromEntries(Object.entries(o || {}).map(([k, v]) => [key(k), v]).filter(([k]) => k != null));
   return {...sess, aiReasons: byKey(sess.aiReasons), aiNotes: byPlate(sess.aiNotes), aiFlags: byPlate(sess.aiFlags), aiAcc: byPlate(sess.aiAcc), aiDone: byPlate(sess.aiDone), aiReports: byPlate(sess.aiReports),
-    excl: keys(sess.excl), inv: keys(sess.inv), plateFit: byPlate(sess.plateFit), ignored: keys(sess.ignored), warnIgnored: keys(sess.warnIgnored), hidden: keys(sess.hidden), stdFrom,
+    excl: keys(sess.excl), inv: keys(sess.inv), repExcl: keys(sess.repExcl), plateFit: byPlate(sess.plateFit), ignored: keys(sess.ignored), warnIgnored: keys(sess.warnIgnored), hidden: keys(sess.hidden), stdFrom,
     accepted: (sess.accepted || []).map(i => map[i]).filter(n => n != null),
     kept: Object.keys(map).length, lost: sess.files.length - Object.keys(map).length};
 }
@@ -2112,6 +2120,27 @@ function buildSubBlocks(blocks, sub) {
     return n ? Math.round(s / n * 1e4) / 1e4 : null;
   }))}));
 }
+// Replicates of a batch: for every batch well fed by more than one source well (same name and dose), the source wells
+// and each one's own reading, so the review can show their %CV and leave one out (see REPLICATES). Reads come in the
+// slot order readerToCanonicalText writes them (signal first, reference second). null when nothing was averaged.
+// {wells: [row][col] → ['C14', 'D14'] | null, vals: [slot][row][col] → [reading | null, …] | null}
+function subReplicates(blocks, sub) {
+  let b = blocks.slice(0, 2);
+  if (b.length === 2 && b[0].wl !== null && b[1].wl !== null && b[0].wl > b[1].wl) b = [b[1], b[0]];
+  let any = false;
+  const wells = Array.from({length: 8}, (_, i) => Array.from({length: 12}, (_, j) => {
+    const refs = sub.cols[j] && sub.cols[j][i];
+    if (!refs || refs.length < 2) return null;
+    any = true;
+    return refs.map(w => MAP_ROWS[w.r] + (w.c + 1));
+  }));
+  if (!any) return null;
+  const vals = b.map(x => wells.map((row, i) => row.map((ws, j) => ws && sub.cols[j][i].map(w => {
+    const v = x.rows[w.r] && x.rows[w.r][w.c];
+    return typeof v === 'number' && isFinite(v) ? v : null;
+  }))));
+  return {wells, vals};
+}
 // A 96-well plate whose map is the usual layout (every series is a whole well-column read top to bottom): the file is
 // passed through untouched, which keeps its ID1-3 lines.
 function isIdentitySub(sub) {
@@ -2143,17 +2172,18 @@ function compileFiles(items, cm, fallback) {
     const base = it.name.replace(/\.[^.]+$/, ''), reader = detectReader(it.text) + (it.is384 ? ', 384-well' : '');
     const several = plate.size === 384 || plate.subs.length > 1;
     plate.subs.forEach((sub, s) => {
-      let res;
+      let res, reps = null;
       if (!it.is384 && plate.subs.length === 1 && isIdentitySub(sub)) {
         res = normalizePlateText(it.text, it.name);
         res = {name: it.name, text: res.text, reader: res.reader, warnings: res.warnings};
       } else {
         const tail = `${sub.region ? ' · ' + sub.region : ''}${several ? ' · ' + sub.label : ''}`;
         const r = readerToCanonicalText({reader, plateName: base + tail, blocks: buildSubBlocks(parsed.blocks, sub)});
+        reps = subReplicates(parsed.blocks, sub);
         res = {name: it.name + tail, text: r.text,
                reader: `plate map${several ? ', batch ' + sub.label : ''}`, warnings: s === 0 ? [...r.warnings, ...plate.notes] : []};
       }
-      out.push({...res, names: sub.names, src: it.name, mapPlate: pi, sub: s, how, batch: several ? sub.label : '', region: sub.region || '', size: plate.size, origin: subOrigin(sub)});
+      out.push({...res, names: sub.names, src: it.name, mapPlate: pi, sub: s, how, batch: several ? sub.label : '', region: sub.region || '', size: plate.size, origin: subOrigin(sub), ...(reps ? {reps} : {})});
     });
   }
   return out;
@@ -2217,7 +2247,7 @@ const MAP_NOTES = [
   '2.  Each plate region is one block, titled "Plate 1" or "Plate 1 top" (column B of the title row may hold the plate file\'s name). Every plate column has two sheet columns, name and dose, under one merged column number.',
   '3.  Dose = dilution factor for samples (50 means 1:50), concentration for the standard (in the unit above). Wells with the same name form one series of 8 doses; the doses set the order, so a series may run in any direction. The dose column copies and pastes as a whole.',
   '4.  Call the standard "standard" and empty wells "blank" (water and buffer work too; no dose needed). Leave unused wells empty. Different standards on one plate (say top and bottom half)? Name them "standard top", "standard bottom": every sample is fitted against the standard in its own half of the plate (rows A–H or I–P). All wells called "blank" are averaged and used for every sample; name them "blank top" and "blank bottom" to use them half by half.',
-  '5.  All sample series share one dilution series and all standard series another (a constant factor per step). Wells with the same name and dose are replicates and are averaged.',
+  '5.  All sample series share one dilution series and all standard series another (a constant factor per step). Wells with the same name and dose are replicates and are averaged; the review shows their %CV and lets you leave a single replicate out.',
   '6.  A plate is cut into 96-well plates of at most 11 samples + the standard (copied into each). Use several blocks for one plate ("Plate 1 top", "Plate 1 bottom") when its parts have their own standard or are different assays; names are only compared inside a block.'
 ];
 // Rows: the "How to read this sheet" notes first, then the standard unit, then one block per plate region. aoa.input lists
@@ -2711,6 +2741,54 @@ function currentMeta() {
 // Exclusion keys identify one well: "plate|col(1-12)|doseIndex(0-7)".
 function exKey(p, c, i) { return `${p}|${c}|${i}`; }
 
+// ─── REPLICATES ───────────────────────────────────────────────────────────────
+// Wells the plate map averaged (same name and dose) keep their own readings on the batch (`csvFiles[].reps`, from
+// subReplicates; copied to `review.reps` when Process runs). Their %CV is computed here, and single replicates can be
+// left out: `review.repExcl` holds keys "plate|col|row|C14" (col 1-12, row 0-7 of the batch, source well). Such a
+// well is re-averaged from the replicates that are left and reaches the fits as a marker
+// "plate|col|row|ov|<signal>|<reference>" in fitExcl, which getSeries reads (in the workers too) and the
+// Processed Data sheet writes. The raw source readings themselves never change.
+// %CV from which a point's replicates are marked in the chart and listed under it.
+const REP_CV_WARN = 20;
+// Statistics of one batch well's replicates. `dropped` = Set of source wells left out; `subtract` = 570 nm background
+// subtraction on (each replicate is then signal − reference, as the grid). CV = sample SD / mean of the kept ones.
+function repStats(rep, row, col, dropped, subtract) {
+  const ws = rep && rep.wells[row] && rep.wells[row][col - 1];
+  if (!ws) return null;
+  const sv = rep.vals[0][row][col - 1], rv = rep.vals[1] ? rep.vals[1][row][col - 1] : null;
+  const items = ws.map((well, k) => {
+    const sig = sv[k], ref = rv ? rv[k] : null;
+    return {well, sig, ref, v: sig == null ? null : subtract && ref != null ? sig - ref : sig, out: !!(dropped && dropped.has(well))};
+  });
+  const avg = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
+  const kept = items.filter(x => !x.out && x.v != null), mean = avg(kept.map(x => x.v));
+  const sd = kept.length > 1 ? Math.sqrt(kept.reduce((t, x) => t + (x.v - mean) ** 2, 0) / (kept.length - 1)) : null;
+  return {items, n: kept.length, mean, sd, cv: sd != null && mean > 0 ? sd / mean * 100 : null,
+          sig: avg(items.filter(x => !x.out && x.sig != null).map(x => x.sig)), ref: avg(items.filter(x => !x.out && x.ref != null).map(x => x.ref))};
+}
+// The fit markers for plate p: one "p|col|row|ov|signal|reference" per well with a replicate left out (rounded as
+// buildSubBlocks and subtractBackground round), or the plain exclusion key when none is left.
+function repMarkers(p, rep, repExcl, subtract) {
+  const out = [], cells = new Map();
+  if (!rep || !repExcl || !repExcl.size) return out;
+  for (const k of repExcl) {
+    const a = k.split('|');
+    if (+a[0] !== p) continue;
+    const ck = a[1] + '|' + a[2];
+    if (!cells.has(ck)) cells.set(ck, new Set());
+    cells.get(ck).add(a[3]);
+  }
+  const r4 = v => Math.round(v * 1e4) / 1e4;
+  for (const [ck, wells] of cells) {
+    const [col, row] = ck.split('|').map(Number), st = repStats(rep, row, col, wells, subtract);
+    if (!st || !st.items.some(x => x.out)) continue;   // a key that no longer names a replicate here
+    if (st.sig == null) { out.push(exKey(p, col, row)); continue; }
+    const ref = st.ref == null ? null : r4(st.ref);
+    out.push(`${p}|${col}|${row}|ov|${subtract && ref != null ? r4(r4(st.sig) - ref) : r4(st.sig)}|${ref == null ? '' : ref}`);
+  }
+  return out;
+}
+
 // `excl` (optional Set of exKeys) blanks excluded wells so they drop out of every fit.
 // The returned Map also carries `colOf` (series key → well column 1-12).
 function getSeries(grid, plateIdx, excl) {
@@ -2718,6 +2796,12 @@ function getSeries(grid, plateIdx, excl) {
   const result = new Map();  // preserves insertion order
   result.colOf = new Map();
   result.inverted = new Set();   // names of columns pipetted the wrong way round (marker "plate|col|inv" in `excl`)
+  const ov = new Map();          // wells re-averaged after a replicate was left out (marker "plate|col|row|ov|value|…")
+  if (excl) for (const k of excl) {
+    if (k.indexOf('|ov|') < 0) continue;
+    const a = k.split('|');
+    if (+a[0] === plateIdx) ov.set(a[1] + '|' + a[2], +a[4]);
+  }
   for (let c = 1; c <= 12; c++) {
     const colIdx = offset + c;
     const rawName = grid[7][colIdx];
@@ -2727,7 +2811,8 @@ function getSeries(grid, plateIdx, excl) {
     if (result.has(key)) { let n = 2; while (result.has(`${key} (${n})`)) n++; key = `${key} (${n})`; }
     const vals    = [];
     for (let r = 9; r <= 16; r++) {
-      const v = grid[r][colIdx];
+      const o = ov.size ? ov.get(c + '|' + (r - 9)) : undefined;
+      const v = o !== undefined ? o : grid[r][colIdx];
       const ok = v !== null && v !== undefined && typeof v === 'number' && isFinite(v)
                  && !(excl && excl.has(exKey(plateIdx, c, r - 9)));
       vals.push(ok ? v : null);
@@ -3387,7 +3472,7 @@ function plateBounds(series, fc) {
 function* plateEntryGen(grid, p, meta, fc, excl, logFn, stdOverride) {
   const {seriesST, seriesSA} = meta;
   const series = getSeries(grid, p, excl);
-  const rawSeries = getSeries(grid, p, new Set([...excl].filter(k => k.endsWith('|inv'))));   // includes excluded wells, for the charts
+  const rawSeries = getSeries(grid, p, new Set([...excl].filter(k => k.endsWith('|inv') || k.includes('|ov|'))));   // includes excluded wells (and re-averaged replicates), for the charts
   const mkPts = (vals, xs, pred) => vals
     .map((v,i)=>({x:xs[i], y:v, i}))
     .filter(q=>q.y!==null&&isFinite(q.y)&&(!pred||pred(q)));
@@ -3510,6 +3595,14 @@ function buildDataSheet(grid, numPlates, meta, fc, logFn, excl, cache, stdFrom, 
   fullData.push(allCVRows);                             // row 32: Chos. Val.
   fullData.push(allCDRows);                             // row 33: Chos. Dil.
   fullData.push(allConRows);                            // row 34: Interp. Con. → XLSX row 35
+  // Wells re-averaged after a replicate was left out show the value the fit used (signal and reference read).
+  for (const k of excl) {
+    const a = k.split('|');
+    if (a[3] !== 'ov') continue;
+    const C = +a[0] * 14 + +a[1], R = 9 + +a[2];
+    if (fullData[R]) fullData[R][C] = +a[4];
+    if (a[5] !== '' && a[5] !== undefined && fullData[R + 12]) fullData[R + 12][C] = +a[5];
+  }
 
   // Convert fullData to styled cells.
   // OD / EC50 / Con color scales are Excel conditional formatting (added below).
@@ -3799,15 +3892,17 @@ function pointSvg(p, S, col, r, label) {
   const state = p.excluded ? 'excluded — click to restore'
               : p.suggested ? 'suggested outlier — click to exclude' : 'click to exclude';
   if (p.excluded && !(review && review.showExcl)) return '';
-  const tip = escapeXml(`${label} · OD ${p.y.toFixed(3)} (${state})`);
+  const st = repOf(p.key);   // averaged replicates (plate map): CV in the tip, single wells in the popover
+  const tip = escapeXml(`${label} · OD ${p.y.toFixed(3)}${st ? ' · ' + repTipText(st) : ''} (${state})`);
   const sug = p.suggested && !p.excluded ? ` data-sug="${p.key}"` : '';
-  let g = `<g class="pt" data-k="${p.key}"${sug} data-tip="${tip}" tabindex="0" role="button" aria-label="${tip}">`;
+  let g = `<g class="pt" data-k="${p.key}"${sug}${st ? ` data-rep="${p.key}"` : ''} data-tip="${tip}" tabindex="0" role="button" aria-label="${tip}">`;
   if (p.excluded) {
     g += `<circle cx="${cx}" cy="${cy}" r="${r}" fill="#fff" stroke="#8e8e93" stroke-width="1.3"/>`;
     const d = r * 0.65;
     g += `<path d="M${(+cx-d).toFixed(1)},${(+cy-d).toFixed(1)}L${(+cx+d).toFixed(1)},${(+cy+d).toFixed(1)}M${(+cx-d).toFixed(1)},${(+cy+d).toFixed(1)}L${(+cx+d).toFixed(1)},${(+cy-d).toFixed(1)}" stroke="#8e8e93" stroke-width="1.2"/>`;
   } else {
     if (p.suggested) g += `<circle cx="${cx}" cy="${cy}" r="${r + 4}" fill="none" stroke="#ff9500" stroke-width="2"/>`;
+    if (st && (st.cv >= REP_CV_WARN || st.items.some(x => x.out))) g += `<circle cx="${cx}" cy="${cy}" r="${r + 2}" fill="none" stroke="#af52de" stroke-width="1.2" stroke-dasharray="2 1.5"/>`;
     g += `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${col}"/>`;
   }
   return g + `<circle cx="${cx}" cy="${cy}" r="9" fill="transparent" style="cursor:pointer"/></g>`;
@@ -4032,10 +4127,12 @@ function pointLabel(key) {
 }
 
 // What the fits get: the excluded wells plus a "plate|col|inv" marker per inverted column and a "plate|fit|{json}"
-// marker per plate with its own bounds, so plate caches, workers and refits need no extra argument.
+// marker per plate with its own bounds, plus a "plate|col|row|ov|…" marker per well with a replicate left out
+// (repMarkers), so plate caches, workers and refits need no extra argument.
 function fitExcl(r) {
   const extra = [...(r.inv || [])].map(k => k + '|inv')
     .concat(Object.entries(r.plateFit || {}).map(([p, v]) => `${p}|fit|${JSON.stringify(v)}`));
+  if (r.repExcl && r.repExcl.size && r.reps) r.reps.forEach((rep, p) => { if (rep) extra.push(...repMarkers(p, rep, r.repExcl, r.subtractBg)); });
   return extra.length ? new Set([...r.excl, ...extra]) : r.excl;
 }
 // Recomputes the outlier suggestions of one sample column (its dilution order changed) or, without `col`, of a
@@ -4053,6 +4150,54 @@ function refreshSuggestions(p, col) {
   }
   r.sugImpact = m;
   refilterSuggested();
+}
+// Replicates of one chart point (key "plate|col|row"), with the review's left-out wells, or null.
+function repOf(key) {
+  const r = review;
+  if (!r || !r.reps) return null;
+  const [p, c, i] = key.split('|').map(Number), rep = r.reps[p];
+  if (!rep) return null;
+  const pre = `${p}|${c}|${i}|`;
+  return repStats(rep, i, c, new Set([...(r.repExcl || [])].filter(k => k.startsWith(pre)).map(k => k.slice(pre.length))), r.subtractBg);
+}
+// Leaves one replicate out of its well's mean, or puts it back (key "plate|col|row|C14"). The last replicate of a well
+// stays: to drop the whole well, exclude the point.
+function toggleReplicate(key) {
+  const r = review;
+  if (!r || r.busy) return;
+  const [p, c, i] = key.split('|').map(Number);
+  if (!r.repExcl.delete(key)) {
+    const st = repOf(exKey(p, c, i));
+    if (!st || st.n <= 1) return;
+    r.repExcl.add(key);
+  }
+  r.accepted.delete(p); r.aiAcc.delete(p);
+  r.out = null; r.prepFailed = false; r.blobTok = (r.blobTok || 0) + 1;
+  reanalyze();
+  const pc = r.analysis.plateCharts[p];
+  if (pc && pc.samples.some(q => q.col === c)) refreshSuggestions(p, c); else refreshSuggestions(p);
+  refreshReview(p);
+}
+// Under the charts: the points whose replicates disagree (CV ≥ REP_CV_WARN) or have one left out. Hovering a chip
+// opens the same popover as the point, with a button per replicate.
+function repBarHtml(pc) {
+  const r = review;
+  if (!r || !r.reps || !r.reps[pc.plateIndex]) return '';
+  const chips = [], series = pc.samples.map(q => [q.name, q.points, false]).concat([['Standard', pc.std.points, true]]);
+  for (const [name, pts, isStd] of series) for (const q of pts) {
+    const st = repOf(q.key);
+    if (!st || !(st.cv >= REP_CV_WARN || st.items.some(x => x.out))) continue;
+    const out = st.items.filter(x => x.out).map(x => x.well);
+    const label = `${name}, ${isStd ? fmtTick(q.x) : '1:' + fmtTick(q.x)}`;
+    const tip = `${label} · ${repTipText(st)} (hover for the single wells)`;
+    chips.push(`<span class="repchip${out.length ? ' out' : ''}" tabindex="0" data-rep="${q.key}" data-tip="${escapeXml(tip)}">${escapeXml(label)}: ${st.cv != null ? 'CV ' + st.cv.toFixed(0) + ' %' : 'n = ' + st.n}${out.length ? ' · ' + escapeXml(out.join(', ')) + ' left out' : ''}</span>`);
+  }
+  if (!chips.length) return '';
+  return `<div class="row-bar rep-bar"><span>Replicates (CV ≥ ${REP_CV_WARN} % or one left out):</span>${chips.join('')}</div>`;
+}
+function repTipText(st) {
+  const out = st.items.filter(x => x.out).length;
+  return `${st.items.length} replicates${out ? `, ${out} left out` : ''}${st.cv != null ? `, CV ${st.cv.toFixed(1)} %` : ''}`;
 }
 // Flips the dilution order of one sample (key "plate|col"): for a column pipetted the wrong way round.
 function toggleInvert(key) {
@@ -4314,6 +4459,7 @@ function plateBlockHtml(pc) {
     <div class="chart-legend legend-below">${legend}</div>
     ${rowBarHtml(p)}
     ${invertBarHtml(pc)}
+    ${repBarHtml(pc)}
     <div class="chip-secs">${chips}</div>
     <div class="res-wrap">${resultsTableHtml(p)}</div>
     ${plateAdvHtml(pc)}
@@ -4923,13 +5069,24 @@ function clearPlateExclusions(p) {
     hide();
     if (!el || !el.isConnected) return;
     tip.textContent = el.dataset.tip; tip.style.display = 'block';
-    const key = el.dataset.sug;
-    if (!key) { place(e); return; }
+    const key = el.dataset.sug, rk = el.dataset.rep, st = rk ? repOf(rk) : null;
+    if (!key && !st) { place(e); return; }
     anchor = el; tip.className = 'act';
-    const acts = document.createElement('div');
-    acts.className = 'tip-acts';
-    acts.innerHTML = `<button type="button" data-tipexcl="${key}" title="Leave this point out of the fit">Exclude</button><button type="button" data-ignore="${key}" title="Ignore this suggestion: keep the point and stop suggesting it">Ignore</button>`;
-    tip.appendChild(acts);
+    if (key) {
+      const acts = document.createElement('div');
+      acts.className = 'tip-acts';
+      acts.innerHTML = `<button type="button" data-tipexcl="${key}" title="Leave this point out of the fit">Exclude</button><button type="button" data-ignore="${key}" title="Ignore this suggestion: keep the point and stop suggesting it">Ignore</button>`;
+      tip.appendChild(acts);
+    }
+    if (st) {   // one button per replicate well: leave it out of the mean, or put it back
+      const reps = document.createElement('div');
+      reps.className = 'tip-acts tip-reps';
+      reps.innerHTML = '<span>Replicates:</span>' + st.items.map(x => {
+        const last = !x.out && st.n <= 1;
+        return `<button type="button" class="${x.out ? 'out' : ''}" data-repx="${rk}|${x.well}"${last ? ' disabled' : ''} title="${x.out ? 'Put this well back into the mean' : last ? 'The last replicate stays: exclude the point instead' : 'Leave this well out of the mean'}">${x.well} ${x.v == null ? '–' : x.v.toFixed(3)}</button>`;
+      }).join('');
+      tip.appendChild(reps);
+    }
     // Next to the point and touching it, so the pointer can travel onto the buttons.
     const r = el.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
     tip.style.left = Math.max(4, Math.min(r.left + r.width / 2 - 24, innerWidth - w - 4)) + 'px';
@@ -4947,6 +5104,8 @@ function clearPlateExclusions(p) {
   document.addEventListener('mousemove', e => { if (!anchor && tip.style.display === 'block') place(e); });
   // Capture phase: the chart may be redrawn by the click or key press, so close first.
   document.addEventListener('click', e => {
+    const rx = e.target.closest && e.target.closest('[data-repx]');
+    if (rx) { e.stopPropagation(); hide(); if (review) toggleReplicate(rx.dataset.repx); return; }
     const ex = e.target.closest && e.target.closest('[data-tipexcl]');
     if (ex) { e.stopPropagation(); hide(); if (review && !review.excl.has(ex.dataset.tipexcl)) toggleExclusion(ex.dataset.tipexcl); return; }
     if (anchor) hide();
@@ -5169,7 +5328,7 @@ function stepCurve(dir) {
 const HIST_MAX = 100;
 function histSnap(r) {
   const set = x => [...(x || [])].sort(), map = x => [...(x || [])].sort((a, b) => String(a[0]).localeCompare(String(b[0])));
-  const data = {excl: set(r.excl), inv: set(r.inv), plateFit: structuredClone(r.plateFit || {}), ignored: set(r.ignored), warnIgnored: set(r.warnIgnored), accepted: set(r.accepted), aiAcc: set(r.aiAcc), aiDone: set(r.aiDone),
+  const data = {excl: set(r.excl), inv: set(r.inv), repExcl: set(r.repExcl), plateFit: structuredClone(r.plateFit || {}), ignored: set(r.ignored), warnIgnored: set(r.warnIgnored), accepted: set(r.accepted), aiAcc: set(r.aiAcc), aiDone: set(r.aiDone),
     aiReasons: map(r.aiReasons), aiReports: map(r.aiReports), aiNotes: map(r.aiNotes), aiFlags: map(r.aiFlags), aiRun: r.aiRun || null,
     stdFrom: {...(r.stdFrom || {})}, odLimits: {...(r.odLimits || {})}, fit: structuredClone(fitConfig)};
   return {data, sig: JSON.stringify(data), sugImpact: r.sugImpact, fitSource: r.meta.fitSource, runInfo: runInfoHtml};
@@ -5199,7 +5358,7 @@ function histSync() {
 function histPlates(a, b) {
   const out = new Set();
   const diff = (x, y) => { const X = new Set(x.map(String)), Y = new Set(y.map(String)); return [...X].filter(k => !Y.has(k)).concat([...Y].filter(k => !X.has(k))); };
-  for (const k of ['excl', 'inv', 'ignored', 'warnIgnored', 'accepted', 'aiAcc']) diff(a[k], b[k]).forEach(v => out.add(parseInt(v, 10)));
+  for (const k of ['excl', 'inv', 'repExcl', 'ignored', 'warnIgnored', 'accepted', 'aiAcc']) diff(a[k] || [], b[k] || []).forEach(v => out.add(parseInt(v, 10)));
   const fits = o => Object.entries(o).map(([k, v]) => `${k}|${JSON.stringify(v)}`);
   diff(fits(a.plateFit), fits(b.plateFit)).forEach(v => out.add(parseInt(v, 10)));
   diff(Object.entries(a.stdFrom), Object.entries(b.stdFrom)).forEach(v => out.add(parseInt(v, 10)));
@@ -5212,7 +5371,7 @@ async function histApply(dir) {
   h[dir === 'undo' ? 'redo' : 'undo'].push(from);
   h.cur = to;
   const d = to.data;
-  for (const k of ['excl', 'inv', 'ignored', 'warnIgnored', 'accepted', 'aiAcc', 'aiDone']) r[k] = new Set(d[k]);
+  for (const k of ['excl', 'inv', 'repExcl', 'ignored', 'warnIgnored', 'accepted', 'aiAcc', 'aiDone']) r[k] = new Set(d[k] || []);
   for (const k of ['aiReasons', 'aiReports', 'aiNotes', 'aiFlags']) r[k] = new Map(d[k]);
   r.aiRun = d.aiRun; r.stdFrom = {...d.stdFrom}; r.odLimits = {...d.odLimits};
   if (JSON.stringify(d.fit) !== JSON.stringify(from.data.fit)) {
@@ -5220,7 +5379,7 @@ async function histApply(dir) {
     r.sugImpact = to.sugImpact; r.cache.clear();
   }
   r.plateFit = structuredClone(d.plateFit);
-  if (String(d.inv) !== String(from.data.inv) || JSON.stringify(d.plateFit) !== JSON.stringify(from.data.plateFit)) r.sugImpact = to.sugImpact;
+  if (String(d.inv) !== String(from.data.inv) || String(d.repExcl) !== String(from.data.repExcl) || JSON.stringify(d.plateFit) !== JSON.stringify(from.data.plateFit)) r.sugImpact = to.sugImpact;
   syncOdLimits();
   r.flagCache = null; r.undo = null; r.out = null; r.prepFailed = false; r.blobTok = (r.blobTok || 0) + 1;
   r.busy = true; histSync();
@@ -5355,8 +5514,48 @@ function buildExcludedSheet() {
       aiWhy ? 'Claude suggested + applied' : r.suggested.has(exKey(p, c, i)) ? 'Suggested + accepted' : 'Manual'];
     data.push(row.map(v => ({ v, t: typeof v === 'number' ? 'n' : 's' })));
   }
+  // Single replicates left out of a well's mean (the well itself stays in the fit).
+  const reps = [...(r.repExcl || [])].map(k => k.split('|')).sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2] || a[3].localeCompare(b[3]));
+  for (const [ps, cs, is, well] of reps) {
+    const p = +ps, c = +cs, i = +is, st = repOf(exKey(p, c, i)), item = st && st.items.find(q => q.well === well);
+    if (!item || !item.out) continue;
+    const name = String(r.grid[7][off(p) + c] ?? '');
+    const x = name === 'standard' ? r.meta.seriesST[i] : /^blank/.test(name) ? null : r.meta.seriesSA[r.inv.has(p + '|' + c) ? 7 - i : i];
+    const row = [p + 1, name, 'ABCDEFGH'[i] + c, x == null ? '' : Math.round(x * 100) / 100,
+      item.v == null ? '' : Math.round(item.v * 1e4) / 1e4, `Replicate left out (source well ${well})`];
+    data.push(row.map(v => ({ v, t: typeof v === 'number' ? 'n' : 's' })));
+  }
   const ws = aoaToSheet(data);
-  ws['!cols'] = [{ wch: 6 }, { wch: 16 }, { wch: 6 }, { wch: 22 }, { wch: 9 }, { wch: 26 }];
+  ws['!cols'] = [{ wch: 6 }, { wch: 16 }, { wch: 6 }, { wch: 22 }, { wch: 9 }, { wch: 34 }];
+  return ws;
+}
+
+// Every batch well that averages replicates (plate map): its source wells, their readings, which were left out, and
+// the mean, SD and %CV of the ones used. CV ≥ REP_CV_WARN is highlighted.
+function buildReplicatesSheet() {
+  const r = review, off = p => p * 14;
+  const hs = { font: { bold: true }, fill: { patternType: 'solid', fgColor: { rgb: 'FFDCE6F1' } } };
+  const warnS = { fill: { patternType: 'solid', fgColor: { rgb: 'FFF3E0FB' } }, font: { bold: true } };
+  const data = [['Plate', 'Sample', 'Well', 'Dilution / conc. factor', 'Source wells', r.subtractBg ? 'Readings (450 − 570)' : 'Readings', 'Left out', 'n used', 'Mean OD', 'SD', '%CV']
+    .map(h => ({ v: h, t: 's', s: hs }))];
+  const r4 = v => Math.round(v * 1e4) / 1e4;
+  for (let p = 0; p < r.numPlates; p++) {
+    if (!r.reps[p]) continue;
+    for (let c = 1; c <= 12; c++) for (let i = 0; i < 8; i++) {
+      const st = repOf(exKey(p, c, i));
+      if (!st) continue;
+      const name = String(r.grid[7][off(p) + c] ?? '');
+      const x = name === 'standard' ? r.meta.seriesST[i] : /^blank/.test(name) ? '' : r.meta.seriesSA[r.inv.has(p + '|' + c) ? 7 - i : i];
+      const row = [plateLabel(p), name, 'ABCDEFGH'[i] + c, typeof x === 'number' ? Math.round(x * 100) / 100 : '',
+        st.items.map(q => q.well).join(', '), st.items.map(q => q.v == null ? '–' : r4(q.v)).join('; '),
+        st.items.filter(q => q.out).map(q => q.well).join(', '), st.n,
+        st.mean == null ? '' : r4(st.mean), st.sd == null ? '' : r4(st.sd), st.cv == null ? '' : Math.round(st.cv * 10) / 10];
+      const hi = st.cv != null && st.cv >= REP_CV_WARN;
+      data.push(row.map((v, k) => ({ v, t: typeof v === 'number' ? 'n' : 's', ...(hi && k === 10 ? { s: warnS } : {}) })));
+    }
+  }
+  const ws = aoaToSheet(data);
+  ws['!cols'] = [{ wch: 30 }, { wch: 16 }, { wch: 6 }, { wch: 20 }, { wch: 20 }, { wch: 28 }, { wch: 10 }, { wch: 7 }, { wch: 9 }, { wch: 8 }, { wch: 7 }];
   return ws;
 }
 
@@ -5381,7 +5580,7 @@ function buildSessionSheet() {
     app: 'elisa', v: 1,
     csv: csvFiles, meta: {name: metaName, b64: bytesToB64(metaBytes)},
     plate384: document.getElementById('plate384Chk').checked,
-    sess: {excl: [...r.excl], inv: [...(r.inv || [])], plateFit: r.plateFit || {}, ignored: [...(r.ignored || [])], warnIgnored: [...(r.warnIgnored || [])], odLimits: r.odLimits || {}, accepted: [...r.accepted], hidden: [...r.hidden], stdFrom: r.stdFrom || {}, ...aiSessionPart(r), files: r.files,
+    sess: {excl: [...r.excl], inv: [...(r.inv || [])], repExcl: [...(r.repExcl || [])], plateFit: r.plateFit || {}, ignored: [...(r.ignored || [])], warnIgnored: [...(r.warnIgnored || [])], odLimits: r.odLimits || {}, accepted: [...r.accepted], hidden: [...r.hidden], stdFrom: r.stdFrom || {}, ...aiSessionPart(r), files: r.files,
            opts: {subtractBg: document.getElementById('subtractBgChk').checked,
                   detectOutliers: document.getElementById('detectChk').checked, minImpact: Math.round(OUTLIER.MIN_IMPACT * 100),
                   outputName: document.getElementById('outputName').value}},
@@ -5427,7 +5626,8 @@ async function buildResultsBytes() {
   XLSX.utils.book_append_sheet(wb, wsData, 'Processed Data');
   XLSX.utils.book_append_sheet(wb, buildResultsTableSheet(), 'Results Table');
   XLSX.utils.book_append_sheet(wb, buildProtocolSheet(r.meta, plateFits, r.analysis.plateCharts, fitConfig), 'Protocol Parameters');
-  if (r.excl.size) XLSX.utils.book_append_sheet(wb, buildExcludedSheet(), 'Excluded Points');
+  if (r.excl.size || (r.repExcl && r.repExcl.size)) XLSX.utils.book_append_sheet(wb, buildExcludedSheet(), 'Excluded Points');
+  if (r.reps && r.reps.some(Boolean)) XLSX.utils.book_append_sheet(wb, buildReplicatesSheet(), 'Replicates');
   XLSX.utils.book_append_sheet(wb, buildSessionSheet(), SESSION_SHEET);
   wb.Workbook = wb.Workbook || {};
   wb.Workbook.Sheets = wb.SheetNames.map(n => ({Hidden: n === SESSION_SHEET ? 2 : 0}));  // very hidden
@@ -5495,6 +5695,7 @@ async function runProcessing(saved, autoAI) {
     const files = csvFiles.map(f => ({name: f.name, sig: textSig(f.text), ...(f.batch !== undefined ? {src: f.src, batch: f.batch, region: f.region || ''} : {})}));
     // where each batch came from on its 384-well plate: kept with this run, so it survives a new plate map being loaded afterwards
     const thumbs = csvFiles.map(f => f.origin ? {origin: f.origin, size: f.size, src: f.src, mapPlate: f.mapPlate, sub: f.sub} : null);
+    const reps = csvFiles.map(f => f.reps || null);   // single readings of averaged replicates (plate map), for %CV and leaving one out
     const csvArrays = csvFiles.map(f => parseCsvText(f.text));
     const numPlates = csvArrays.length;
     log(`  ${numPlates} plate(s) parsed.`);
@@ -5562,7 +5763,7 @@ async function runProcessing(saved, autoAI) {
     review = {grid, numPlates, meta, outputName,
               excl: new Set(saved && saved.excl || []), inv: new Set(saved && saved.inv || []), plateFit: {...(saved && saved.plateFit || {})}, plateAdvOpen: new Set(), ignored: new Set(saved && saved.ignored || []), warnIgnored: new Set(saved && saved.warnIgnored || []), odLimits: saved && saved.odLimits && (Number.isFinite(saved.odLimits.floor) || Number.isFinite(saved.odLimits.ceiling)) ? saved.odLimits : (meta.odLimits || {}), suggested: new Set(), sugImpact: new Map(), hidden: new Set(saved && saved.hidden || []),
               accepted: new Set(saved && saved.accepted || []), analysis: null, cache: new Map(),
-              files, thumbs, aiReasons: new Map(Object.entries(saved && saved.aiReasons || {})), aiNotes: new Map(Object.entries(saved && saved.aiNotes || {}).map(([i, v]) => [+i, v])),
+              files, thumbs, reps, repExcl: new Set(saved && saved.repExcl || []), subtractBg: document.getElementById('subtractBgChk').checked, aiReasons: new Map(Object.entries(saved && saved.aiReasons || {})), aiNotes: new Map(Object.entries(saved && saved.aiNotes || {}).map(([i, v]) => [+i, v])),
               aiFlags: new Map(Object.entries(saved && saved.aiFlags || {}).map(([i, v]) => [+i, v])), aiRun: saved && saved.aiRun || null, aiAcc: new Set(Object.keys(saved && saved.aiAcc || {}).map(Number)),
               aiDone: new Set(Object.keys(saved && saved.aiDone || {}).map(Number)),
               aiReports: new Map(Object.entries(saved && saved.aiReports || {}).map(([i, v]) => [+i, v])),
@@ -6302,7 +6503,7 @@ const TOUR_STEPS = [
   {view: 'setup', enter: tourLoadSample, busy: 'Loading the sample plates…', target: '#csvZone', title: '1 · Plate reader files',
    body: '<p>One export per plate. BMG, BioTek, Tecan and SpectraMax files are recognised automatically. A 384-well plate stays one file; the plate map tells the app which wells are which.</p><p>The 15 sample plates are loaded here.</p>'},
   {view: 'setup', target: tourCard('metaZone'), title: '1 · Plate map',
-   body: '<p>Describes the plate the way you pipetted it: a name and a dilution for every well, laid out like the real plate (rows A–P, columns 1–24 for a 384-well plate). Name the standard <i>standard</i> and empty wells <i>blank</i> (all blank wells are used for every sample unless you name them <i>blank top</i>, <i>blank bottom</i>…); wells with the same name and dilution are averaged as replicates. Different standards on one plate (say top and bottom half)? Call them <i>standard top</i> and <i>standard bottom</i>: each sample uses the standard in its own half.</p><p>For fitting, each plate is grouped into batches of at most 10 samples, each with its standard and blank. <b>Download plate map template</b> gives you a blank 384-well workbook to edit. Your own layout? Drop it here and Claude can convert it for you.</p>'},
+   body: '<p>Describes the plate the way you pipetted it: a name and a dilution for every well, laid out like the real plate (rows A–P, columns 1–24 for a 384-well plate). Name the standard <i>standard</i> and empty wells <i>blank</i> (all blank wells are used for every sample unless you name them <i>blank top</i>, <i>blank bottom</i>…); wells with the same name and dilution are averaged as replicates (the review shows their %CV, and a single replicate can be left out). Different standards on one plate (say top and bottom half)? Call them <i>standard top</i> and <i>standard bottom</i>: each sample uses the standard in its own half.</p><p>For fitting, each plate is grouped into batches of at most 10 samples, each with its standard and blank. <b>Download plate map template</b> gives you a blank 384-well workbook to edit. Your own layout? Drop it here and Claude can convert it for you.</p>'},
   {view: 'setup', target: tourCard('subtractBgChk'), title: '2 · Analysis options',
    body: '<p><b>Review with Claude automatically</b> (off by default) has Claude check every plate right after processing, with your API key.</p><p><b>Background subtraction</b> replaces each well by signal − reference read (here 450 − 570 nm) before anything is fitted.</p><p><b>Detect outliers</b> adds suggestions for points to exclude; nothing is removed until you decide.</p>'},
   {view: 'setup', target: '#processBtn', title: '2 · Process',
@@ -6319,7 +6520,7 @@ const TOUR_STEPS = [
   {view: 'review', target: tourPlate('.res-wrap'), title: '3 · Results table',
    body: '<p>The fitted values and interpolated concentrations for every sample on this plate. They update immediately whenever you change anything above.</p>'},
   {view: 'review', enter: () => tourGoPlate(true), target: tourPlate('.chip-secs'), title: '3 · Outliers',
-   body: '<p>Poorly fitted curves, <b>suggested outliers</b>, already excluded points and ignored suggestions are listed here. <b>Ignore</b> next to a suggestion (or <kbd>I</kbd>) keeps the point and stops suggesting it. Click a chip, or a point in a chart, to exclude or restore it; the plate refits at once.</p><p>Excluded values stay in the output, struck through, and get an <i>Excluded Points</i> sheet. <kbd>X</kbd> excludes the suggestions on this plate, <kbd>C</kbd> clears them.</p>'},
+   body: '<p>Poorly fitted curves, <b>suggested outliers</b>, already excluded points and ignored suggestions are listed here. <b>Ignore</b> next to a suggestion (or <kbd>I</kbd>) keeps the point and stops suggesting it. Click a chip, or a point in a chart, to exclude or restore it; the plate refits at once.</p><p>A point averaged from replicate wells (plate map) shows their %CV when you hover it, with a button per well to leave one out of the mean; a dashed purple ring marks a CV of 20 % or more.</p><p>Excluded values stay in the output, struck through, and get an <i>Excluded Points</i> sheet. <kbd>X</kbd> excludes the suggestions on this plate, <kbd>C</kbd> clears them.</p>'},
   {view: 'review', target: tourPlate('.row-bar'), title: '3 · Edge effects',
    body: '<p>A sample pipetted the wrong way round can be inverted with the buttons below the row buttons. Edge effects are suggested automatically. To drop a whole row, use the <b>A–H</b> buttons: here for this plate, or in the header for all plates.</p>'},
   {view: 'review', target: '#reviewImpact', pos: 'left', title: '3 · Outlier sensitivity',

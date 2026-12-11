@@ -104,6 +104,20 @@ check(api.batchLabel(['A 1', 'A 2', 'A 3']) === 'A 1–A 3' && api.batchLabel(['
   check(amb.errors.some(e => /standards/.test(e)), 'ambiguous standards (two in one half) are reported');
 }
 
+// ---- blanks: both halves have them → each half uses its own; only one half → all samples use it ----
+{
+  const mk = (blankTop, blankBot) => {
+    const half = (off, hasBlank, date) => region(off, 'x', (() => { const sp = spec22(date); sp[23] = hasBlank ? 'water' : ''; return sp; })()).slice(2).filter(r => r.length);
+    return api.compileMap(api.parsePlateMap(bookOf([['Plate 1'], ...half(0, blankTop, 'Sep-25'), ...half(8, blankBot, 'Nov-24')])));
+  };
+  const both = mk(true, true), one = mk(true, false);
+  const rowsOf = sub => new Set(sub.cols[0].filter(Boolean).flat().map(w => w.r >= 8 ? 1 : 0));
+  check(both.errors.length === 0 && both.plates[0].subs.length === 6, 'blanks in both halves: no errors, 6 batches' + (both.errors.length ? ' ' + both.errors.join('|') : ''));
+  const bs = both.plates[0].subs;
+  check(bs.slice(0, 3).every(s => rowsOf(s).size === 1 && rowsOf(s).has(0)) && bs.slice(3).every(s => rowsOf(s).size === 1 && rowsOf(s).has(1)), 'blanks in both halves: each half uses the blank of its own rows');
+  check(one.errors.length === 0 && one.plates[0].subs.every(s => rowsOf(s).size === 1 && rowsOf(s).has(0) && s.cols[0].every(Boolean)), 'blank in one half only: every batch uses it, all 8 dose steps');
+}
+
 // ---- errors ----
 const bad1 = api.compileMap(api.parsePlateMap(bookOf([['Plate 1'], ['A', 'S1@50', 'S1@150', 'S1@450'], ['B', 'S1@1350']])));
 check(bad1.errors.some(e => /4 different doses|3 different doses/.test(e) || /needs 8/.test(e)), 'a series with the wrong number of doses is an error');

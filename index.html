@@ -648,7 +648,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers, OD values, fit results, dilutions and standard concentrations (no sample names) to Anthropic, with your own key and after you tick the consent box. <b>Convert to a plate map with Claude</b> (offered for a workbook the app cannot read) sends that workbook's text, <i>including sample names</i>, and the plate file names, again with your own key and its own consent box. Both can also run without a key: you copy the prompt yourself and paste the reply back, and the app sends nothing. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.102.8 &nbsp;·&nbsp; 11/12/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.102.9 &nbsp;·&nbsp; 11/12/2026</div>
 
 <script>
 'use strict';
@@ -1995,15 +1995,23 @@ function planRegion(rg, lad) {
     else errors.push(`"${sr.name}": there are ${stds.length} standards and ${same.length ? 'several in its half of the plate' : 'none in its half of the plate'}; put the standard that belongs to it in the same rows, or split the plate into blocks`);
   }
   if (errors.length) return {subs: [], errors, notes};
+  // Blanks: when both halves of the plate (rows A-H / I-P) have blank wells, each sample uses the blank of its own half, like the
+  // standards; otherwise every blank well of the region is used. Per dose step the wells of that blank are averaged.
   const rowsSeen = [...new Set(rg.cells.map(w => w.r))].sort((a, b) => a - b);
-  const blankCol = ser.blank ? Array.from({length: 8}, (_, i) => {
-    const ws = ser.blank.filter(w => w.r === rowsSeen[i]);
-    return ws.length ? ws : null;
-  }) : null;
-  const groups = stds.length ? stds.map((st, si) => ({st, mine: S.filter(sr => own.get(sr) === si)})) : [{st: null, mine: S}];
+  const halfRows = b => rowsSeen.filter(r => (r >= 8 ? 1 : 0) === b);
+  const blankSplit = !!ser.blank && [0, 1].every(b => ser.blank.some(w => (w.r >= 8 ? 1 : 0) === b));
+  const blankCol = key => {
+    const wells = blankSplit ? ser.blank.filter(w => (w.r >= 8 ? 1 : 0) === key) : ser.blank;
+    return Array.from({length: 8}, (_, i) => { const ws = wells.filter(w => halfRows(w.r >= 8 ? 1 : 0).indexOf(w.r) === i); return ws.length ? ws : null; });
+  };
+  const groups = [];
+  (stds.length ? stds.map((st, si) => ({st, mine: S.filter(sr => own.get(sr) === si)})) : [{st: null, mine: S}]).forEach(g => {
+    if (blankSplit) [0, 1].forEach(b => groups.push({st: g.st, bk: b, mine: g.mine.filter(sr => sr.band === b), part: g.mine.some(sr => sr.band !== b)}));
+    else groups.push({st: g.st, bk: 'all', mine: g.mine});
+  });
   const many = stds.length > 1, subs = [];
   for (const g of groups) {
-    if (!g.mine.length && S.length) continue;   // a standard nobody uses
+    if (!g.mine.length && S.length) continue;   // a standard or blank nobody uses
     const nSub = Math.max(1, Math.ceil(g.mine.length / BATCH_MAX)), base = Math.floor(g.mine.length / nSub), extra = g.mine.length % nSub;
     let k = 0;
     for (let b = 0; b < nSub; b++) {
@@ -2011,15 +2019,16 @@ function planRegion(rg, lad) {
       k += n;
       const cols = Array(12).fill(null), names = Array(12).fill('');
       let c0 = 0;
-      if (ser.blank) { cols[0] = blankCol; names[0] = 'blank'; c0 = 1; }
+      if (ser.blank) { cols[0] = blankCol(g.bk); names[0] = 'blank'; c0 = 1; }
       mine.forEach((sr, i) => { cols[c0 + i] = sr.refs; names[c0 + i] = sr.name; });
       if (g.st) { cols[11] = g.st.refs; names[11] = 'standard'; }
       subs.push({names, cols, nSamples: mine.length, blank: !!ser.blank, std: !!g.st, label: batchLabel(mine.map(m => m.name)), stdLabel: many ? g.st.label || g.st.name : ''});
     }
   }
+  if (blankSplit) notes.push('blanks in both halves of the plate: each sample uses the blank in its own half');
   if (!stds.length) notes.push('no standard in this region (borrow one from another plate in the review)');
   if (many) notes.push(`${stds.length} standards (${stds.map(x => x.label || x.name).join(', ')}): each sample uses the standard in its own half of the plate`);
-  return {subs, errors, notes, nSamples: S.length, stdNames: stds.map(x => x.label || x.name)};
+  return {subs, errors, notes, nSamples: S.length, stdNames: stds.map(x => x.label || x.name), blankSplit};
 }
 // Whole workbook: every plate's regions → subplates, one shared dose ladder. Returns the compiled state used by the
 // loader, the preview and parseMetadata: {plates, ladders, unit, errors}. Nothing here touches plate data.
@@ -2034,7 +2043,7 @@ function compileMap(pm) {
       pl.errors.forEach(e => pErr.push(tag + e));
       pl.notes.forEach(n => pNotes.push(tag + n));
       pl.subs.forEach(s => subs.push({...s, region: [rg.label, s.stdLabel].filter(Boolean).join(' · ')}));
-      if (pl.subs.length) pRegions.push({label: rg.label, nSamples: pl.nSamples, sizes: pl.subs.map(s => s.nSamples), std: pl.subs[0].std, blank: pl.subs[0].blank, stds: pl.stdNames || []});
+      if (pl.subs.length) pRegions.push({label: rg.label, nSamples: pl.nSamples, sizes: pl.subs.map(s => s.nSamples), std: pl.subs[0].std, blank: pl.subs[0].blank, stds: pl.stdNames || [], blankSplit: !!pl.blankSplit});
     }
     subs.forEach((s, i) => { s.letter = SUB_LETTERS[i] || String(i + 1); });
     // Labels must be unique inside a plate (they name the batch in the review).
@@ -2175,7 +2184,7 @@ function mapInfoHtml(meta) {
     const srcs = [...new Set(csvFiles.filter(f => f.mapPlate === pi).map(f => f.src))];
     const files = srcs.length ? srcs.map(esc).join(', ') : (csvFiles.length ? '<i style="color:#b26a00">no plate file</i>' : '<i>no plate file loaded yet</i>');
     const legend = p.subs.map((s, si) => `<div><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${SUB_COLORS[si % SUB_COLORS.length]};margin-right:6px"></span><b>${esc(s.label)}</b>${s.region ? ' <span style="color:#6c6c70">(' + esc(s.region) + ')</span>' : ''}: ${s.nSamples} sample${s.nSamples === 1 ? '' : 's'}${s.std ? ' + standard' : ' (no standard)'}${s.blank ? ' + blank' : ''}</div>`).join('');
-    const plain = (p.regionInfo || []).map(g => `<div>${g.label ? '<b>' + esc(g.label) + '</b>: ' : ''}${g.nSamples} sample${g.nSamples === 1 ? '' : 's'} → ${g.sizes.length} batch${g.sizes.length === 1 ? '' : 'es'} (${g.sizes.join(', ')}), ${g.std ? 'each with ' + (g.stds.length > 1 ? 'the standard of its own half (' + g.stds.map(esc).join(', ') + ')' : 'the standard') + (g.blank ? ' and the blank' : '') + ' (wells with the same name and dose are averaged)' : 'no standard'}</div>`).join('');
+    const plain = (p.regionInfo || []).map(g => `<div>${g.label ? '<b>' + esc(g.label) + '</b>: ' : ''}${g.nSamples} sample${g.nSamples === 1 ? '' : 's'} → ${g.sizes.length} batch${g.sizes.length === 1 ? '' : 'es'} (${g.sizes.join(', ')}), ${g.std ? 'each with ' + (g.stds.length > 1 ? 'the standard of its own half (' + g.stds.map(esc).join(', ') + ')' : 'the standard') + (g.blank ? (g.blankSplit ? ' and the blank of its own half' : ' and the blank') : '') + ' (wells with the same name and dose are averaged)' : 'no standard'}</div>`).join('');
     h += `<details ${mapOpen.has(pi) ? 'open' : ''} ontoggle="mapToggle(${pi}, this.open)" style="margin-top:6px"><summary style="cursor:pointer;font-weight:600">${p.num ? 'Plate ' + p.num : 'All plates'} → ${files} · ${p.size}-well · ${p.subs.length} batch${p.subs.length === 1 ? '' : 'es'}${p.errors.length ? ' <span style="color:#c0392b">· problems</span>' : ''}</summary>
       ${p.errors.map(bad).join('')}${p.notes.map(warn).join('')}<div style="margin-top:4px">${plain}</div>
       <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start;margin-top:6px"><div style="flex:1 1 300px;min-width:0">${mapPlateSvg(p)}</div><div style="flex:1 1 200px;line-height:1.7">${legend}<div style="margin-top:4px">Orange outlined = standard, grey = blank, fading colour = dilution, hollow = in the map but not used.</div></div></div></details>`;

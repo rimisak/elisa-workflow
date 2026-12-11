@@ -28,7 +28,8 @@ function grab(name) {
   return appJs.slice(i, k + 1);
 }
 const names = ['BATCH_MAX', 'batchLabel', 'subOrigin', 'NOTE_COLS', 'TEMPLATE_YELLOW', 'MAP_SHEETS', 'MAP_ROWS', 'SUB_LETTERS', 'mapSheetOf', 'mapName', 'parseDose', 'parseWell', 'parsePlateMap', 'MAP_LABEL', 'MAP_LOOKALIKE', 'MAP_STEPS', 'STD_MIN_DOSES', 'padSteps', 'fmtDose',
-  'regionSeries', 'planRegion', 'compileMap', 'pairMapPlates', 'buildSubBlocks', 'isIdentitySub', 'compileFiles',
+  'regionSeries', 'planRegion', 'compileMap', 'pairMapPlates', 'buildSubBlocks', 'subReplicates', 'isIdentitySub', 'compileFiles',
+  'exKey', 'getSeries', 'REP_CV_WARN', 'repStats', 'repMarkers',
   'SUBPLATES', 'subplateOf384', 'split384Text', 'mapAoa', 'mapWorkbook', 'mapBlocksFromNames', 'buildMapFromRecipe', 'MAP_NOTES',
   'detectReader', 'splitReaderLine', 'readerNumber', 'pickDelimiter', 'blockWavelength', 'parseReaderText', 'readerToCanonicalText', 'normalizePlateText', 'parse384Blocks'];
 const api = new Function('XLSX', names.map(grab).join('\n') + `\nreturn {${names.join(',')}};`)(XLSX);
@@ -165,6 +166,31 @@ check(r2a.names[0] === 'blank' && r2a.names[1] === 'DL1' && r2a.names[11] === 's
 check(Math.abs(g4[0][11] - (val(0, 21) + val(0, 23)) / 2) < 1e-4 && Math.abs(g4[5][11] - (val(5, 21) + val(5, 23)) / 2) < 1e-4, 'plate 2: duplicate standard columns are averaged');
 const blankMean = [16, 17, 18, 19, 20, 22].reduce((s, c) => s + val(2, c), 0) / 6;
 check(Math.abs(g4[2][0] - blankMean) < 1e-4, 'plate 2: blank column = mean of the water wells in that row');
+
+// ---- replicates: single readings kept for %CV, one replicate can be left out ----
+{
+  check(!res[0].reps, 'replicates: a batch without averaged wells carries none');
+  const R = r2a.reps;   // plate 2 batch A: standard = columns 22 + 24, blank = six water wells per row
+  check(R && JSON.stringify(R.wells[0][11]) === '["A22","A24"]' && R.wells[0][1] === null, 'replicates: the standard well lists its two source wells, single wells list none');
+  check(Math.abs(R.vals[0][3][11][0] - val(3, 21)) < 1e-12 && Math.abs(R.vals[0][3][11][1] - val(3, 23)) < 1e-12 && R.vals[1][3][11].every(v => v === 0.04), 'replicates: each source well keeps its own 450 and 570 reading');
+  check(R.wells[2][0].length === 6 && R.wells[2][0][0] === 'C17', 'replicates: the blank well lists its six water wells');
+  const st = api.repStats(R, 3, 12, null, false), a = val(3, 21), b = val(3, 23), m = (a + b) / 2, sd = Math.abs(a - b) / Math.SQRT2;
+  check(st.n === 2 && Math.abs(st.mean - m) < 1e-12 && Math.abs(st.cv - sd / m * 100) < 1e-9, `repStats: mean and %CV of two replicates (CV ${st.cv.toFixed(2)} %)`);
+  const sb = api.repStats(R, 3, 12, null, true);
+  check(Math.abs(sb.mean - (m - 0.04)) < 1e-12 && Math.abs(sb.cv - sd / (m - 0.04) * 100) < 1e-9, 'repStats: with background subtraction the CV is of signal − reference');
+  const one = api.repStats(R, 3, 12, new Set(['D24']), true);
+  check(one.n === 1 && one.cv === null && one.items[1].out && Math.abs(one.sig - a) < 1e-12, 'repStats: a left-out replicate drops out of n, mean and CV');
+  const mk = api.repMarkers(4, R, new Set(['4|12|3|D24', '5|12|3|D24', '4|2|0|Z99']), true);
+  check(mk.length === 1 && mk[0] === `4|12|3|ov|${Math.round((Math.round(a * 1e4) / 1e4 - 0.04) * 1e4) / 1e4}|0.04`, 'repMarkers: one override marker for this plate (other plates and stale keys ignored)');
+  check(api.repMarkers(4, R, new Set(['4|12|3|D24', '4|12|3|D22']), false)[0] === '4|12|3', 'repMarkers: leaving every replicate out excludes the well');
+  // getSeries reads the marker: the standard's 4th point becomes the remaining replicate, nothing else moves
+  const grid = Array.from({length: 29}, () => new Array(14).fill(null));
+  for (let i = 0; i < 8; i++) for (let c = 1; c <= 12; c++) grid[9 + i][c] = 0.5;
+  grid[7][12] = 'standard'; grid[7][2] = 'S1';
+  const sr = api.getSeries(grid, 0, new Set(['0|12|3|ov|0.123|0.04', '1|2|0|ov|9|']));
+  check(sr.get('standard')[3] === 0.123 && sr.get('standard')[2] === 0.5 && sr.get('S1')[0] === 0.5, 'getSeries: a replicate marker replaces that well only (and only on its own plate)');
+  check(api.REP_CV_WARN === 20, 'CV warning level is 20 %');
+}
 
 // pairing by order when the files carry no plate number
 const noIds = [{name: 'z.CSV', text: csv384('x'), is384: true}, {name: 'y.CSV', text: csv384('x'), is384: true}];

@@ -656,7 +656,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers, OD values, fit results, dilutions and standard concentrations (no sample names) to Anthropic, with your own key and after you tick the consent box. <b>Convert to a plate map with Claude</b> (offered for a workbook the app cannot read) sends that workbook's text, <i>including sample names</i>, and the plate file names, again with your own key and its own consent box. Both can also run without a key: you copy the prompt yourself and paste the reply back, and the app sends nothing. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.107.0 &nbsp;·&nbsp; 11/12/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.108.0 &nbsp;·&nbsp; 11/12/2026</div>
 
 <script>
 'use strict';
@@ -4086,6 +4086,37 @@ function isHidden(pc, s) {
   return review.hidden.has(pc.plateIndex + '|' + s.name);
 }
 
+// Below-detection band: the OD zone where a reading is below the standard curve's quantifiable window (below lowOD
+// for a sandwich assay, above highOD for a competitive one, where a high OD means little analyte). Drawn as one soft
+// grey band across the chart instead of highlighting each below-range value.
+function belowRangeShadeSvg(pc, S, yd, labelLeft) {
+  const R = pc && pc.std && pc.std.range;
+  if (!R || !R.ok) return '';
+  const comp = !!R.competitive, edge = comp ? R.highOD : R.lowOD;
+  if (!Number.isFinite(edge) || (comp ? edge >= yd.max : edge <= yd.min)) return '';
+  const x0 = CPAD.l, x1 = CHART_W - CPAD.r, yEdge = S.Y(clampTo(edge, yd.min, yd.max));
+  const yA = comp ? CPAD.t : yEdge, yB = comp ? yEdge : CHART_H - CPAD.b, h = yB - yA;
+  if (!(h > 0.5)) return '';
+  const tip = escapeXml(`Below the standard curve's range (OD ${comp ? '≥' : '≤'} ${edge.toFixed(3)}): concentrations read here are reported as "<"`);
+  let g = `<g class="below-shade" pointer-events="none"><rect x="${x0}" y="${yA.toFixed(1)}" width="${x1 - x0}" height="${h.toFixed(1)}" fill="#8e8e93" opacity=".16"/>`;
+  g += `<line x1="${x0}" y1="${yEdge.toFixed(1)}" x2="${x1}" y2="${yEdge.toFixed(1)}" stroke="#8e8e93" stroke-width="1" stroke-dasharray="3 3"/>`;
+  if (h >= 12) g += `<text x="${labelLeft ? x0 + 5 : x1 - 5}" y="${(comp ? yA + 11 : yB - 4).toFixed(1)}" font-size="9" fill="#6c6c70" text-anchor="${labelLeft ? 'start' : 'end'}">below detection range</text>`;
+  g += `<title>${tip}</title></g>`;
+  return g;
+}
+// A sample's concentration is below the standard curve's range (shown by the shaded band, not highlighted per sample).
+function belowRange(pc, s) { const li = s ? limitInfo(pc, s) : null; return !!li && li.limit === '<'; }
+// Category-4 warnings that still get the orange highlight in the charts: everything except a below-range concentration
+// (and the flat "no signal" sample, which is always below range); those are shown by the shaded band.
+function hotWarnNames(pc) {
+  const out = new Set(), fl = plateFlags(pc).samples;
+  for (const s of pc.samples) {
+    const w = fl.get(s.name) || [];
+    if (w.some(x => x.kind === 'range' || (x.kind === 'conc' && !belowRange(pc, s)))) out.add(s.name);
+  }
+  return out;
+}
+
 function renderSampleChart(pc) {
   const xs = [], ys = [];
   for (const s of pc.samples) {
@@ -4095,9 +4126,9 @@ function renderSampleChart(pc) {
   if (!xs.length) { xs.push(1, 10); }
   const xd = logDomain(xs), yd = linDomain(ys);
   const S = makeScales(xd, yd);
-  let body = axisSvg(xd, yd, S, 'Sample dilution factor (log)', 'OD');
+  let body = axisSvg(xd, yd, S, 'Sample dilution factor (log)', 'OD') + belowRangeShadeSvg(pc, S, yd, true);   // label on the left, away from the dilute (low) readings
   let pts = ''; // points are drawn after every line so guide lines never cover them
-  const poor = poorNames(pc), warnNames = catWarnNames(pc);
+  const poor = poorNames(pc), warnNames = hotWarnNames(pc);
   pc.samples.forEach((s, i) => {
     if (isHidden(pc, s)) return;
     const col = sampleColor(i);
@@ -4132,7 +4163,7 @@ function renderStandardChart(pc) {
   if (!xs.length) { xs.push(1, 10); }
   const xd = logDomain(xs), yd = linDomain(ys);
   const S = makeScales(xd, yd);
-  let body = axisSvg(xd, yd, S, 'Concentration (log)', 'OD');
+  let body = axisSvg(xd, yd, S, 'Concentration (log)', 'OD') + belowRangeShadeSvg(pc, S, yd);
   if (pc.std.params) {
     const d = curvePath(pc.std.params, xd, S);
     // A poor or failed standard fit gets the same red glow as poorly fitted sample curves.
@@ -4142,7 +4173,7 @@ function renderStandardChart(pc) {
   let pts = '';
   for (const p of pc.std.points) pts += pointSvg(p, S, '#1c1c1e', 3, `Standard, ${fmtTick(p.x)}`);
   for (const p of donorPts) pts += `<circle cx="${S.X(p.x).toFixed(1)}" cy="${S.Y(p.y).toFixed(1)}" r="3" fill="#fff" stroke="#8e8e93" stroke-width="1.3"><title>Plate ${pc.std.from + 1} standard, ${fmtTick(p.x)} · OD ${p.y.toFixed(3)}</title></circle>`;
-  const warnNames = catWarnNames(pc);
+  const warnNames = hotWarnNames(pc);
   pc.samples.forEach((s, i) => {
     if (isHidden(pc, s)) return;
     if (s.chosenVal == null || s.intersectionX == null || !(s.intersectionX > 0)) return;
@@ -4500,8 +4531,8 @@ function resultsTableHtml(p) {
     if (!name || /^(blank|standard)$/i.test(name)) continue;
     const s = (review.analysis.plateCharts[p] || {samples: []}).samples.find(q => q.name === name);
     cols.push({name, inv: !!s && s.inverted, ed: ec50Rows[p * 14 + c], con: conRows[p * 14 + c], warn: limitWarning(review.analysis.plateCharts[p], s), edw: ed50Warnings(review.analysis.plateCharts[p], s),
-      hiEd: !!s && !warnIgnored(review.analysis.plateCharts[p], s) && ed50Warnings(review.analysis.plateCharts[p], s).some(w => w.kind === 'nosignal' || w.kind === 'range'),
-      hiCon: !!s && !warnIgnored(review.analysis.plateCharts[p], s) && (!!limitInfo(review.analysis.plateCharts[p], s) || ed50Warnings(review.analysis.plateCharts[p], s).some(w => w.kind === 'nosignal'))});
+      hiEd: !!s && !warnIgnored(review.analysis.plateCharts[p], s) && ed50Warnings(review.analysis.plateCharts[p], s).some(w => w.kind === 'range'),   // "no signal" = below range: shown by the grey band, not outlined
+      hiCon: !!s && !warnIgnored(review.analysis.plateCharts[p], s) && !!limitInfo(review.analysis.plateCharts[p], s) && !belowRange(review.analysis.plateCharts[p], s)});
   }
   if (!cols.length) return '';
   const eds = cols.map(x => x.ed), cons = cols.map(x => x.con);
@@ -4627,7 +4658,7 @@ function plateBlockHtml(pc) {
     ${prevBar}
     <div class="plate-charts-row">
       <div class="chart-card"><div class="chart-title">Sample dose–response &amp; ED50<span class="info-i" tabindex="0">i<span class="info-pop"><b>ED50</b> is the dilution factor at which a sample's fitted curve reaches half-way between its top and bottom OD. A lower ED50 means a stronger sample. The dashed vertical line marks it for each sample.</span></span>${nHid && nHid < pc.samples.length ? `<span class="chart-note">Showing ${pc.samples.length - nHid} of ${pc.samples.length} curves</span>` : ''}</div>${renderSampleChart(pc)}<div class="chart-key"><svg width="22" height="8"><line x1="11" y1="0" x2="11" y2="8" stroke="#8e8e93" stroke-width="1.5" stroke-dasharray="2 2"/></svg>Dashed vertical line = ED50 of that sample's fitted curve</div></div>
-      <div class="chart-card"><div class="chart-title">Standard curve &amp; interpolation${pc.std.from != null ? ` (plate ${pc.std.from + 1}'s standard)` : ''}<span class="info-i" tabindex="0">i<span class="info-pop"><b>How the concentration is chosen.</b> For each sample the least-diluted reading inside the standard curve's quantifiable range (OD at or below its 95 % level, or the ceiling OD set in Advanced) is used (higher ODs are too close to saturation). That OD is read off the standard curve and multiplied by the sample's dilution factor at that reading. If every reading is above 1.5, OD 1.49 at the last dilution is assumed. Reported values never fall below 0.01.</span></span></div>${renderStandardChart(pc)}<div class="chart-key"><svg width="22" height="12"><polyline points="1,2 11,2 11,12" fill="none" stroke="#8e8e93" stroke-width="1.5" stroke-dasharray="2 2"/></svg>Dashed line = the reading chosen for that sample (horizontal), read down to its concentration on the standard curve (vertical)</div></div>
+      <div class="chart-card"><div class="chart-title">Standard curve &amp; interpolation${pc.std.from != null ? ` (plate ${pc.std.from + 1}'s standard)` : ''}<span class="info-i" tabindex="0">i<span class="info-pop"><b>How the concentration is chosen.</b> For each sample the least-diluted reading inside the standard curve's quantifiable range (OD at or below its 95 % level, or the ceiling OD set in Advanced) is used (higher ODs are too close to saturation). That OD is read off the standard curve and multiplied by the sample's dilution factor at that reading. If every reading is above 1.5, OD 1.49 at the last dilution is assumed. Reported values never fall below 0.01.</span></span></div>${renderStandardChart(pc)}<div class="chart-key"><svg width="22" height="12"><polyline points="1,2 11,2 11,12" fill="none" stroke="#8e8e93" stroke-width="1.5" stroke-dasharray="2 2"/></svg>Dashed line = the reading chosen for that sample (horizontal), read down to its concentration on the standard curve (vertical)<br><svg width="22" height="10"><rect x="0" y="1" width="22" height="8" fill="#8e8e93" opacity=".16"/><line x1="0" y1="1" x2="22" y2="1" stroke="#8e8e93" stroke-dasharray="3 3"/></svg>Grey band = below the standard curve's detection range (reported as &lt;)</div></div>
     </div>
     ${nextBar}
     <div class="chart-legend legend-below">${legend}</div>

@@ -649,7 +649,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers, OD values, fit results, dilutions and standard concentrations (no sample names) to Anthropic, with your own key and after you tick the consent box. <b>Convert to a plate map with Claude</b> (offered for a workbook the app cannot read) sends that workbook's text, <i>including sample names</i>, and the plate file names, again with your own key and its own consent box. Both can also run without a key: you copy the prompt yourself and paste the reply back, and the app sends nothing. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.102.16 &nbsp;·&nbsp; 11/12/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.102.17 &nbsp;·&nbsp; 11/12/2026</div>
 
 <script>
 'use strict';
@@ -4337,13 +4337,20 @@ function batchThumbHtml(p) {
     const op = (d.role === 0 ? 1 - d.i * 0.095 : d.role === 2 ? .6 : 1 - d.i * 0.07) * (d.mine ? 1 : 0.28);
     svg += `<circle cx="${x}" cy="${y}" r="2.1" fill="${fill}" fill-opacity="${op.toFixed(2)}"${d.role === 1 && d.mine ? ' stroke="#1d1d1f" stroke-width=".5"' : ''}/>`;
   }
-  // a frame around this batch's samples, so it is clear which ones are selected
-  const sm = mine.origin.filter(w => w[2] === 0);
-  if (sm.length) {
-    const r0 = Math.min(...sm.map(w => w[0])), r1 = Math.max(...sm.map(w => w[0])), c0 = Math.min(...sm.map(w => w[1])), c1 = Math.max(...sm.map(w => w[1]));
-    svg += `<rect x="${c0 * cs}" y="${r0 * cs}" width="${(c1 - c0 + 1) * cs}" height="${(r1 - r0 + 1) * cs}" rx="1.5" fill="none" stroke="#1d1d1f" stroke-width="1"/>`;
+  // a frame around this batch's samples; a batch can run across the edge between two blocks (e.g. the end of the top half and the start of
+  // the bottom one), so every contiguous block of wells (same half of the plate, neighbouring columns) gets its own frame
+  const sm = mine.origin.filter(w => w[2] === 0), blocks = [];
+  for (const half of [0, 1]) {
+    const cs0 = [...new Set(sm.filter(w => (w[0] >= 8 ? 1 : 0) === half).map(w => w[1]))].sort((a, b) => a - b);
+    let run = null;
+    for (const c of cs0) { if (run && c === run.c1 + 1) run.c1 = c; else { run = {half, c0: c, c1: c}; blocks.push(run); } }
   }
-  return `<span class="batch-thumb">${svg + '</svg>'}<span>${escapeXml(f.region ? f.region + ' · ' : '')}samples ${escapeXml(f.batch)}</span></span>`;
+  for (const b of blocks) {
+    const rr = sm.filter(w => (w[0] >= 8 ? 1 : 0) === b.half && w[1] >= b.c0 && w[1] <= b.c1).map(w => w[0]), r0 = Math.min(...rr), r1 = Math.max(...rr);
+    svg += `<rect x="${b.c0 * cs}" y="${r0 * cs}" width="${(b.c1 - b.c0 + 1) * cs}" height="${(r1 - r0 + 1) * cs}" rx="1.5" fill="none" stroke="#1d1d1f" stroke-width="1"/>`;
+  }
+  svg += '</svg>';
+  return `<span class="batch-thumb">${svg}<span>${escapeXml(f.region ? f.region + ' · ' : '')}samples ${escapeXml(f.batch)}</span></span>`;
 }
 function plateTilesHtml() {
   const r = review;

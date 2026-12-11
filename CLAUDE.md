@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Working rules for every change
 
-- **Update the footer on every change.** The page footer in `index.html` (`.page-footer`, near the end of the markup) reads `Kasimir Reich · v<version> · <DD/MM/YYYY>`. Set the date to today's date and bump the version in the same edit. Version scheme: `MAJOR.MINOR.PATCH` — patch for fixes and tweaks, minor for new features, major for breaking changes to the workflow or output layout. Current: v1.103.0
+- **Update the footer on every change.** The page footer in `index.html` (`.page-footer`, near the end of the markup) reads `Kasimir Reich · v<version> · <DD/MM/YYYY>`. Set the date to today's date and bump the version in the same edit. Version scheme: `MAJOR.MINOR.PATCH` — patch for fixes and tweaks, minor for new features, major for breaking changes to the workflow or output layout. Current: v1.102.10
 - **Commit after each edit.** When a change is finished, commit it straight away (small, focused commits; message explains the why). Don't let edits pile up uncommitted.
 
 ## What this is
@@ -168,5 +168,3 @@ The notes block at the top of the plate map is laid out for reading (v1.100.1): 
 **Blanks (v1.102.9):** `planRegion` used to read the blank column from the region's first 8 rows only (rows A–H), ignoring blank wells in the bottom half. Now, when both halves (rows A–H / I–P) have blank wells, each sample uses the blank of its own half (batches are built per standard × blank half, like the standards); when only one half has blanks, every blank well of the region is used for all samples. Wells of a blank are averaged per dose step (rank of the row within its half). Tests: "blanks" in `tests/platemap.js`.
 
 **Thumbnail placement (v1.102.10):** the batch thumbnail sits in the review sidebar (`#plateThumb`, under the tile strip in `reviewHeaderHtml`) and follows the current plate (updated where `r.cur` changes, next to the tile highlight), no longer in the plate header.
-
-**Combined plate strip (v1.103.0):** `plateTilesHtml` no longer draws number buttons plus a separate thumbnail. A 96-well plate (no 384 origin in `review.thumbs`) is a small 8×12 plate picture button (`.ptile.ptile96`, plate number overlaid, state colour from `state(p)`); the batches cut from one 384-well plate (same `src`+`mapPlate`) are drawn together on one large 24×16 plate (`.bigplate`), each batch's sample wells a selectable `<g class="bsel" data-goto>` with its number at the centre, standard/blank wells shared in the background. The existing `data-goto` click handler and the `.cur` highlight (`setCurrent`) work for both. `batchThumbHtml`/`#plateThumb` are gone.

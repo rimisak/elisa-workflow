@@ -648,7 +648,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers, OD values, fit results, dilutions and standard concentrations (no sample names) to Anthropic, with your own key and after you tick the consent box. <b>Convert to a plate map with Claude</b> (offered for a workbook the app cannot read) sends that workbook's text, <i>including sample names</i>, and the plate file names, again with your own key and its own consent box. Both can also run without a key: you copy the prompt yourself and paste the reply back, and the app sends nothing. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.102.7 &nbsp;·&nbsp; 11/12/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.102.8 &nbsp;·&nbsp; 11/12/2026</div>
 
 <script>
 'use strict';
@@ -4300,12 +4300,12 @@ function plateBlockHtml(pc) {
 function batchThumbHtml(p) {
   const r = review, f = r.files && r.files[p];
   if (!f || !f.batch) return '';
-  const mine = csvFiles.find(c => c.name === f.name);
-  if (!mine || !mine.origin) return '';
+  const mine = r.thumbs && r.thumbs[p];
+  if (!mine) return '';
   const size = mine.size === 384 ? 384 : 96, R = size === 384 ? 16 : 8, C = size === 384 ? 24 : 12, cs = 5;
   const own = new Map(mine.origin.map(([rr, cc, role]) => [rr + ',' + cc, role]));
   const others = new Set();
-  csvFiles.filter(c => c.src === mine.src && c.mapPlate === mine.mapPlate && c !== mine && c.origin).forEach(c => c.origin.forEach(([rr, cc]) => others.add(rr + ',' + cc)));
+  r.thumbs.forEach(c => { if (c && c !== mine && c.src === mine.src && c.mapPlate === mine.mapPlate) c.origin.forEach(([rr, cc]) => others.add(rr + ',' + cc)); });
   let svg = `<svg viewBox="0 0 ${C * cs} ${R * cs}" role="img" aria-label="Where this batch sits on the ${size}-well plate">`;
   for (let rr = 0; rr < R; rr++) for (let cc = 0; cc < C; cc++) {
     const k = rr + ',' + cc, role = own.get(k), x = cc * cs + cs / 2, y = rr * cs + cs / 2;
@@ -5443,6 +5443,8 @@ async function runProcessing(saved, autoAI) {
     log('Parsing CSV files...', 'info');
     prog.set(1, 'Parsing files…');
     const files = csvFiles.map(f => ({name: f.name, sig: textSig(f.text), ...(f.batch !== undefined ? {src: f.src, batch: f.batch, region: f.region || ''} : {})}));
+    // where each batch came from on its 384-well plate: kept with this run, so it survives a new plate map being loaded afterwards
+    const thumbs = csvFiles.map(f => f.origin ? {origin: f.origin, size: f.size, src: f.src, mapPlate: f.mapPlate} : null);
     const csvArrays = csvFiles.map(f => parseCsvText(f.text));
     const numPlates = csvArrays.length;
     log(`  ${numPlates} plate(s) parsed.`);
@@ -5510,7 +5512,7 @@ async function runProcessing(saved, autoAI) {
     review = {grid, numPlates, meta, outputName,
               excl: new Set(saved && saved.excl || []), inv: new Set(saved && saved.inv || []), plateFit: {...(saved && saved.plateFit || {})}, plateAdvOpen: new Set(), ignored: new Set(saved && saved.ignored || []), warnIgnored: new Set(saved && saved.warnIgnored || []), odLimits: saved && saved.odLimits && (Number.isFinite(saved.odLimits.floor) || Number.isFinite(saved.odLimits.ceiling)) ? saved.odLimits : (meta.odLimits || {}), suggested: new Set(), sugImpact: new Map(), hidden: new Set(saved && saved.hidden || []),
               accepted: new Set(saved && saved.accepted || []), analysis: null, cache: new Map(),
-              files, aiReasons: new Map(Object.entries(saved && saved.aiReasons || {})), aiNotes: new Map(Object.entries(saved && saved.aiNotes || {}).map(([i, v]) => [+i, v])),
+              files, thumbs, aiReasons: new Map(Object.entries(saved && saved.aiReasons || {})), aiNotes: new Map(Object.entries(saved && saved.aiNotes || {}).map(([i, v]) => [+i, v])),
               aiFlags: new Map(Object.entries(saved && saved.aiFlags || {}).map(([i, v]) => [+i, v])), aiRun: saved && saved.aiRun || null, aiAcc: new Set(Object.keys(saved && saved.aiAcc || {}).map(Number)),
               aiDone: new Set(Object.keys(saved && saved.aiDone || {}).map(Number)),
               aiReports: new Map(Object.entries(saved && saved.aiReports || {}).map(([i, v]) => [+i, v])),

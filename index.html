@@ -1049,8 +1049,8 @@ async function readPlateFiles(files, force) {
   lastPlateFiles = files;
   const gen = ++plateLoadGen, cm = getMapState(), sig = mapSig(), pending = [];
   let any384 = false;
-  const results = [], problems = [], sources = [];
-  let metaFile = null;
+  const results = [], problems = [], sources = [], failed = [], layouts = [];
+  let metaFile = null, embeddedMap = null;
   for (const f of files) {
     try {
       let text;
@@ -1058,12 +1058,17 @@ async function readPlateFiles(files, force) {
         const bytes = new Uint8Array(await f.arrayBuffer());
         if (hasSessionSheet(bytes)) { await restoreFromWorkbook(bytes); return; }
         if (XLSX.read(bytes, { type: 'array', bookSheets: true }).SheetNames.includes('Names')) { metaFile = f; continue; }
-        text = workbookToText(bytes);
+        const wb = XLSX.read(bytes, { type: 'array' }), split = splitCombinedWorkbook(wb);
+        if (split && !split.dataSheets.length) { metaFile = f; continue; }   // a plate map dropped on the plate zone
+        if (split && !metaBytes && !embeddedMap) embeddedMap = {bytes: split.mapBytes, name: f.name.replace(/\.xlsx?$/i, '') + ' (plate map).xlsx'};
+        text = split ? split.dataSheets.map(n => XLSX.utils.sheet_to_csv(wb.Sheets[n], { FS: ',' })).join('\n') : workbookToText(bytes);
+        if (split && !parse384Blocks(text).blocks.length && !parseReaderText(text, f.name).blocks.length) { metaFile = f; continue; }   // only notes beside the map
+        if (!split && !metaBytes && workbookHasLayout(wb)) layouts.push({name: f.name, bytes});
       } else text = await f.text();
       sources.push({name: f.name, text});   // kept so a changed plate map can cut the plates again after a reload
       const is384 = force === undefined ? parse384Blocks(text).blocks.length > 0 : force;
       if (cm) {   // a plate map decides how the plates are cut: done below, once every file is known
-        if (!is384 && /(^|[,;\t])12[,;\t]13[,;\t]14[,;\t]/m.test(text)) throw new Error('this looks like a 384-well plate: switch on "384-well plates" under the file zone');
+        if (!is384) normalizePlateText(text, f.name);   // throws, with the reason, when the file holds no plate
         if (is384) any384 = true;
         pending.push({name: f.name, text, is384});
         continue;
@@ -1082,6 +1087,7 @@ async function readPlateFiles(files, force) {
       results.push({ name: f.name, text: n.text, reader: n.reader, warnings: n.warnings });
     } catch (err) {
       problems.push(`${f.name}: ${err.message}`);
+      failed.push(f);
     }
   }
   const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
@@ -1093,8 +1099,11 @@ async function readPlateFiles(files, force) {
   }
   if (cm) results.forEach(r => { r.cutSig = sig; });
   if (gen !== plateLoadGen) return;
-  if (problems.length) uiAlert('Could not read:\n' + problems.join('\n'));
+  if (failed.length) adaptOffer(failed, files.filter(f => !failed.includes(f)), problems);
+  else if (problems.length) uiAlert('Could not read:\n' + problems.join('\n'));
+  if (embeddedMap && !metaBytes) { loadMetaBytes(embeddedMap.bytes, embeddedMap.name); return; }   // cuts the plates again with it
   if (metaFile) loadMetaFile(metaFile);
+  if (!failed.length && layouts.length) layoutOffer(layouts[0]);
   if (!results.length) return;
   document.getElementById('plate384Chk').checked = any384;
   csvFiles = cm ? results : results.sort(byName);
@@ -1716,6 +1725,7 @@ const READER_PATTERNS = [
   ['SpectraMax / SoftMax Pro', /SoftMax|SpectraMax|##BLOCKS|Molecular Devices|~End/i]
 ];
 function detectReader(text) {
+  if (/^(Imported from )?adapted by Claude/i.test(text)) return 'adapted by Claude';
   if (/Raw Data \(/.test(text)) return 'BMG LABTECH';
   for (const [name, re] of READER_PATTERNS) if (re.test(text)) return name;
   return 'Generic plate matrix';
@@ -1735,6 +1745,9 @@ function pickDelimiter(lines) {
   const t = count('\t'), s = count(';'), c = count(',');
   if (t > c && t > s) return '\t';
   if (s > c) return ';';
+  // Semicolon files with decimal commas can hold more commas than semicolons: ';' when it is on (nearly) every line with a comma.
+  const lines_ = ch => lines.filter(l => l.includes(ch)).length;
+  if (s > 0 && lines_(';') >= 0.8 * lines_(',')) return ';';
   return ',';
 }
 
@@ -1775,11 +1788,11 @@ function parseReaderText(text, fileName) {
       if (letter && letter.toUpperCase() !== 'ABCDEFGH'[r]) break;
       const vals = cells.slice(k, k + 12).map(v => readerNumber(v, decComma));
       while (vals.length < 12) vals.push(null);
-      if (vals.filter(v => v !== null).length < 4) break;
+      if (vals.filter(v => v !== null).length < (letter ? 0 : 4)) break;   // a labelled row may have gaps (wells left empty or deleted by hand)
       rows.push(vals);
       tails.push(cells[k + 12]);
     }
-    if (rows.length !== 8) continue;
+    if (rows.length !== 8 || rows.flat().filter(v => v !== null).length < 12) continue;
     let wl = blockWavelength(lines, prevEnd, i, delim);
     // BioTek-style trailing wavelength column repeated on every data row.
     if (wl === null && tails.every(t => t === tails[0] && /^\d{3}$/.test(t || '') && +t >= 300 && +t <= 900)) wl = +tails[0];
@@ -1787,6 +1800,7 @@ function parseReaderText(text, fileName) {
     prevEnd = i + 9;
     i += 8;
   }
+  if (!blocks.length) { const wl = parseWellList(lines, delim, decComma); if (wl && wl.size === 96) blocks.push(...wl.blocks); }
   // "Wavelengths: 450, 570" list when the blocks carry no label of their own.
   const listLine = lines.map(l => l.match(/wavelengths?\b[^\d]*((?:\d{3}\s*[,;/ \t]*)+)/i))
     .find(m => m && (m[1].match(/\d{3}/g) || []).length >= 2);
@@ -1833,15 +1847,70 @@ function readerToCanonicalText(parsed) {
 
 // Entry point: BMG files pass through untouched; anything else is converted. Throws when no plate is found.
 function normalizePlateText(text, fileName) {
-  if (/(^|[,;\t])12[,;\t]13[,;\t]14[,;\t]/m.test(text))
-    throw new Error('this looks like a 384-well plate: switch on "384-well plates" under the file zone');
   if (/Raw Data \(/.test(text) && /^\s*,1,2,3,4,5,6,7,8,9,10,11,12/m.test(text))
-    return { text, reader: 'BMG LABTECH', warnings: [], wavelengths: [] };
+    return { text, reader: detectReader(text), warnings: [], wavelengths: [] };
   const parsed = parseReaderText(text, fileName);
-  if (!parsed.blocks.length)
-    throw new Error('no 96-well plate data found (expected a header row 1…12 followed by rows A–H)');
+  if (!parsed.blocks.length) throw new Error(plateReadProblem(text));
   const r = readerToCanonicalText(parsed);
   return { text: r.text, reader: parsed.reader, warnings: r.warnings, wavelengths: r.wavelengths };
+}
+// BMG "well list" (table view): one row "Well Row" (A, A, …), one "Well Col" (1, 2, …), optionally "Content", then one row
+// per read ("Raw Data (450)", …), every well in its own column. Also read when the list runs down the sheet (the labels as
+// column headers). → {size: 96 | 384, blocks: [{wl, rows}]} or null.
+function parseWellList(lines, delim, decComma) {
+  const grid = lines.map(l => splitReaderLine(l, delim));
+  const isLab = (c, re) => re.test(String(c || '').trim());
+  const ROW = /^well\s*row$/i, COL = /^well\s*col(umn)?$/i, READ = /raw data|\(\d{3}\b|\b\d{3}\s*nm\b|^(od|abs(orbance)?)\b/i;
+  const build = (wells, reads) => {   // wells: [{r, c}], reads: [{label, vals}]
+    const ok = wells.filter(w => w);
+    if (ok.length < 12 || !reads.length) return null;
+    const size = ok.some(w => w.r > 7 || w.c > 11) ? 384 : 96, nr = size === 384 ? 16 : 8, nc = size === 384 ? 24 : 12;
+    const blocks = reads.map(rd => {
+      const rows = Array.from({length: nr}, () => Array(nc).fill(null));
+      wells.forEach((w, k) => { if (w && w.r < nr && w.c < nc) rows[w.r][w.c] = readerNumber(rd.vals[k], decComma); });
+      const m = rd.label.match(/\((\d{3})\b/) || rd.label.match(/\b(\d{3})\s*nm\b/i);
+      return {wl: m && +m[1] >= 300 && +m[1] <= 900 ? +m[1] : null, rows};
+    }).filter(b => b.rows.some(r => r.some(v => v !== null)));
+    return blocks.length ? {size, blocks} : null;
+  };
+  const well = (r, c) => { const ri = 'ABCDEFGHIJKLMNOP'.indexOf(String(r || '').trim().toUpperCase()), ci = parseInt(c, 10) - 1;
+    return ri >= 0 && ci >= 0 && ci < 24 ? {r: ri, c: ci} : null; };
+  for (let i = 0; i < grid.length; i++) {
+    const k = grid[i].findIndex(c => isLab(c, ROW));
+    if (k < 0) continue;
+    // Across: the next labelled row is "Well Col", then reads in the same columns.
+    const ci = grid.findIndex((g, j) => j > i && j <= i + 3 && isLab(g[k], COL));
+    if (ci > 0) {
+      const wells = grid[i].slice(k + 1).map((r, x) => well(r, grid[ci][k + 1 + x]));
+      const reads = [];
+      for (let j = ci + 1; j < grid.length && j <= ci + 12; j++) {
+        const lab = String(grid[j][k] || '').trim();
+        if (READ.test(lab) && !/^content/i.test(lab)) reads.push({label: lab, vals: grid[j].slice(k + 1)});
+        else if (lab && !/^content|^well/i.test(lab) && reads.length) break;
+      }
+      const res = build(wells, reads);
+      if (res) return res;
+    }
+    // Down: "Well Row" and "Well Col" are column headers, the reads are the columns labelled with a wavelength.
+    const kc = grid[i].findIndex(c => isLab(c, COL));
+    if (kc >= 0) {
+      const cols = grid[i].map((c, x) => ({x, label: String(c || '').trim()})).filter(h => READ.test(h.label));
+      const body = grid.slice(i + 1).filter(g => well(g[k], g[kc]));
+      const res = build(body.map(g => well(g[k], g[kc])), cols.map(h => ({label: h.label, vals: body.map(g => g[h.x])})));
+      if (res) return res;
+    }
+  }
+  return null;
+}
+// Why no plate was found in a file, in words a user can act on.
+function plateReadProblem(text) {
+  const lines = text.replace(/\r\n?/g, '\n').split('\n'), delim = pickDelimiter(lines);
+  const seq = n => lines.some(l => { const c = splitReaderLine(l, delim); for (let s = 0; s + n <= c.length; s++) if (c.slice(s, s + n).every((v, j) => v === String(j + 1))) return true; return false; });
+  const what = 'the app looks for a header row 1…12 (or 1…24) with rows A–H (A–P) of readings below it, or a BMG well list (Well Row / Well Col / Raw Data)';
+  if (seq(24)) return `a 384-well header (columns 1–24) was found, but not 16 rows A–P of readings under it; ${what}`;
+  if (seq(12)) return `a column header 1…12 was found, but not 8 rows A–H of readings under it; ${what}`;
+  if (/well\s*row/i.test(text)) return `a well list was found, but no readings in it; ${what}`;
+  return `no plate readings found: ${what}`;
 }
 // ─── 384-WELL PLATES ──────────────────────────────────────────────────────────
 // A 384-well plate (rows A–P, columns 1–24) holds four 96-well subplates, pipetted into every other
@@ -1873,14 +1942,15 @@ function parse384Blocks(text) {
       if (letter && letter.toUpperCase() !== 'ABCDEFGHIJKLMNOP'[r]) break;
       const vals = cells.slice(k, k + 24).map(v => readerNumber(v, decComma));
       while (vals.length < 24) vals.push(null);
-      if (vals.filter(v => v !== null).length < 8) break;
+      if (vals.filter(v => v !== null).length < (letter ? 0 : 8)) break;   // a labelled row may have gaps (or be unused)
       rows.push(vals);
     }
-    if (rows.length !== 16) continue;
+    if (rows.length !== 16 || rows.flat().filter(v => v !== null).length < 24) continue;
     blocks.push({ wl: blockWavelength(lines, prevEnd, i, delim), rows });
     prevEnd = i + 17;
     i += 16;
   }
+  if (!blocks.length) { const wl = parseWellList(lines, delim, decComma); if (wl && wl.size === 384) blocks.push(...wl.blocks); }
   return { lines, blocks };
 }
 
@@ -1888,7 +1958,7 @@ function parse384Blocks(text) {
 function split384Text(text, fileName) {
   const { lines, blocks } = parse384Blocks(text);
   if (!blocks.length)
-    throw new Error('no 384-well plate data found (expected a header row 1…24 followed by rows A–P)');
+    throw new Error(plateReadProblem(text));
   const base = String(fileName || '').replace(/\.[^.]+$/, '');
   const reader = detectReader(text);
   return SUBPLATES.map((letter, s) => {
@@ -2445,7 +2515,8 @@ function mapBlocksFromNames(names, files, is384, seriesST, seriesSA) {
 // the doses run down the rows from first_row ("down": the first row is the highest concentration / lowest dilution) or up.
 function buildMapFromRecipe(wb, rc) {
   const errors = [];
-  const num8 = (a, what) => { if (!Array.isArray(a) || a.length !== 8 || a.some(v => !(+v > 0))) { errors.push(`${what}: 8 positive numbers expected`); return null; } return a.map(Number); };
+  // 8 doses, 0 for a position without a series point (a sample well there stays empty, a standard there is its zero calibrator)
+  const num8 = (a, what) => { if (!Array.isArray(a) || a.length !== 8 || a.some(v => !(+v >= 0)) || !a.some(v => +v > 0)) { errors.push(`${what}: 8 numbers (0 or more) expected`); return null; } return a.map(Number); };
   const std = num8(rc.standard_doses, 'standard doses'), smp = num8(rc.sample_doses, 'sample doses');
   const blocks = [];
   const text = (ws, addr) => { const c = ws && ws[addr]; return c ? String(c.w !== undefined ? c.w : c.v).replace(/\s+/g, ' ').trim() : ''; };
@@ -2470,11 +2541,19 @@ function buildMapFromRecipe(wb, rc) {
       const cols = Array.from({length: n}, (_, k) => c0 + k);
       if (cols[n - 1] > 24) { errors.push(`${tag}: the names run past plate column 24`); return; }
       const up = String(rg.direction).toLowerCase() === 'up';
+      const filled = lists.map(l => l.filter(Boolean).length), most = Math.max(...filled);
+      const sparse = lists.map((l, li) => lists.length > 1 && filled[li] > 0 && filled[li] * 2 < most);
       const cells = Array.from({length: 8}, (_, i) => Array.from({length: n}, (_, k) => {
-        const raw = lists.map(l => l[k] || '').filter(Boolean).join(' ').replace(/@/g, '-');
-        if (!raw) return '';
+        // A sparse range is a label written once above several columns (a subject id): its empty cells repeat the value to
+        // their left, where a full range names a series. A standard or blank keeps its own name, without such a label.
+        const own = lists.filter((l, li) => !sparse[li]).map(l => l[k] || '').filter(Boolean);
+        if (!own.length) return '';
+        const sb = own.find(t => { const m = mapName(t); return m === 'standard' || m.startsWith('blank'); });
+        const raw = (sb || lists.map((l, li) => { if (!sparse[li]) return l[k] || ''; for (let x = k; x >= 0; x--) if (l[x]) return l[x]; return ''; })
+          .filter(Boolean).join(' ')).replace(/@/g, '-');
         const nm = mapName(raw), d = i2 => up ? 7 - i2 : i2;
         if (nm === 'blank') return 'blank';
+        if (nm !== 'standard' && smp && !smp[d(i)]) return '';
         return nm === 'standard' ? `standard@${fmtDose(std ? std[d(i)] : 0)}` : `${nm}@${fmtDose(smp ? smp[d(i)] : 0)}`;
       }));
       blocks.push({title: `Plate ${p.number}${rg.label ? ' ' + rg.label : ''}`, hint: ri === 0 ? (p.file_name || '') : '', cols, rowOff: r0, cells});
@@ -2532,9 +2611,11 @@ const CONV_SCHEMA = {
 };
 const CONV_SYSTEM = `You convert a lab's ELISA metadata spreadsheet into a recipe for an analysis tool. The tool analyses plates of up to 24 columns by 16 rows (a 384-well plate read as two halves, rows A-H "top" and rows I-P "bottom", or a 96-well plate with only rows A-H). Every plate column holds one dilution series of 8 wells down the rows (one sample, the standard, or a blank such as water or buffer).
 
-You get a dump of the workbook (each non-empty cell as ADDRESS=text, per sheet) and the plate files that will be paired with it. Find, for every plate and every half, where the NAME of each plate column is written (a row of cells, or a column of cells, one per plate column, e.g. a table whose rows are plate columns 1-24). Names may be spread over several ranges (for example a mouse id in one column and a date in the next); list every range, the tool joins them with a space. Standards ("Standard", "Std") and blanks ("water", "blank", "buffer") are recognised from their text, so include their cells too. Give the top and the bottom half of a plate separate regions when they have their own standard.
+You get a dump of the workbook (each non-empty cell as ADDRESS=text, per sheet) and the plate files that will be paired with it. Find, for every plate and every half, where the NAME of each plate column is written (a row of cells, or a column of cells, one per plate column, e.g. a table whose rows are plate columns 1-24). Names may be spread over several ranges (for example a mouse id in one column and a date in the next); list every range, the tool joins them with a space. A label written only once above several columns (e.g. a subject id "301" above ten time points) can be given as a range over all those columns: in such a sparse range an empty cell repeats the value to its left. Standards and blanks keep their own name. Standards ("Standard", "Std") and blanks ("water", "blank", "buffer") are recognised from their text, so include their cells too. Give the top and the bottom half of a plate separate regions when they have their own standard.
 
 Return: unit (the standard's concentration unit, e.g. "ng/mL", default "ng/mL"); standard_doses = the 8 standard concentrations from the highest (first well down the plate) to the lowest, sample_doses = the 8 sample dilution factors from the lowest dilution (e.g. 50) to the highest (e.g. 1:50 then 3-fold gives 50,150,450,...). Read them from the workbook if given there (dilution tables, notes), otherwise set feasible to false. Each plate has regions (label such as "top" / "bottom", sheet name, first_row = plate row letter where the 8-point series starts (A for the top half, I for the bottom half of a 384 plate), direction "down" if the first well is the highest standard concentration / lowest sample dilution, else "up", first_column = plate column of the first range cell (1 normally), name_ranges as A1 ranges like "B4:B27" (one column or one row each, same length)). Number plates 1.. in the order of their plate files when you can tell, otherwise in workbook order, and set file_name to the plate file that belongs to it when the workbook says so (else "").
+
+The workbook may also hold the plate readings (numbers in a plate grid) and a reader's well list with generic labels such as "Sample X1" or "Standard S1": those are not names; use the labels the lab wrote (often a row of names above the readings, and doses in the columns where the row letters would be). A position without a sample (for example a last row left for the blank) gets dose 0.
 
 If the workbook is not an ELISA plate layout, or key information (doses, which cells are names) is missing or ambiguous, set feasible to false and explain in one or two sentences what is missing. Never invent names or doses. Keep explanation short and plain.`;
 function convDump(wb, maxChars) {
@@ -2560,9 +2641,9 @@ function convFiles() {
   const names = [...new Set(csvFiles.map(f => f.src || f.name.replace(/ · Subplate [A-Z]$/, '')))];
   return {names, is384: document.getElementById('plate384Chk').checked || csvFiles.some(f => f.raw384 || f.src || / · Subplate [A-Z]$/.test(f.name))};
 }
-function convOffer(bytes, name, reason) {
-  aiConv = {bytes, name, reason, consent: false, busy: false, msg: null, result: null, ctrl: null};
-  aiState.convert = true; aiState.progressOnly = false;
+function convOffer(bytes, name, reason, withReadings) {   // withReadings: a plate file holding the layout too
+  aiConv = {bytes, name, reason, withReadings: !!withReadings, consent: false, busy: false, msg: null, result: null, ctrl: null};
+  aiState.adapt = false; aiState.convert = true; aiState.progressOnly = false;
   aiOpenDialog(true);
 }
 function convClose() {
@@ -2582,9 +2663,9 @@ function convHtml() {
       <div class="adv-note">Check the preview against your own sheet before you use it: Claude read the layout, the names were copied from the cells.</div>`;
   } else {
     const f = convFiles();
-    body = `<div class="adv-note">${esc(c.name)} cannot be used as it is: ${esc(c.reason)}. Claude can read its layout and build a plate map file from it (you can download the result and reuse it).</div>
+    body = `<div class="adv-note">${c.withReadings ? `${esc(c.name)} holds the plate layout next to the plate readings.` : `${esc(c.name)} cannot be used as it is: ${esc(c.reason)}.`} Claude can read its layout and build a plate map file from it (you can download the result and reuse it).</div>
       ${aiSettingsHtml(!s.key.trim() && !c.manualOpen, 'data-aiset')}
-      <label class="ai-check"><input type="checkbox" data-aifield="convConsent" ${c.consent ? 'checked' : ''}> I agree that the <b>text of this workbook, including sample names and dates</b>, and the plate file names (${f.names.length} file${f.names.length === 1 ? '' : 's'}) are sent to Anthropic with my own API key. Plate readings are not sent.</label>
+      <label class="ai-check"><input type="checkbox" data-aifield="convConsent" ${c.consent ? 'checked' : ''}> I agree that the <b>text of this workbook, including ${c.withReadings ? 'the plate readings in it, ' : ''}sample names and dates</b>, and the plate file names (${f.names.length} file${f.names.length === 1 ? '' : 's'}) are sent to Anthropic with my own API key.${c.withReadings ? '' : ' Plate readings are not sent.'}</label>
       <div class="adv-note">Price with ${esc(aiModel().label.replace(/ \(.*\)$/, ''))}: roughly a few cents, billed to your API key.</div>
       <div class="adv-btns"><button class="btn btn-sm" data-ai="convGo" ${c.busy || !c.consent || !s.key.trim() ? 'disabled' : ''}>${c.busy ? 'Asking Claude…' : 'Convert with Claude'}</button></div>
       <details class="ai-set" ${c.manualOpen || !s.key.trim() ? 'open' : ''}><summary>No API key? Copy &amp; paste instead</summary>
@@ -2646,6 +2727,244 @@ function convUse() {
   const c = aiConv; if (!c || !c.result) return;
   const r = c.result; convClose();
   loadMetaBytes(r.bytes, r.name);
+}
+
+// ─── PLATE FILES THAT ALSO HOLD A LAYOUT ──────────────────────────────────────────────────────────────────────
+// A workbook dropped as a plate file may carry the app's own "Plate map" sheet next to the readings: it is split, the map
+// sheet becomes the plate map (when none is loaded) and the other sheets are read as plate data. null when there is no
+// usable map sheet.
+function splitCombinedWorkbook(wb) {
+  const sn = mapSheetOf(wb);
+  if (!sn) return null;
+  let pm; try { pm = parsePlateMap(wb); } catch (e) { pm = null; }
+  if (!pm || !pm.plates.length) return null;
+  const nb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(nb, wb.Sheets[sn], sn);
+  return {mapBytes: mapBytes(nb), dataSheets: wb.SheetNames.filter(n => n !== sn && wb.Sheets[n] && wb.Sheets[n]['!ref'])};
+}
+// Does a plate workbook also hold a lab's own layout (a "standard" / "blank" / "water" label written by hand)? The
+// reader's well-list ids ("Standard S1", "Blank B", "Sample X1") do not count.
+function workbookHasLayout(wb) {
+  for (const sn of wb.SheetNames) {
+    const ws = wb.Sheets[sn]; if (!ws || !ws['!ref']) continue;
+    const rng = XLSX.utils.decode_range(ws['!ref']);
+    for (let r = rng.s.r; r <= Math.min(rng.e.r, 200); r++)
+      for (let c = rng.s.c; c <= Math.min(rng.e.c, 60); c++) {
+        const x = ws[XLSX.utils.encode_cell({r, c})];
+        if (!x || typeof x.v !== 'string') continue;
+        const t = x.v.trim();
+        if (/^(standard|std|blank|water|buffer)\b/i.test(t) && !/^(standard|blank|sample|control)\s+[A-Z]\d*$/i.test(t)) return true;
+      }
+  }
+  return false;
+}
+const layoutAsked = new Set();   // files whose layout was already offered for conversion in this visit
+async function layoutOffer(l) {
+  if (metaBytes || layoutAsked.has(l.name)) return;
+  layoutAsked.add(l.name);
+  const ok = await uiConfirm(`${l.name} was read as plate data, and it seems to hold the plate layout too (sample names, doses or a standard written next to the readings). The app takes the layout from a separate plate map.\n\nClaude can turn the layout in this file into a plate map (with your own API key, or by copy & paste into a Claude chat; the workbook's text, readings and sample names included, would go to Anthropic). Do you want that?`, 'Convert the layout with Claude');
+  if (ok) convOffer(l.bytes, l.name, 'it is a plate file that also holds the plate layout', true);
+}
+
+// ─── AI ADAPTATION OF AN UNREADABLE PLATE FILE ────────────────────────────────────────────────────────────────
+// A plate file the readers cannot parse (an unknown reader, a hand-edited sheet) can be handed to Claude, which answers
+// with a recipe only: per plate, the sheet and A1 range of each read's 8×12 or 16×24 grid of readings. The readings are
+// copied from the real cells here (adaptBuild) and written as an ordinary plate file, which goes through the normal
+// reading path (and is cut by the loaded plate map like any other file). When Claude says the file also holds the plate
+// layout, that part is handed to the plate-map conversion above (convOffer), so a combined file ends up as both.
+let aiAdapt = null;
+const ADAPT_SCHEMA = {
+  type: 'object',
+  properties: {files: {type: 'array', items: {type: 'object', properties: {
+    file_name: {type: 'string'}, feasible: {type: 'boolean'}, explanation: {type: 'string'},
+    plates: {type: 'array', items: {type: 'object', properties: {
+      name: {type: 'string'}, wells: {type: 'string', enum: ['96', '384']},
+      reads: {type: 'array', items: {type: 'object', properties: {wavelength: {type: 'integer'}, sheet: {type: 'string'}, range: {type: 'string'}},
+        required: ['wavelength', 'sheet', 'range'], additionalProperties: false}}},
+      required: ['name', 'wells', 'reads'], additionalProperties: false}},
+    layout: {type: 'object', properties: {present: {type: 'boolean'}, description: {type: 'string'}}, required: ['present', 'description'], additionalProperties: false}},
+    required: ['file_name', 'feasible', 'explanation', 'plates', 'layout'], additionalProperties: false}}},
+  required: ['files'], additionalProperties: false
+};
+const ADAPT_SYSTEM = `You help an ELISA analysis tool read plate-reader files it could not parse. For every plate in a file the tool needs the grid of absorbance readings: 8 rows x 12 columns for a 96-well plate (rows A-H, columns 1-12) or 16 x 24 for a 384-well plate (rows A-P, columns 1-24), once per wavelength read (usually 450 nm, often also a reference read such as 570 or 620 nm).
+
+You get a dump of each file (every non-empty cell as ADDRESS=text, per sheet; a CSV file is one sheet called "data"). For each file and each plate in it, give the sheet and the A1 range of each read's grid: exactly 8x12 or 16x24 cells, the top-left cell being well A1, readings only (no row letters, column numbers or labels). Rows or columns the lab relabelled (doses written in place of the row letters, sample names above the columns, a header row that is not 1..12 / 1..24) are fine: give the range of the readings. Empty cells inside the grid are fine. If the same readings appear twice (a plate grid and a well list), prefer the grid, unless cells were deleted from it and the list is complete; a well list cannot be given as a range, so then use the grid and say so in the explanation. Prefer raw reads over calculated ones (blank-corrected values, concentrations, fitted values). wavelength = the read's wavelength in nm (0 when unknown). wells = "96" or "384". name = a short plate name (the plate id in the file, else "1", "2", ...).
+
+Some files also hold the plate layout (sample names, dilutions or standard concentrations written next to or above the readings, or on another sheet). Then set layout.present to true and say in one sentence where it is; the tool converts it separately. A reader's own well-list labels such as "Sample X1" or "Standard S1" are not a lab layout.
+
+If a file holds no plate readings, or they cannot be located unambiguously, set feasible to false for that file and explain in one or two plain sentences. Never invent readings. Return one entry per file, in the order given, with the same file_name. Keep explanations short and plain.`;
+// A plate file as a workbook (CSV / text: one sheet "data", every cell as text).
+function fileWorkbook(bytes, text) {
+  if (bytes) return XLSX.read(bytes, {type: 'array'});
+  const lines = String(text || '').replace(/\r\n?/g, '\n').split('\n'), delim = pickDelimiter(lines);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(lines.map(l => splitReaderLine(l, delim))), 'data');
+  return wb;
+}
+// A cell as a reading (number or text with a decimal point / comma); null when empty or not a number ("OVER", "*").
+function cellReading(x) {
+  if (!x || x.v === undefined || x.v === null) return null;
+  if (typeof x.v === 'number') return isFinite(x.v) ? x.v : null;
+  const t = String(x.v).trim().replace(/^(-?\d+),(\d+)$/, '$1.$2');
+  if (t === '') return null;
+  const n = Number(t);
+  return isNaN(n) ? null : n;
+}
+// A 384-well plate as text the 384 reader takes (header 1…24, rows A–P, one block per read).
+function adapt384Text(name, blocks) {
+  const L = 'ABCDEFGHIJKLMNOP', out = ['Adapted by Claude in the ELISA Workflow App', '', `ID1: ${name.replace(/[,;\t]/g, ' ')},`, 'Absorbance', ''];
+  blocks.forEach((b, j) => {
+    out.push(`${j + 1}. Raw Data (${b.wl || 'read'} ${j + 1})`, '', ',' + Array.from({length: 24}, (_, c) => c + 1).join(',') + ',');
+    b.rows.forEach((r, i) => out.push(L[i] + ',' + r.map(v => v === null ? '' : v).join(',')));
+    out.push('');
+  });
+  return out.join('\r\n') + '\r\n';
+}
+// Claude's answer for one file → plate files (text), reading the real cells. {plates: [{name, text, size, wl, count}], errors}
+function adaptBuild(wb, fileName, fr) {
+  const errors = [], plates = [], list = fr.plates || [];
+  const base = fileName.replace(/\.[^.]+$/, '');
+  list.forEach((pl, k) => {
+    const size = String(pl.wells) === '384' ? 384 : 96, nr = size === 384 ? 16 : 8, nc = size === 384 ? 24 : 12;
+    const tag = `plate ${pl.name || k + 1}`, blocks = [];
+    for (const rd of pl.reads || []) {
+      const ws = wb.Sheets[rd.sheet] || (wb.SheetNames.length === 1 ? wb.Sheets[wb.SheetNames[0]] : null);
+      if (!ws) { errors.push(`${tag}: sheet "${rd.sheet}" not found`); continue; }
+      let rng;
+      try { rng = XLSX.utils.decode_range(String(rd.range || '').replace(/\$/g, '').replace(/^.*!/, '')); } catch (e) { rng = null; }
+      if (!rng || rng.s.r < 0 || rng.s.c < 0) { errors.push(`${tag}: "${rd.range}" is not a cell range`); continue; }
+      const h = rng.e.r - rng.s.r + 1, w = rng.e.c - rng.s.c + 1;
+      if (h !== nr || w !== nc) { errors.push(`${tag}: ${rd.range} is ${h} × ${w} cells, a ${size}-well plate needs ${nr} × ${nc}`); continue; }
+      const rows = Array.from({length: nr}, (_, r) => Array.from({length: nc}, (_, c) => cellReading(ws[XLSX.utils.encode_cell({r: rng.s.r + r, c: rng.s.c + c})])));
+      const n = rows.flat().filter(v => v !== null).length;
+      if (n < nc) { errors.push(`${tag}: ${rd.range} holds only ${n} readings`); continue; }
+      blocks.push({wl: +rd.wavelength >= 300 && +rd.wavelength <= 900 ? +rd.wavelength : null, rows, n});
+    }
+    if (!blocks.length) { if (!(pl.reads || []).length) errors.push(`${tag}: no reads given`); return; }
+    if (blocks.length > 2) errors.push(`${tag}: ${blocks.length} reads given, only the first two are used`);
+    const use = blocks.slice(0, 2);
+    if (use.length === 2 && use[0].wl && use[1].wl && use[0].wl > use[1].wl) use.reverse();   // signal first, reference second
+    const pname = list.length > 1 ? `${base} · ${pl.name || k + 1}` : base;
+    const text = size === 384 ? adapt384Text(pname, use) : readerToCanonicalText({reader: 'adapted by Claude', plateName: pname.replace(/[,;\t]/g, ' '), blocks: use}).text;
+    const back = size === 384 ? parse384Blocks(text).blocks.length : parseReaderText(text, pname).blocks.length;
+    if (back !== use.length) { errors.push(`${tag}: the adapted plate could not be read back`); return; }
+    plates.push({name: `${pname}.csv`, text, size, wl: use.map(b => b.wl), count: use[0].n});
+  });
+  return {plates, errors};
+}
+async function adaptOffer(failed, rest, problems) {
+  const one = failed.length === 1;
+  const ok = await uiConfirm(`Could not read:\n${problems.join('\n')}\n\nClaude can look at ${one ? 'this file' : 'these files'}, find the plate readings and write ${one ? 'it' : 'them'} as plate files the app reads. A plate layout in the same file can then be turned into a plate map. This uses your own API key, or copy & paste into a Claude chat; the content of the file${one ? '' : 's'} would go to Anthropic. Do you want that?`, 'Adapt with Claude');
+  if (!ok) return;
+  const files = [];
+  for (const f of failed) {
+    try {
+      const isX = /\.xlsx?$/i.test(f.name) && f.arrayBuffer;
+      const bytes = isX ? new Uint8Array(await f.arrayBuffer()) : null, text = isX ? null : await f.text();
+      files.push({name: f.name, bytes, text, wb: fileWorkbook(bytes, text)});
+    } catch (e) { /* not even a workbook: nothing Claude could read */ }
+  }
+  if (!files.length) { uiAlert('These files could not be opened at all, so there is nothing Claude could read.'); return; }
+  aiAdapt = {files, rest, consent: false, busy: false, msg: null, result: null, ctrl: null};
+  aiState.convert = false; aiState.adapt = true; aiState.progressOnly = false;
+  aiOpenDialog(true);
+}
+function adaptUserText(a) {
+  const cap = Math.max(20000, Math.floor(120000 / a.files.length));
+  return `A plate map is ${metaBytes ? 'already loaded' : 'not loaded yet'}.\n\n` + a.files.map(f => `### file "${f.name}"\n${convDump(f.wb, cap)}`).join('\n\n');
+}
+function adaptHtml() {
+  const a = aiAdapt, esc = escapeXml, s = aiState;
+  if (!a) return '';
+  const msg = a.msg ? `<div class="ai-msg ${a.msg.kind}">${esc(a.msg.text)}</div>` : '';
+  const names = a.files.map(f => f.name).join(', ');
+  let body;
+  if (a.result) {
+    const lay = a.result.files.filter(f => f.layout);
+    body = a.result.files.map(f => `<div class="ai-prop"><b>${esc(f.name)}</b>${f.explanation ? ' — ' + esc(f.explanation) : ''}
+        ${f.plates.length ? `<ul>${f.plates.map(p => `<li>${esc(p.name)}: ${p.size}-well plate, ${p.wl.map(w => w ? w + ' nm' : 'read').join(' + ')}, ${p.count} readings</li>`).join('')}</ul>` : ''}
+        ${f.errors.length ? `<div class="adv-note" style="color:#c0392b">${esc(f.errors.slice(0, 4).join('; '))}</div>` : ''}
+        ${f.layout ? `<div class="adv-note">Plate layout found: ${esc(f.layout.description || '')}</div>` : ''}</div>`).join('')
+      + `<div class="adv-btns"><button class="btn btn-sm" data-ai="adaptUse">Use the adapted plate${a.result.files.flatMap(f => f.plates).length === 1 ? '' : 's'}</button>
+        <button class="btn btn-secondary btn-sm" data-ai="adaptDownload">Download as CSV</button></div>
+      <div class="adv-note">Claude only said where the readings are; they were copied from the cells. Check the curves in the review.${lay.length ? (metaBytes ? ' A plate map is already loaded, so the layout in the file is not used.' : ' After you use the plates, the layout can be turned into a plate map in a second step.') : ''}</div>`;
+  } else {
+    body = `<div class="adv-note">${esc(names)} could not be read. Claude can find the plate readings in ${a.files.length === 1 ? 'it' : 'them'} and write ${a.files.length === 1 ? 'it' : 'them'} as plate files the app reads (you can download the result and reuse it).</div>
+      ${aiSettingsHtml(!s.key.trim() && !a.manualOpen, 'data-aiset')}
+      <label class="ai-check"><input type="checkbox" data-aifield="adaptConsent" ${a.consent ? 'checked' : ''}> I agree that the <b>content of ${a.files.length === 1 ? 'this file' : 'these files'}</b> (plate readings and any sample names, dates or notes in ${a.files.length === 1 ? 'it' : 'them'}) is sent to Anthropic with my own API key.</label>
+      <div class="adv-note">Price with ${esc(aiModel().label.replace(/ \(.*\)$/, ''))}: roughly a few cents, billed to your API key.</div>
+      <div class="adv-btns"><button class="btn btn-sm" data-ai="adaptGo" ${a.busy || !a.consent || !s.key.trim() ? 'disabled' : ''}>${a.busy ? 'Asking Claude…' : 'Adapt with Claude'}</button></div>
+      <details class="ai-set" ${a.manualOpen || !s.key.trim() ? 'open' : ''}><summary>No API key? Copy &amp; paste instead</summary>
+        <div class="adv-note">The app sends nothing: copy the prompt (it contains the file content), paste it into any Claude chat, and paste the JSON reply back.</div>
+        <div class="adv-btns"><button class="btn btn-secondary btn-sm" data-ai="adaptCopy">Copy prompt</button></div>
+        ${a.copyFailed ? `<textarea readonly rows="6" style="width:100%;font-size:12px">${esc(a.prompt)}</textarea>` : ''}
+        ${a.prompt ? `<label>Claude's reply <textarea data-aifield="adaptAnswer" rows="6" style="width:100%;font-size:12px" placeholder="Paste the JSON reply here">${esc(a.text || '')}</textarea></label><div class="adv-btns"><button class="btn btn-sm" data-ai="adaptApply">Apply pasted answer</button></div>` : ''}
+      </details>`;
+  }
+  return `<div class="ai-head"><b>Adapt plate files with Claude</b><button class="btn btn-secondary btn-sm" data-ai="adaptClose">Close</button></div><div class="ai-body">${body}${msg}</div>`;
+}
+function adaptHandle(a, ans) {
+  a.manualOpen = false;
+  const list = Array.isArray(ans && ans.files) ? ans.files : [];
+  const files = a.files.map((it, i) => {
+    const fr = list.find(x => x && x.file_name === it.name) || list[i];
+    const layout = fr && fr.layout && fr.layout.present ? fr.layout : null;
+    if (!fr) return {name: it.name, plates: [], errors: ['Claude gave no answer for this file'], layout: null};
+    if (!fr.feasible) return {name: it.name, plates: [], errors: [fr.explanation || 'Claude could not find the readings'], layout};
+    const res = adaptBuild(it.wb, it.name, fr);
+    return {name: it.name, plates: res.plates, errors: res.errors, explanation: fr.explanation, layout};
+  });
+  if (!files.some(f => f.plates.length)) {
+    a.result = null;
+    a.msg = {text: 'No plate could be adapted. ' + files.map(f => `${f.name}: ${f.errors.slice(0, 2).join('; ')}`).join(' · '), kind: 'err'};
+    return;
+  }
+  a.result = {files}; a.msg = null;
+}
+async function adaptRun() {
+  const a = aiAdapt; if (!a || a.busy) return;
+  a.busy = true; a.msg = {text: 'Asking Claude to find the readings…', kind: 'info'}; a.ctrl = new AbortController(); aiRefresh();
+  try {
+    const data = await aiCall({model: aiState.model, max_tokens: 8000, system: ADAPT_SYSTEM, messages: [{role: 'user', content: adaptUserText(a)}],
+      output_config: {effort: 'medium', format: {type: 'json_schema', schema: ADAPT_SCHEMA}}}, true, a.ctrl.signal);
+    if (data.stop_reason === 'refusal') throw new Error('Claude declined this request.');
+    const tb = (data.content || []).find(b => b.type === 'text');
+    let ans; try { ans = JSON.parse(tb.text); } catch (e) { throw new Error('Claude\'s answer could not be read. Try again or use another model.'); }
+    adaptHandle(a, ans);
+  } catch (e) { if (e.name !== 'AbortError') a.msg = {text: e.message, kind: 'err'}; }
+  finally { a.busy = false; a.ctrl = null; aiRefresh(); }
+}
+async function adaptCopy() {
+  const a = aiAdapt; if (!a) return;
+  a.prompt = manualPrompt(ADAPT_SYSTEM, ADAPT_SCHEMA, adaptUserText(a));
+  const ok = await copyText(a.prompt);
+  a.manualOpen = true; a.copyFailed = !ok;
+  a.msg = {text: ok ? `The prompt is on your clipboard (${Math.round(a.prompt.length / 1000)} k characters). Paste it into a Claude chat, then paste the reply below.` : 'Your browser did not allow copying: select the prompt in the box below and copy it by hand.', kind: ok ? 'ok' : 'err'};
+  aiRefresh();
+}
+function adaptApplyPasted() {
+  const a = aiAdapt; if (!a) return;
+  try {
+    const ans = parseAnswerJson(a.text);
+    if (!Array.isArray(ans.files)) throw new Error('The answer has no "files" list. Is it the reply to this prompt?');
+    adaptHandle(a, ans);
+  } catch (e) { a.msg = {text: e.message, kind: 'err'}; }
+  aiRefresh();
+}
+function adaptDownload() {
+  const a = aiAdapt; if (!a || !a.result) return;
+  a.result.files.flatMap(f => f.plates).forEach(p => downloadData(p.text, p.name));
+}
+// The adapted plates replace the unreadable files (the others of the same drop are read again with them); a layout Claude
+// found in a file goes on to the plate-map conversion when no plate map is loaded yet.
+function adaptUse() {
+  const a = aiAdapt; if (!a || !a.result) return;
+  const adapted = a.result.files.flatMap(f => f.plates.map(p => ({name: p.name, text: async () => p.text})));
+  const lay = metaBytes ? null : a.result.files.find(f => f.layout);
+  const src = lay && a.files.find(it => it.name === lay.name), rest = a.rest;
+  aiOpenDialog(false);
+  loadCSVFiles([...rest, ...adapted]);
+  if (src) convOffer(src.bytes || mapBytes(src.wb), src.name.replace(/\.[^.]+$/, '') + '.xlsx', 'it is a plate file that also holds the plate layout', true);
 }
 
 function downloadPlateMap() {
@@ -6716,12 +7035,13 @@ function aiSyncOpenButton() {
   bt.textContent = aiOpenLabel(); bt.classList.toggle('done', aiAllDone());
 }
 function aiRefresh() {
-  const el = document.getElementById('reviewAI'); if (el && aiState.open) el.innerHTML = aiState.convert ? convHtml() : aiState.progressOnly ? aiProgressHtml() : aiCardHtml();
+  const el = document.getElementById('reviewAI'); if (el && aiState.open) el.innerHTML = aiState.adapt ? adaptHtml() : aiState.convert ? convHtml() : aiState.progressOnly ? aiProgressHtml() : aiCardHtml();
   aiSyncOpenButton();
   if (document.getElementById('autoAiChk').checked) autoAiRender();
 }
 function aiOpenDialog(open, progressOnly) {
   if (!open && aiState.convert) { aiState.convert = false; if (aiConv) { if (aiConv.ctrl) aiConv.ctrl.abort(); aiConv = null; } }
+  if (!open && aiState.adapt) { aiState.adapt = false; if (aiAdapt) { if (aiAdapt.ctrl) aiAdapt.ctrl.abort(); aiAdapt = null; } }
   aiState.open = open;
   // Reopened while the automatic run is still going, the dialog shows its progress again.
   if (open) aiState.progressOnly = !!progressOnly || !!(aiState.bulk && aiState.progressOnly);
@@ -6821,6 +7141,12 @@ document.addEventListener('click', e => {
     case 'manAll': aiManAll(); break;
     case 'manRest': if (aiState.manual) aiManPrep(aiState.manual.plates, 'Remaining plates. '); break;
     case 'convGo': convRun(); break;
+    case 'adaptGo': adaptRun(); break;
+    case 'adaptCopy': adaptCopy(); break;
+    case 'adaptApply': adaptApplyPasted(); break;
+    case 'adaptUse': adaptUse(); break;
+    case 'adaptDownload': adaptDownload(); break;
+    case 'adaptClose': aiOpenDialog(false); break;
     case 'convCopy': convCopy(); break;
     case 'convApply': convApplyPasted(); break;
     case 'convUse': convUse(); break;
@@ -6856,6 +7182,8 @@ document.addEventListener('change', e => {
   else if (k === 'manAnswer') aiState.manualText = f.value;
   else if (k === 'convAnswer') { if (aiConv) aiConv.text = f.value; }
   else if (k === 'convConsent') { if (aiConv) aiConv.consent = f.checked; }
+  else if (k === 'adaptAnswer') { if (aiAdapt) aiAdapt.text = f.value; }
+  else if (k === 'adaptConsent') { if (aiAdapt) aiAdapt.consent = f.checked; }
   else if (k === 'skipAccepted') aiState.skipAccepted = f.checked;
   else if (k === 'model') aiState.model = f.value;
   else if (k === 'thorough') aiState.thorough = f.checked;
@@ -6864,8 +7192,8 @@ document.addEventListener('change', e => {
     else localStorage.removeItem(AI_KEY_STORE);
   } catch (err) {}
   if (f.closest('#autoAiPanel')) return updateProcessBtn();
-  if (k === 'manAnswer' || k === 'convAnswer') return;
-  if (k === 'model' || k === 'consent' || k === 'convConsent' || k === 'key') aiRefresh(); else aiSyncButtons();
+  if (k === 'manAnswer' || k === 'convAnswer' || k === 'adaptAnswer') return;
+  if (k === 'model' || k === 'consent' || k === 'convConsent' || k === 'adaptConsent' || k === 'key') aiRefresh(); else aiSyncButtons();
   if (k === 'key') updateProcessBtn();
 });
 

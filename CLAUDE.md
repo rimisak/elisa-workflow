@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Working rules for every change
 
-- **Update the footer on every change.** The page footer in `index.html` (`.page-footer`, near the end of the markup) reads `Kasimir Reich · v<version> · <DD/MM/YYYY>`. Set the date to today's date and bump the version in the same edit. Version scheme: `MAJOR.MINOR.PATCH` — patch for fixes and tweaks, minor for new features, major for breaking changes to the workflow or output layout. Current: v1.102.14
+- **Update the footer on every change.** The page footer in `index.html` (`.page-footer`, near the end of the markup) reads `Kasimir Reich · v<version> · <DD/MM/YYYY>`. Set the date to today's date and bump the version in the same edit. Version scheme: `MAJOR.MINOR.PATCH` — patch for fixes and tweaks, minor for new features, major for breaking changes to the workflow or output layout. Current: v1.102.15
 - **Commit after each edit.** When a change is finished, commit it straight away (small, focused commits; message explains the why). Don't let edits pile up uncommitted.
 
 ## What this is
@@ -172,3 +172,5 @@ The notes block at the top of the plate map is laid out for reading (v1.100.1): 
 **Thumbnail colours (v1.102.11):** `batchThumbHtml` uses the plate map preview's colours (`SUB_COLORS[sub]`, fading with the dose step, standard orange with a dark outline, blank grey); the batch itself is drawn in full colour, the other batches of the same source plate faintly in their own colours. `review.thumbs[p]` carries `sub`.
 
 **Thumbnail position (v1.102.14):** `#plateThumb` is rendered inside the tile strip, right after the `.pgroup` (source plate · region) holding the current plate (`plateTilesHtml`), and `setCurrent` moves it to the new plate's group.
+
+**Blanks, revised (v1.102.15):** blanks follow the standards' rule. All wells named `blank` (or water/buffer…) are one blank, averaged per dose step and used for every sample. Differently named blanks (`blank top`, `blank bottom`; `mapName`) are separate series, each sample using the one in its own half (error when ambiguous); batches are then built per standard × blank. This replaces the v1.102.9 rule that split by half automatically.

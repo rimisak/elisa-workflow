@@ -31,7 +31,7 @@ const names = ['BATCH_MAX', 'batchLabel', 'subOrigin', 'NOTE_COLS', 'TEMPLATE_YE
   'SINGLE_MAX_REPS', 'regionSeries', 'planRegion', 'compileMap', 'pairMapPlates', 'buildSubBlocks', 'subReplicates', 'isIdentitySub', 'compileFiles',
   'exKey', 'getSeries', 'REP_CV_WARN', 'repStats', 'repMarkers',
   'SUBPLATES', 'subplateOf384', 'split384Text', 'mapAoa', 'mapWorkbook', 'mapBlocksFromNames', 'buildMapFromRecipe', 'MAP_NOTES',
-  'parseCsvText', 'detectReader', 'splitReaderLine', 'readerNumber', 'pickDelimiter', 'blockWavelength', 'parseReaderText', 'readerToCanonicalText', 'normalizePlateText', 'parse384Blocks'];
+  'parseCsvText', 'detectReader', 'splitReaderLine', 'readerNumber', 'pickDelimiter', 'blockWavelength', 'parseReaderText', 'readerToCanonicalText', 'normalizePlateText', 'parse384Blocks', 'parseWellList', 'plateReadProblem', 'READER_PATTERNS', 'fileWorkbook', 'cellReading', 'adapt384Text', 'adaptBuild', 'splitCombinedWorkbook', 'mapBytes'];
 const api = new Function('XLSX', names.map(grab).join('\n') + `\nreturn {${names.join(',')}};`)(XLSX);
 
 let failed = 0;
@@ -286,6 +286,58 @@ const rt = (n384) => {
   const five = [['Plate 1'], ...Array.from({length: 8}, (_, i) => ['ABCDEFGH'[i], `Standard@${S2[i]}`, i < 5 ? 'Z' : ''])];
   const cf = api.compileMap(api.parsePlateMap(bookOf(five))), fs0 = cf.plates[0].subs[0], zi = fs0.names.indexOf('Z');
   check(cf.errors.length === 0 && fs0.cols[zi].filter(Boolean).length === 5, 'more than 4 undosed wells stay a dilution series in reading order');
+}
+
+// ── reader files that are not a plain matrix ──
+{
+  const R = 'ABCDEFGHIJKLMNOP', od = (r, c) => +(0.1 + r * 0.05 + c * 0.01).toFixed(3);
+  // BMG well list across (Well Row / Well Col / Content / Raw Data), after a hand-edited matrix without a 1…24 header.
+  const wells = []; for (let r = 0; r < 16; r++) for (let c = 0; c < 24; c++) wells.push([R[r], c + 1]);
+  const list = ['User: USER', 'Raw Data (450)', ',301,,,,,,,,,,302', ...Array.from({length: 16}, (_, r) => `${r < 8 ? 100 * 4 ** r : R[r]},` + Array.from({length: 24}, (_, c) => od(r, c)).join(',')), '',
+    'Well Row,' + wells.map(w => w[0]).join(','), 'Well Col,' + wells.map(w => w[1]).join(','), 'Content,' + wells.map((w, k) => 'Sample X' + (k + 1)).join(','),
+    'Raw Data (450),' + wells.map(w => od(R.indexOf(w[0]), w[1] - 1)).join(',')].join('\n');
+  const b = api.parse384Blocks(list).blocks;
+  check(b.length === 1 && b[0].wl === 450 && b[0].rows[15][23] === od(15, 23) && b[0].rows[3][7] === od(3, 7), 'a 384-well BMG well list is read (wavelength from the label)');
+  check(api.split384Text(list, 'x.csv').length === 4, 'the well list is cut into four subplates');
+  // The same list running down the sheet, 96 wells, two reads.
+  const w96 = wells.filter(w => R.indexOf(w[0]) < 8 && w[1] <= 12);
+  const down = ['Well Row,Well Col,Content,Raw Data (450),Raw Data (570)', ...w96.map(w => `${w[0]},${w[1]},S,${od(R.indexOf(w[0]), w[1] - 1)},0.05`)].join('\n');
+  const n = api.normalizePlateText(down, 'd.csv'), g = api.parseCsvText(n.text);
+  check(g[9][1] === od(0, 0) && g[16][12] === od(7, 11) && g[21][1] === 0.05, 'a 96-well well list running down the sheet is read with both reads');
+  // A labelled matrix row with only a few wells left (others deleted by hand) still counts.
+  const gaps = [',1,2,3,4,5,6,7,8,9,10,11,12', ...R.slice(0, 8).split('').map((l, r) => l + ',' + Array.from({length: 12}, (_, c) => r === 2 && c > 1 ? '' : od(r, c)).join(','))].join('\n');
+  check(api.parseReaderText(gaps, 'g.csv').blocks.length === 1, 'a labelled row with gaps keeps the block');
+  let msg = ''; try { api.normalizePlateText('a,b\n,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24\nA,x', 'h.csv'); } catch (e) { msg = e.message; }
+  check(/384-well header/.test(msg) && !/switch on/.test(msg), 'an unreadable 384 file says what is missing: ' + msg.slice(0, 60));
+}
+
+// ── Claude's recipes: adapting an unreadable plate file, labels written once above several columns ──
+{
+  const R = 'ABCDEFGHIJKLMNOP', aoa = [['my plate'], ['', ...Array.from({length: 24}, (_, c) => 'S' + (c + 1))]];
+  for (let r = 0; r < 16; r++) aoa.push([100 * 2 ** r, ...Array.from({length: 24}, (_, c) => r === 3 && c === 5 ? 'OVER' : +(0.1 + r * 0.01 + c * 0.001).toFixed(4))]);
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), 'Sheet1');
+  const res = api.adaptBuild(wb, 'odd.xlsx', {plates: [{name: '1', wells: '384', reads: [{wavelength: 450, sheet: 'Sheet1', range: 'B3:Y18'}]}]});
+  const back = res.plates[0] && api.parse384Blocks(res.plates[0].text).blocks[0];
+  check(res.errors.length === 0 && back && back.wl === 450 && back.rows[15][23] === 0.273 && back.rows[3][5] === null, 'an adapted 384 plate reads back (text cells become gaps)');
+  const bad = api.adaptBuild(wb, 'odd.xlsx', {plates: [{name: '1', wells: '96', reads: [{wavelength: 450, sheet: 'Sheet1', range: 'B3:Y18'}]}]});
+  check(!bad.plates.length && /16 × 24 cells, a 96-well plate needs 8 × 12/.test(bad.errors[0]), 'a range of the wrong size is refused: ' + bad.errors[0]);
+  const csv = api.fileWorkbook(null, 'x;y\n' + R.slice(0, 8).split('').map((l, r) => Array.from({length: 12}, (_, c) => (0.2 + r * 0.1 + c * 0.01).toFixed(2).replace('.', ',')).join(';')).join('\n'));
+  const r96 = api.adaptBuild(csv, 'semi.csv', {plates: [{name: 'p', wells: '96', reads: [{wavelength: 450, sheet: 'data', range: 'A2:L9'}]}]});
+  check(r96.plates.length === 1 && api.parseReaderText(r96.plates[0].text, 'x').blocks[0].rows[7][11] === 1.01, 'a semicolon CSV with decimal commas is adapted as a 96-well plate');
+  // A workbook with the app's own plate map sheet beside the readings is split.
+  const comb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(comb, XLSX.utils.aoa_to_sheet([[''], ['', ...Array.from({length: 12}, (_, c) => c + 1)], ...R.slice(0, 8).split('').map((l, r) => [l, ...Array.from({length: 12}, (_, c) => 0.1 + r * 0.1)])]), 'Data');
+  XLSX.utils.book_append_sheet(comb, XLSX.utils.aoa_to_sheet([['Plate 1'], ['', ...Array.from({length: 12}, (_, c) => c + 1)], ...R.slice(0, 8).split('').map((l, r) => [l, ...Array.from({length: 12}, (_, c) => c === 11 ? `standard@${1000 / 2 ** r}` : `s${c}@${50 * 3 ** r}`)])]), 'Plate map');
+  const sp = api.splitCombinedWorkbook(comb);
+  check(sp && sp.dataSheets.join() === 'Data' && XLSX.read(sp.mapBytes, {type: 'array'}).SheetNames.join() === 'Plate map', 'a plate file with a "Plate map" sheet is split into data and map');
+  // Recipe with a subject label written once above several columns.
+  const lay = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(lay, XLSX.utils.aoa_to_sheet([['', '301', '', '', '302', '', ''], ['', 'day 1', 'day 2', 'day 3', 'day 1', 'day 2', 'Standard']]), 'L');
+  const mr = api.buildMapFromRecipe(lay, {unit: 'ng/mL', standard_doses: [800, 400, 200, 100, 50, 25, 12.5, 0], sample_doses: [100, 400, 1600, 6400, 25600, 102400, 409600, 0],
+    plates: [{number: 1, file_name: '', regions: [{label: '', sheet: 'L', first_row: 'A', direction: 'down', first_column: 1, name_ranges: ['B1:G1', 'B2:G2']}]}]});
+  const row0 = mr.blocks[0].cells[0], row7 = mr.blocks[0].cells[7];
+  check(mr.errors.length === 0 && row0.join('|') === '301 day 1@100|301 day 2@100|301 day 3@100|302 day 1@100|302 day 2@100|standard@800', 'a label written once fills the columns to its right; the standard keeps its name: ' + row0.join('|'));
+  check(row7.slice(0, 5).every(v => v === '') && row7[5] === 'standard@0', 'dose 0 leaves a sample well empty and makes the standard\'s zero calibrator');
 }
 
 console.log(failed ? `\n${failed} check(s) FAILED` : '\nall checks passed');

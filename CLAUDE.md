@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Working rules for every change
 
-- **Update the footer on every change.** The page footer in `index.html` (`.page-footer`, near the end of the markup) reads `Kasimir Reich · v<version> · <DD/MM/YYYY>`. Set the date to today's date and bump the version in the same edit. Version scheme: `MAJOR.MINOR.PATCH` — patch for fixes and tweaks, minor for new features, major for breaking changes to the workflow or output layout. Current: v1.111.1
+- **Update the footer on every change.** The page footer in `index.html` (`.page-footer`, near the end of the markup) reads `Kasimir Reich · v<version> · <DD/MM/YYYY>`. Set the date to today's date and bump the version in the same edit. Version scheme: `MAJOR.MINOR.PATCH` — patch for fixes and tweaks, minor for new features, major for breaking changes to the workflow or output layout. Current: v1.112.0
 - **Commit after each edit.** When a change is finished, commit it straight away (small, focused commits; message explains the why). Don't let edits pile up uncommitted.
 
 ## What this is
@@ -16,6 +16,12 @@ The app font is Jost (SIL OFL), embedded as base64 woff2 `@font-face` rules (`Jo
 Two runtime dependencies, inlined in `<script>` tags at the top of `index.html` (minified; no network needed, so the file works offline and can be downloaded and opened on its own — there is no service worker, manifest or `vendor/` folder):
 - `xlsx-js-style` — read/write XLSX with cell styling.
 - `jszip` — used to post-process the written XLSX (see conditional formatting below).
+
+## Visual design (v1.112.0)
+
+The look is drawn from the assay itself. Colour tokens live in one `:root` rule at the top of the main `<style>` block; use `var(--…)` in CSS and the same hex values in JS-built SVG (presentation attributes don't take `var()` reliably). Roles: `--tmb` substrate blue = actions, focus, current plate; `--stop` stop-solution yellow = finished (step markers, the end of the progress bar, the logo wells); `--flag`/`--flag-line`/`--flag-wash` = flagged plates and suggested outliers; `--ok*` = accepted; `--bad*` = errors and poor fits; `--rep` = replicate warnings; `--ink`, `--ink-2`, `--muted` (≥4.5:1 on white and on `--bench`), `--line`, `--line-soft`, `--bench` (page background). Cards use a 1 px `--line-soft` border, not a drop shadow. Card labels are sentence case (no uppercase labels).
+- **Step markers are wells** (`.sec-num`): `setBadge` copies the badge class onto the section as `data-state`, and the marker is drawn empty (idle), blue (busy), yellow (done) or red (err). Outside the review the open sections hang off a rail (`body:not(.rv-lock) .sec-body` left border).
+- **Sample curve colours** (`SAMPLE_PALETTE`, 12) contain no orange, yellow or grey, because those mean flagged, finished and excluded / out of range. Plate-map batch colours are `SUB_COLORS`.
 
 ## Running / developing
 

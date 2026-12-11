@@ -649,7 +649,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers, OD values, fit results, dilutions and standard concentrations (no sample names) to Anthropic, with your own key and after you tick the consent box. <b>Convert to a plate map with Claude</b> (offered for a workbook the app cannot read) sends that workbook's text, <i>including sample names</i>, and the plate file names, again with your own key and its own consent box. Both can also run without a key: you copy the prompt yourself and paste the reply back, and the app sends nothing. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.102.18 &nbsp;·&nbsp; 11/12/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.103.0 &nbsp;·&nbsp; 11/12/2026</div>
 
 <script>
 'use strict';
@@ -5920,68 +5920,156 @@ const manualPrompt = (system, schema, user) => system + '\n\n---\nReply with ONE
 async function copyText(text) {
   try { await navigator.clipboard.writeText(text); return true; } catch (e) { return false; }
 }
+// One prompt for many plates: the same rules as for one plate, the plates side by side, one entry per plate in the answer.
+const AI_BATCH_NOTE = `
+
+SEVERAL PLATES: DATA.plates lists several plates. Each has its own plate number ("plate"), series, software suggestions and poor_fit_curves; sample names such as S1 belong to their own plate only. Review every plate on its own by the rules above and return exactly one entry per plate in "plates", with the same plate number, in the order given. Do not skip a plate, also not a clean one. Write compact JSON without indentation, so the answer stays short.`;
+const AI_BATCH_SCHEMA = {type: 'object', properties: {plates: {type: 'array', items: {type: 'object', properties: {plate: {type: 'integer'}, ...AI_SCHEMA.properties}, required: ['plate', ...AI_SCHEMA.required], additionalProperties: false}}}, required: ['plates'], additionalProperties: false};
+// A reply cut off at the chat's length limit (or several replies pasted one after another) is no valid JSON as a whole:
+// take every complete object out of each "plates": [ … ] list.
+function salvagePlateObjects(text) {
+  const t = String(text || ''), out = [];
+  for (let at = t.indexOf('"plates"'); at >= 0; at = t.indexOf('"plates"', at + 8)) {
+    let k = t.indexOf('[', at);
+    if (k < 0) break;
+    if (!/^\s*:\s*$/.test(t.slice(at + 8, k))) continue;
+    for (k++; k < t.length; k++) {
+      while (k < t.length && /[\s,]/.test(t[k])) k++;
+      if (t[k] !== '{') break;
+      let depth = 0, str = false, end = -1;
+      for (let j = k; j < t.length; j++) {
+        const ch = t[j];
+        if (str) { if (ch === '\\') j++; else if (ch === '"') str = false; continue; }
+        if (ch === '"') str = true;
+        else if (ch === '{') depth++;
+        else if (ch === '}' && --depth === 0) { end = j; break; }
+      }
+      if (end < 0) break;   // cut off inside this plate
+      try { out.push(JSON.parse(t.slice(k, end + 1))); } catch (e) {}
+      k = end;
+    }
+  }
+  return out;
+}
+// Check a pasted answer against the plates of the prompt (1-based numbers). Returns the usable entries, the plates
+// without an answer and a list of problems in plain words; nothing is applied here.
+function aiBatchParse(text, expected) {
+  const want = new Set(expected), problems = [];
+  let list, whole = null, cut = false;
+  try { whole = parseAnswerJson(text); } catch (e) { whole = null; }
+  if (whole && Array.isArray(whole.plates)) list = whole.plates;
+  else if (Array.isArray(whole)) list = whole;
+  else if (whole && whole.decision != null) {
+    if (expected.length !== 1 && whole.plate == null) throw new Error('The answer covers one plate without a plate number, but the prompt held ' + expected.length + ' plates. Paste the reply to the prompt for all plates.');
+    list = [{plate: whole.plate != null ? whole.plate : expected[0], ...whole}];
+  } else {
+    list = salvagePlateObjects(text); cut = true;
+    if (!list.length) {
+      if (whole) throw new Error('The answer has no "plates" list. Is it the reply to this prompt?');
+      parseAnswerJson(text);   // throws the plain-language JSON error
+      throw new Error('No plate answers found in the pasted text.');
+    }
+  }
+  const entries = [], seen = new Set(), okInt = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
+  list.forEach((e, i) => {
+    if (!e || typeof e !== 'object') { problems.push(`entry ${i + 1} is not a plate answer`); return; }
+    const n = Number(e.plate);
+    if (!Number.isInteger(n)) { problems.push(`entry ${i + 1} has no plate number`); return; }
+    if (!want.has(n)) { problems.push(`plate ${n} was not in the prompt`); return; }
+    if (seen.has(n)) { problems.push(`plate ${n} was answered twice (the first answer is used)`); return; }
+    const bad = !['accept', 'needs_human'].includes(e.decision) ? 'no valid "decision" (accept / needs_human)'
+      : e.decisions != null && !Array.isArray(e.decisions) ? '"decisions" is not a list'
+      : (e.decisions || []).some(x => !x || !okInt(Number(x.column), 1, 12) || !okInt(Number(x.dose_index), 0, 7) || !['exclude', 'ignore'].includes(x.action)) ? 'a decision has no valid column (1-12), dose_index (0-7) or action (exclude / ignore)'
+      : e.curve_reviews != null && !Array.isArray(e.curve_reviews) ? '"curve_reviews" is not a list'
+      : e.invert != null && !Array.isArray(e.invert) ? '"invert" is not a list' : '';
+    if (bad) { problems.push(`plate ${n}: ${bad}`); return; }
+    seen.add(n);
+    entries.push({plate: n, out: {...e, decisions: (e.decisions || []).map(x => ({...x, column: Number(x.column), dose_index: Number(x.dose_index)}))}});
+  });
+  const missing = expected.filter(n => !seen.has(n));
+  if (cut && missing.length) problems.unshift('the reply looks cut off or incomplete');
+  return {entries, missing, problems};
+}
+// The plates a review over all plates covers (the same choice as the API run).
+function aiAllPlates() {
+  const r = review;
+  return [...Array(r.numPlates).keys()].filter(p => r.analysis.plateCharts[p] && !(aiState.skipAccepted && r.accepted.has(p) && !r.aiAcc.has(p)));
+}
 async function aiManCopy() {
   const p = aiCurrentPlate();
   if (p == null) return aiSet('No plate is shown yet.', 'err');
-  return aiManPrep(p);
+  return aiManPrep([p]);
 }
-async function aiManPrep(p, lead) {
-  const payload = aiPlatePayload(p), prompt = manualPrompt(AI_SYSTEM, AI_SCHEMA, JSON.stringify(payload));
-  aiState.manual = {p, payload, prompt};
-  const ok = await copyText(prompt);
-  if (aiState.bulk) { aiState.bulk.active = new Set([p + 1]); }
-  aiSet((lead || '') + (ok ? `The prompt for plate ${p + 1} is on your clipboard (${Math.round(prompt.length / 1000)} k characters). Paste it into a Claude chat, then paste the reply below.` : 'Your browser did not allow copying: select the prompt in the box below, copy it by hand and paste it into a Claude chat.'), ok ? 'ok' : 'err');
-}
-// All plates by hand: the plates one after another (each Apply copies the next prompt); the whole run is one Undo step.
+// All plates by hand: one prompt holds every plate, one pasted answer is applied to all of them as one Undo step.
 function aiManAll() {
   const r = review;
   if (!r || !r.analysis || r.fitting) return aiSet('Wait until all plates are fitted.', 'err');
-  const plates = [...Array(r.numPlates).keys()].filter(p => r.analysis.plateCharts[p] && !(aiState.skipAccepted && r.accepted.has(p) && !r.aiAcc.has(p)));
+  const plates = aiAllPlates();
   if (!plates.length) return aiSet('Nothing to review: every plate is accepted already (or untick "Skip plates I already accepted").', 'info');
-  aiState.manQ = {plates, i: 0, done: 0, stats: {excl: 0, ign: 0, acc: 0}};
-  aiState.bulk = {total: plates.length, done: 0, active: new Set(), ctrl: {abort: () => aiManFinish(true)}};
-  aiState.lastPlate = null; aiState.manualText = '';
-  aiManPrep(plates[0], `Plate 1 of ${plates.length}. `);
+  aiState.lastPlate = null;
+  return aiManPrep(plates);
 }
-function aiManNext(applied) {
-  const q = aiState.manQ; if (!q) return false;
-  q.i++; aiState.bulk.done = q.i; aiState.manual = null; aiState.manualText = '';
-  if (q.i >= q.plates.length) { aiManFinish(false); return true; }
-  aiManPrep(q.plates[q.i], `${applied ? 'Applied. ' : 'Skipped. '}Plate ${q.i + 1} of ${q.plates.length}. `);
-  return true;
-}
-function aiManFinish(stopped) {
-  const q = aiState.manQ; if (!q) return;
-  aiState.manQ = null; aiState.bulk = null; aiState.manual = null; aiState.manualText = '';
-  histCommit();
-  aiSet(`${stopped ? 'Stopped. ' : ''}Pasted answers applied to ${q.done} of ${q.plates.length} plate${q.plates.length === 1 ? '' : 's'}: ${q.stats.excl} exclusion${q.stats.excl === 1 ? '' : 's'}, ${q.stats.ign} suggestion${q.stats.ign === 1 ? '' : 's'} ignored, ${q.stats.acc} accepted by Claude.${q.done ? ' Undo reverts the whole run.' : ''}`, 'ok');
-  if (q.done) renderReview();
+async function aiManPrep(plates, lead) {
+  const payloads = new Map(plates.map(p => [p + 1, aiPlatePayload(p)]));
+  const batch = plates.length > 1;
+  const prompt = batch ? manualPrompt(AI_SYSTEM + AI_BATCH_NOTE, AI_BATCH_SCHEMA, JSON.stringify({plates: [...payloads.values()]}))
+                       : manualPrompt(AI_SYSTEM, AI_SCHEMA, JSON.stringify(payloads.get(plates[0] + 1)));
+  aiState.manual = {plates, payloads, prompt, rev: review};
+  aiState.manualText = '';
+  const ok = await copyText(prompt);
+  const what = batch ? `The prompt for ${plates.length} plates` : `The prompt for plate ${plates[0] + 1}`;
+  aiSet((lead || '') + (ok ? `${what} is on your clipboard (${Math.round(prompt.length / 1000)} k characters). Paste it into a Claude chat, then paste the whole reply below.` : 'Your browser did not allow copying: select the prompt in the box below, copy it by hand and paste it into a Claude chat.'), ok ? 'ok' : 'err');
 }
 function aiManApply() {
-  const m = aiState.manual, text = aiState.manualText || '';
-  if (!m) return aiSet('Copy the prompt for a plate first.', 'err');
-  if (review.fitting) return aiSet('Wait until all plates are fitted.', 'err');
+  const m = aiState.manual, text = aiState.manualText || '', r = review;
+  if (!m) return aiSet('Copy a prompt first.', 'err');
+  if (!r || !r.analysis || r.fitting) return aiSet('Wait until all plates are fitted.', 'err');
+  if (m.rev !== r) { aiState.manual = null; return aiSet('The plates were processed again since this prompt was copied. Copy a new prompt.', 'err'); }
+  if (!text.trim()) return aiSet('Paste Claude\'s reply into the box first.', 'err');
+  let res;
+  try { res = aiBatchParse(text, m.plates.map(p => p + 1)); } catch (e) { return aiSet(e.message, 'err'); }
+  const stats = {excl: 0, ign: 0, inv: 0, acc: 0, needs: 0}, failed = [];
+  let applied = 0;
+  aiState.bulk = {total: res.entries.length, done: 0, active: new Set(), ctrl: {abort() {}}};   // one Undo step
   try {
-    const out = parseAnswerJson(text);
-    if (!out || !['accept', 'needs_human'].includes(out.decision)) throw new Error('The answer has no "decision" field (accept / needs_human). Is it the reply to this prompt?');
-    const {op, proposal} = aiInterpret(m.p, m.payload, out, {model: 'pasted answer'}, performance.now(), 0);
-    aiState.lastPlate = m.p; aiState.manual = null; aiState.manualText = '';
-    aiApplyOp(op);
-    const q = aiState.manQ;
-    if (q) { q.done++; q.stats.excl += op.excl.length; q.stats.ign += op.ign.length; q.stats.acc += op.accept ? 1 : 0; aiManNext(true); return; }
-    aiSet(`The pasted decisions for plate ${m.p + 1} are applied: ${op.excl.length} exclusion${op.excl.length === 1 ? '' : 's'}, ${op.ign.length} suggestion${op.ign.length === 1 ? '' : 's'} ignored${op.invert.length ? `, ${op.invert.length} inverted` : ''}${op.accept ? ', plate accepted' : ''}${op.needs ? ', flagged for you' : ''}. Use Undo if you disagree.`, 'ok');
-  } catch (e) { aiSet(e.message, 'err'); }
+    for (const {plate, out} of res.entries) {
+      const p = plate - 1;
+      try {
+        const {op} = aiInterpret(p, m.payloads.get(plate), out, {model: 'pasted answer'}, performance.now(), 0);
+        aiApplyOp(op); applied++;
+        stats.excl += op.excl.length; stats.ign += op.ign.length; stats.inv += op.invert.length; stats.acc += op.accept ? 1 : 0; stats.needs += op.needs ? 1 : 0;
+      } catch (e) { failed.push(plate); res.problems.push(`plate ${plate}: ${e.message}`); }
+    }
+  } finally { aiState.bulk = null; }
+  histCommit();
+  const left = [...res.missing, ...failed].sort((a, b) => a - b);
+  const pl = n => `${n} plate${n === 1 ? '' : 's'}`, list = a => a.join(', ');
+  if (m.plates.length === 1 && applied) aiState.lastPlate = m.plates[0];
+  const done = applied ? `Applied the pasted answer to ${m.plates.length === 1 ? 'plate ' + (m.plates[0] + 1) : `${pl(applied)} of ${m.plates.length}`}: ${stats.excl} exclusion${stats.excl === 1 ? '' : 's'}, ${stats.ign} suggestion${stats.ign === 1 ? '' : 's'} ignored${stats.inv ? `, ${stats.inv} sample${stats.inv === 1 ? '' : 's'} inverted` : ''}, ${stats.acc} accepted by Claude, ${stats.needs} flagged for you. Undo reverts it in one step.` : 'Nothing was applied.';
+  const issues = res.problems.length ? ` Problems: ${res.problems.join('; ')}.` : '';
+  if (left.length) {
+    // Keep the box open for the plates still without an answer; their prompt is one click away.
+    aiState.manual = {...m, plates: left.map(n => n - 1), prompt: null, partial: true};
+    aiState.manualText = '';
+    aiSet(`${done} No usable answer for plate${left.length === 1 ? '' : 's'} ${list(left)}.${issues} Copy the prompt for the remaining plates and paste that reply too.`, 'err');
+  } else {
+    aiState.manual = null; aiState.manualText = '';
+    aiSet(done + issues, issues ? 'err' : 'ok');
+  }
+  if (applied) renderReview(); else aiRefresh();
 }
 function aiManualHtml() {
-  const s = aiState, m = s.manual, esc = escapeXml, p = aiCurrentPlate();
+  const s = aiState, m = s.manual, esc = escapeXml, p = aiCurrentPlate(), n = m ? m.plates.length : 0;
+  const nAll = review && review.analysis && !review.fitting ? aiAllPlates().length : 0;
+  const which = !m ? '' : n === 1 ? `plate ${m.plates[0] + 1}` : n <= 6 ? `plates ${m.plates.map(q => q + 1).join(', ')}` : `${n} plates`;
   return `<details class="ai-set" data-aiman ${!s.key.trim() || m ? 'open' : ''}><summary>No API key? Copy &amp; paste instead</summary>
-    <div class="adv-note">The app sends nothing: you copy the prompt for one plate (OD values, fit results, dilutions, standard concentrations; no sample names), paste it into any Claude chat, and paste the JSON reply back. One plate at a time, or all plates in a row.</div>
-    <div class="adv-btns"><button class="btn btn-secondary btn-sm" data-ai="manCopy" ${s.busy || p == null || s.manQ ? 'disabled' : ''}>Copy prompt for plate ${p == null ? '' : p + 1}</button>
-    <button class="btn btn-secondary btn-sm" data-ai="manAll" ${s.busy || p == null || review.fitting || s.manQ ? 'disabled' : ''}>Copy &amp; paste all plates, one after another</button>
-    ${s.manQ ? '<button class="btn btn-secondary btn-sm" data-ai="manSkip">Skip this plate</button>' : ''}</div>
-    ${m && s.msg && s.msg.kind === 'err' && /did not allow copying/.test(s.msg.text) ? `<textarea readonly rows="6" style="width:100%;font-size:12px">${esc(m.prompt)}</textarea>` : ''}
-    ${m ? `<label>Claude's reply for plate ${m.p + 1} <textarea data-aifield="manAnswer" rows="6" style="width:100%;font-size:12px" placeholder="Paste the JSON reply here">${esc(s.manualText || '')}</textarea></label>
-    <div class="adv-btns"><button class="btn btn-sm" data-ai="manApply">Apply pasted answer</button></div>` : ''}
+    <div class="adv-note">The app sends nothing: you copy one prompt (OD values, fit results, dilutions, standard concentrations; no sample names), paste it into any Claude chat, and paste the JSON reply back. One prompt can hold all plates; the reply is applied to every plate at once.</div>
+    <div class="adv-btns"><button class="btn btn-secondary btn-sm" data-ai="manAll" ${s.busy || p == null || review.fitting || !nAll ? 'disabled' : ''}>Copy one prompt for ${nAll === 1 ? 'the plate' : `all ${nAll || ''} plates`}</button>
+    <button class="btn btn-secondary btn-sm" data-ai="manCopy" ${s.busy || p == null ? 'disabled' : ''}>Copy prompt for plate ${p == null ? '' : p + 1} only</button>
+    ${m && m.partial ? `<button class="btn btn-secondary btn-sm" data-ai="manRest">Copy prompt for the ${n === 1 ? 'remaining plate' : `${n} remaining plates`}</button>` : ''}</div>
+    ${m && m.prompt && s.msg && s.msg.kind === 'err' && /did not allow copying/.test(s.msg.text) ? `<textarea readonly rows="6" style="width:100%;font-size:12px">${esc(m.prompt)}</textarea>` : ''}
+    ${m && !m.partial ? `<label>Claude's reply for ${which} <textarea data-aifield="manAnswer" rows="6" style="width:100%;font-size:12px" placeholder="Paste the whole JSON reply here">${esc(s.manualText || '')}</textarea></label>
+    <div class="adv-btns"><button class="btn btn-sm" data-ai="manApply">Apply pasted answer${n > 1 ? ' to all ' + n + ' plates' : ''}</button></div>` : ''}
   </details>`;
 }
 async function aiAsk() {
@@ -6199,7 +6287,7 @@ document.addEventListener('click', e => {
     case 'manCopy': aiManCopy(); break;
     case 'manApply': aiManApply(); break;
     case 'manAll': aiManAll(); break;
-    case 'manSkip': aiManNext(false); break;
+    case 'manRest': if (aiState.manual) aiManPrep(aiState.manual.plates, 'Remaining plates. '); break;
     case 'convGo': convRun(); break;
     case 'convCopy': convCopy(); break;
     case 'convApply': convApplyPasted(); break;

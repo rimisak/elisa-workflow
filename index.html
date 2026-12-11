@@ -285,8 +285,8 @@ h1{font-size:20px;font-weight:600;letter-spacing:-.3px}
 .pt-strip{display:flex;flex-wrap:wrap;gap:3px;margin-top:4px;padding:4px;max-height:182px;overflow-y:auto}
 .pgroup{display:flex;flex-wrap:wrap;align-items:center;gap:3px;width:100%;margin-top:3px}
 .pg-label{font-size:12px;color:#6c6c70;margin-right:4px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.batch-thumb{display:inline-flex;align-items:center;gap:10px;margin-left:12px;vertical-align:middle;font-weight:400;color:#6c6c70;font-size:12px}
-.batch-thumb svg{width:132px;height:auto;display:block}
+.batch-thumb{display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin:10px 0 2px;font-weight:400;color:#6c6c70;font-size:12px}
+.batch-thumb svg{width:100%;max-width:230px;height:auto;display:block}
 .ptile{min-width:30px;height:24px;padding:0 4px;border-radius:5px;border:1px solid #d1d1d6;background:#f2f2f7;font-size:12px;cursor:pointer;color:#636366}
 .ptile.flag{background:#fff0d6;border-color:#ff9500;color:#a35c00}
 .ptile.edit{background:#e4f0ff;border-color:#007aff;color:#0050b3}
@@ -648,7 +648,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers, OD values, fit results, dilutions and standard concentrations (no sample names) to Anthropic, with your own key and after you tick the consent box. <b>Convert to a plate map with Claude</b> (offered for a workbook the app cannot read) sends that workbook's text, <i>including sample names</i>, and the plate file names, again with your own key and its own consent box. Both can also run without a key: you copy the prompt yourself and paste the reply back, and the app sends nothing. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.102.9 &nbsp;·&nbsp; 11/12/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.102.10 &nbsp;·&nbsp; 11/12/2026</div>
 
 <script>
 'use strict';
@@ -4285,7 +4285,7 @@ function plateBlockHtml(pc) {
   }
   const prevBar = pc.samples.length > 1 ? stepBarHtml(pc, p, -1) : '', nextBar = pc.samples.length > 1 ? stepBarHtml(pc, p, 1) : '';
   return `<div class="plate-charts-block${r.cur === p ? ' current' : ''}${acc || (!fl.count && plateResolved(p)) ? ' is-acc' : fl.count ? ' is-flag' : ''}" id="plateBlock${p}" data-plate="${p}">
-    <div class="plate-charts-header">${escapeXml(plateLabel(p))}${batchThumbHtml(p)}
+    <div class="plate-charts-header">${escapeXml(plateLabel(p))}
     </div>
     ${banner}
     ${stdBar}
@@ -4351,6 +4351,7 @@ function reviewHeaderHtml() {
   const fitting = r.fitting ? `<div class="rv-fitting"><span class="spin"></span>${r.restoring ? 'Restoring your previous review' : 'Fitting'} — ${r.ready.size} of ${n} plates ready. You can start reviewing the finished ones; the rest appear as they complete.</div>` : '';
   return `${fitting}<div class="rv-toprow"><span class="rv-label">Filter:</span><div class="rv-tabs">${tab('all', `All plates (${n})`)}${tab('todo', `Needs review (${todo})`)}</div></div>
     <div class="pt-strip" id="plateStrip">${plateTilesHtml()}</div>
+    <div id="plateThumb">${r.cur != null ? batchThumbHtml(r.cur) : ''}</div>
     ${rowBarHtml(null)}`;
 }
 
@@ -4667,6 +4668,8 @@ function setCurrent(p, scroll) {
   document.querySelectorAll('.plate-charts-block.current').forEach(e => e.classList.remove('current'));
   const el = document.getElementById('plateBlock' + p);
   if (el) { el.classList.add('current'); if (scroll) el.scrollIntoView({block: 'center', behavior: 'smooth'}); }
+  const th = document.getElementById('plateThumb');
+  if (th) th.innerHTML = batchThumbHtml(p);
   document.querySelectorAll('#plateStrip .ptile.cur').forEach(e => e.classList.remove('cur'));
   const tile = document.querySelector(`#plateStrip .ptile[data-goto="${p}"]`);
   if (tile) {

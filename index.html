@@ -880,6 +880,7 @@ async function restoreFiles() {
   }
   const meta = await storeGet('meta');
   if (meta && meta.bytes && !metaBytes) { metaBytes = meta.bytes; metaName = meta.name; showMetaState(); }
+  if (csvFiles.length && !platesCutWithMap() && lastPlateFiles.length) { await loadCSVFiles(lastPlateFiles); return; }   // stored files were cut with another map
 
   const sess = await storeGet('session');
   if (sess && csvFiles.length && metaBytes && !review) {
@@ -900,12 +901,14 @@ function updateNewAnalysisBtn() {
 }
 function updateProcessBtn() {
   updateNewAnalysisBtn();
-  const ok = csvFiles.length > 0 && metaBytes !== null && !csvFiles.some(f => f.raw384);
+  const cut = platesCutWithMap(), ok = csvFiles.length > 0 && metaBytes !== null && !csvFiles.some(f => f.raw384) && cut && !plateCutting;
   if (!(review && review.analysis))
     setBadge('badgeUpload', ok ? `✓ ${csvFiles.length} CSV + plate map` : (csvFiles.length || metaBytes ? 'Waiting for the other file' : 'Waiting for files'), ok ? 'done' : 'idle');
   const btn = document.getElementById('processBtn'), blocked = autoAiMissing();
   btn.disabled = !ok || !!blocked || btn.textContent === 'Processing...';
-  document.getElementById('statusText').textContent = !ok ? 'Load plate files and a plate map to begin.'
+  document.getElementById('statusText').textContent = plateCutting && metaBytes ? 'Cutting the plate files with the plate map…'
+    : csvFiles.length && metaBytes && !cut ? (lastPlateFiles.length ? 'The plate files could not be cut with this plate map: see the plate map box.' : 'Drop the plate files again so the plate map can cut them.')
+    : !ok ? 'Load plate files and a plate map to begin.'
     : blocked || `Ready: ${csvFiles.length} CSV file(s) + plate map loaded.`;
   autoAiSync();
 }
@@ -1003,33 +1006,53 @@ function getMapState() {
   if (mapCache && mapCache.bytes === metaBytes) return mapCache.state;
   let state = null;
   try { state = parseMetadata(metaBytes).map; } catch (e) { state = null; }
-  mapCache = {bytes: metaBytes, state};
+  mapCache = {bytes: metaBytes, state, sig: bytesSig(metaBytes)};
   return state;
 }
+// Short fingerprint of a byte array (FNV-1a), to tell which plate map the plate files were cut with.
+function bytesSig(b) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < b.length; i++) { h ^= b[i]; h = Math.imul(h, 0x01000193); }
+  return (h >>> 0).toString(16) + ':' + b.length;
+}
+function mapSig() { return getMapState() ? mapCache.sig : null; }
+// Plates are only ever cut by the loaded plate map: true when there is no map, or every plate file was cut
+// with this one (cutSig). Files stored before cutSig existed count as cut when they carry a map plate.
+function platesCutWithMap() {
+  const sig = mapSig();
+  if (!sig) return true;
+  return csvFiles.length > 0 && csvFiles.every(f => f.cutSig !== undefined ? f.cutSig === sig : f.mapPlate !== undefined);
+}
+let plateCutting = 0;   // load generation that is cutting the plate files right now (0 = none)
 // Read the dropped plate files again (a plate map was loaded, removed or changed: it decides how plates are split).
 function resplitPlates() {
   if (lastPlateFiles.length) loadCSVFiles(lastPlateFiles);   // auto-detect 96/384 per file: the (hidden) checkbox is not restored after a reload
-  else if (csvFiles.some(f => f.mapPlate !== undefined)) uiAlert('The plate files restored from the last visit were cut with the previous plate map. Drop the plate files again so the new map can be applied.');
+  else if (csvFiles.length) { updateProcessBtn(); updateMetaInfo(); }   // nothing to re-read: the plate box asks for the files again
 }
 async function loadCSVFiles(files, force) {  // force: true/false from the 384 toggle, undefined = auto-detect per file
   if (!files.length) return;
+  const gen = plateLoadGen + 1;
+  plateCutting = gen;
+  updateProcessBtn();
+  try { await readPlateFiles(files, force); }
+  finally { if (plateCutting === gen) { plateCutting = 0; updateProcessBtn(); updateMetaInfo(); } }
+}
+async function readPlateFiles(files, force) {
   lastPlateFiles = files;
-  const gen = ++plateLoadGen, cm = getMapState(), pending = [];
+  const gen = ++plateLoadGen, cm = getMapState(), sig = mapSig(), pending = [];
   let any384 = false;
   const results = [], problems = [], sources = [];
   let metaFile = null;
   for (const f of files) {
     try {
       let text;
-      if (/\.xlsx?$/i.test(f.name)) {
+      if (/\.xlsx?$/i.test(f.name) && f.arrayBuffer) {   // files restored from storage carry text only
         const bytes = new Uint8Array(await f.arrayBuffer());
         if (hasSessionSheet(bytes)) { await restoreFromWorkbook(bytes); return; }
         if (XLSX.read(bytes, { type: 'array', bookSheets: true }).SheetNames.includes('Names')) { metaFile = f; continue; }
         text = workbookToText(bytes);
-      } else {
-        text = await f.text();
-        sources.push({name: f.name, text});   // kept so a changed plate map can cut the plates again after a reload
-      }
+      } else text = await f.text();
+      sources.push({name: f.name, text});   // kept so a changed plate map can cut the plates again after a reload
       const is384 = force === undefined ? parse384Blocks(text).blocks.length > 0 : force;
       if (cm) {   // a plate map decides how the plates are cut: done below, once every file is known
         if (!is384 && /(^|[,;\t])12[,;\t]13[,;\t]14[,;\t]/m.test(text)) throw new Error('this looks like a 384-well plate: switch on "384-well plates" under the file zone');
@@ -1060,6 +1083,7 @@ async function loadCSVFiles(files, force) {  // force: true/false from the 384 t
                                  : [{name: it.name, ...(({text, reader, warnings}) => ({text, reader, warnings}))(normalizePlateText(it.text, it.name))}];
     try { results.push(...compileFiles(pending, cm, plain)); } catch (err) { problems.push(err.message); }
   }
+  if (cm) results.forEach(r => { r.cutSig = sig; });
   if (gen !== plateLoadGen) return;
   if (problems.length) uiAlert('Could not read:\n' + problems.join('\n'));
   if (metaFile) loadMetaFile(metaFile);
@@ -1067,7 +1091,7 @@ async function loadCSVFiles(files, force) {  // force: true/false from the 384 t
   document.getElementById('plate384Chk').checked = any384;
   csvFiles = cm ? results : results.sort(byName);
   storeSet('csvFiles', csvFiles);
-  if (sources.length === files.length) storeSet('plateSources', sources); else storeDel('plateSources');
+  if (sources.length) storeSet('plateSources', sources); else storeDel('plateSources');
   staleSession();
   showCSVState();
 }
@@ -2259,17 +2283,20 @@ function mapPlateSvg(plate) {
   }
   return svg + '</svg>';
 }
-function mapInfoHtml(meta) {
+function mapInfoHtml(meta, preview) {   // preview: a map that is not loaded yet (Claude's conversion)
   const cm = meta.map, esc = escapeXml;
   const warn = t => `<div style="color:#b26a00">⚠ ${esc(t)}</div>`, bad = t => `<div style="color:#c0392b">✕ ${esc(t)}</div>`;
   let h = `<div><b>Plate map</b> (sheet “${esc(cm.sheet)}”) · ${cm.plates.length} plate${cm.plates.length === 1 ? '' : 's'} · unit ${esc(meta.unit)} · every series uses the doses written in its wells</div>`;
   cm.errors.forEach(e => { h += bad(e); });
-  const split = csvFiles.length && csvFiles.every(f => f.mapPlate !== undefined);
-  if (csvFiles.length && !split) h += warn('The plate files were not cut with this map: drop the plate files again (or change the 96/384 setting) so it can be applied.');
+  const split = !preview && csvFiles.length && platesCutWithMap();
+  if (preview && csvFiles.length) h += `<div>The plate files are cut with this map once you use it.</div>`;
+  else if (csvFiles.length && !split) h += plateCutting ? '<div>Cutting the plate files with this map…</div>'
+    : lastPlateFiles.length ? warn('The plate files could not be cut with this map: see the problems below.')
+    : warn('The plate files from your last visit cannot be cut again: drop the plate files again so this map can be applied.');
   if (split && csvFiles[0].how && csvFiles[0].how !== 'all plates') h += `<div>Plate files matched to the map by ${esc(csvFiles[0].how)}${csvFiles[0].how === 'order' ? ' (file-name order: check the pairing below)' : ''}.</div>`;
   cm.plates.forEach((p, pi) => {
-    const srcs = [...new Set(csvFiles.filter(f => f.mapPlate === pi).map(f => f.src))];
-    const files = srcs.length ? srcs.map(esc).join(', ') : (csvFiles.length ? '<i style="color:#b26a00">no plate file</i>' : '<i>no plate file loaded yet</i>');
+    const srcs = split ? [...new Set(csvFiles.filter(f => f.mapPlate === pi).map(f => f.src))] : [];
+    const files = srcs.length ? srcs.map(esc).join(', ') : split ? '<i style="color:#b26a00">no plate file</i>' : csvFiles.length ? '<i>plate files paired when cut</i>' : '<i>no plate file loaded yet</i>';
     const legend = p.subs.map((s, si) => `<div><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${SUB_COLORS[si % SUB_COLORS.length]};margin-right:6px"></span><b>${esc(s.label)}</b>${s.region ? ' <span style="color:#6c6c70">(' + esc(s.region) + ')</span>' : ''}: ${s.nSamples} sample${s.nSamples === 1 ? '' : 's'}${s.std ? ' + standard' : ' (no standard)'}${s.blank ? ' + blank' : ''}</div>`).join('');
     const plain = (p.regionInfo || []).map(g => `<div>${g.label ? '<b>' + esc(g.label) + '</b>: ' : ''}${g.nSamples} sample${g.nSamples === 1 ? '' : 's'} → ${g.sizes.length} batch${g.sizes.length === 1 ? '' : 'es'} (${g.sizes.join(', ')}), ${g.std ? 'each with ' + (g.stds.length > 1 ? 'the standard of its own half (' + g.stds.map(esc).join(', ') + ')' : 'the standard') + (g.blank ? (g.blankSplit ? ' and the blank of its own half' : ' and the blank') : '') + ' (wells with the same name and dose are averaged)' : 'no standard'}</div>`).join('');
     h += `<details ${mapOpen.has(pi) ? 'open' : ''} ontoggle="mapToggle(${pi}, this.open)" style="margin-top:6px"><summary style="cursor:pointer;font-weight:600">${p.num ? 'Plate ' + p.num : 'All plates'} → ${files} · ${p.size}-well · ${p.subs.length} batch${p.subs.length === 1 ? '' : 'es'}${p.errors.length ? ' <span style="color:#c0392b">· problems</span>' : ''}</summary>
@@ -2543,7 +2570,7 @@ function convHandle(c, wb, rc) {
     const out = mapBytes(mapWorkbook(res.aoa, 24));
     let full; try { full = parseMetadata(out); } catch (e) { full = null; }
     if (!full || !full.map || full.map.errors.length) { c.msg = {text: 'The converted file is not valid: ' + ((full && full.map && full.map.errors || []).slice(0, 3).join('; ') || 'no plates found'), kind: 'err'}; return; }
-    c.result = {bytes: out, name: c.name.replace(/\.xlsx?$/i, '') + ' (plate map).xlsx', explanation: rc.explanation, infoHtml: mapInfoHtml(full)};
+    c.result = {bytes: out, name: c.name.replace(/\.xlsx?$/i, '') + ' (plate map).xlsx', explanation: rc.explanation, infoHtml: mapInfoHtml(full, true)};
     c.msg = null;
 }
 function convUserText(wb) {

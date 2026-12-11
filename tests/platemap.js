@@ -104,18 +104,21 @@ check(api.batchLabel(['A 1', 'A 2', 'A 3']) === 'A 1–A 3' && api.batchLabel(['
   check(amb.errors.some(e => /standards/.test(e)), 'ambiguous standards (two in one half) are reported');
 }
 
-// ---- blanks: both halves have them → each half uses its own; only one half → all samples use it ----
+// ---- blanks: all blank wells serve all samples, unless the blanks carry different names ----
 {
-  const mk = (blankTop, blankBot) => {
-    const half = (off, hasBlank, date) => region(off, 'x', (() => { const sp = spec22(date); sp[23] = hasBlank ? 'water' : ''; return sp; })()).slice(2).filter(r => r.length);
-    return api.compileMap(api.parsePlateMap(bookOf([['Plate 1'], ...half(0, blankTop, 'Sep-25'), ...half(8, blankBot, 'Nov-24')])));
+  const mk = (nameTop, nameBot) => {
+    const half = (off, nm, date) => region(off, 'x', (() => { const sp = spec22(date); sp[23] = nm ? 'water' : ''; return sp; })()).slice(2).filter(r => r.length).map(r => r.map(v => v === 'water' && nm !== 'water' ? nm : v));
+    return api.compileMap(api.parsePlateMap(bookOf([['Plate 1'], ...half(0, nameTop, 'Sep-25'), ...half(8, nameBot, 'Nov-24')])));
   };
-  const both = mk(true, true), one = mk(true, false);
-  const rowsOf = sub => new Set(sub.cols[0].filter(Boolean).flat().map(w => w.r >= 8 ? 1 : 0));
-  check(both.errors.length === 0 && both.plates[0].subs.length === 6, 'blanks in both halves: no errors, 6 batches' + (both.errors.length ? ' ' + both.errors.join('|') : ''));
-  const bs = both.plates[0].subs;
-  check(bs.slice(0, 3).every(s => rowsOf(s).size === 1 && rowsOf(s).has(0)) && bs.slice(3).every(s => rowsOf(s).size === 1 && rowsOf(s).has(1)), 'blanks in both halves: each half uses the blank of its own rows');
-  check(one.errors.length === 0 && one.plates[0].subs.every(s => rowsOf(s).size === 1 && rowsOf(s).has(0) && s.cols[0].every(Boolean)), 'blank in one half only: every batch uses it, all 8 dose steps');
+  const same = mk('water', 'water'), named = mk('blank top', 'blank bottom'), one = mk('water', '');
+  const halves = sub => new Set(sub.cols[0].filter(Boolean).flat().map(w => w.r >= 8 ? 1 : 0));
+  check(same.errors.length === 0 && same.plates[0].subs.every(s => halves(s).size === 2), 'same blank name in both halves: every batch uses all blank wells (both halves)');
+  check(same.plates[0].subs.every(s => s.cols[0].every(st => st && st.length === 2)), 'same blank name: two wells (one per half) averaged at each dose step');
+  check(named.errors.length === 0 && named.plates[0].subs.length === 6, 'named blanks: no errors, 6 batches' + (named.errors.length ? ' ' + named.errors.join('|') : ''));
+  const ns = named.plates[0].subs;
+  check(ns.slice(0, 3).every(s => halves(s).size === 1 && halves(s).has(0)) && ns.slice(3).every(s => halves(s).size === 1 && halves(s).has(1)), 'named blanks: each half uses the blank of its own rows');
+  check(one.errors.length === 0 && one.plates[0].subs.every(s => halves(s).size === 1 && halves(s).has(0) && s.cols[0].every(Boolean)), 'blank in one half only: every batch uses it, all 8 dose steps');
+  check(api.mapName('Blank top') === 'blank top' && api.mapName('water') === 'blank' && api.mapName('blank1') === 'blank' && api.mapName('Buffer') === 'blank', 'mapName: blank synonyms, "blank <label>" is a named blank');
 }
 
 // ---- errors ----

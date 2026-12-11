@@ -649,7 +649,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers, OD values, fit results, dilutions and standard concentrations (no sample names) to Anthropic, with your own key and after you tick the consent box. <b>Convert to a plate map with Claude</b> (offered for a workbook the app cannot read) sends that workbook's text, <i>including sample names</i>, and the plate file names, again with your own key and its own consent box. Both can also run without a key: you copy the prompt yourself and paste the reply back, and the app sends nothing. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.102.14 &nbsp;·&nbsp; 11/12/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.102.15 &nbsp;·&nbsp; 11/12/2026</div>
 
 <script>
 'use strict';
@@ -1840,7 +1840,8 @@ function mapName(raw) {
   const t = String(raw).replace(/\s+/g, ' ').trim(), l = t.toLowerCase();
   const sm = t.match(/^(?:standard|std)(?:\s+curve)?(?:[\s:_-]+(\S.*))?$/i);
   if (sm) return sm[1] ? 'standard ' + sm[1].trim() : 'standard';
-  if (/^(blank\w*|water|empty|buffer|background|bkg)$/.test(l)) return 'blank';
+  const bm = t.match(/^(?:blank\w*|water|empty|buffer|background|bkg)(?:[\s:_-]+(\S.*))?$/i);
+  if (bm) return bm[1] ? 'blank ' + bm[1].trim() : 'blank';   // "blank top" is a named blank, used only for the samples in its half
   return t;
 }
 // "50", "1:50", "1/50", "0,64", "1e3" → number (null when it is not a positive number).
@@ -1935,10 +1936,10 @@ function regionSeries(cells, lad, errors, notes) {
     if (!groups.has(key)) groups.set(key, {name: w.name, wells: []});
     groups.get(key).wells.push(w);
   }
-  const out = {stds: [], blank: null, samples: []};
+  const out = {stds: [], blanks: [], samples: []};
   const bandOf = ws => { const n = [0, 0]; ws.forEach(w => n[w.r >= 8 ? 1 : 0]++); return n[1] > n[0] ? 1 : 0; };   // which half of a 384-well plate (rows A-H / I-P)
   for (const g of groups.values()) {
-    if (g.name === 'blank') { out.blank = g.wells; continue; }
+    if (/^blank( |$)/.test(g.name)) { out.blanks.push({name: g.name, label: g.name.replace(/^blank\s*/, ''), wells: g.wells, band: bandOf(g.wells)}); continue; }
     const isStd = /^standard( |$)/.test(g.name), slot = isStd ? 'std' : 'smp';
     const bad = g.wells.find(w => w.bad);
     if (bad) { errors.push(`"${g.name}": "${bad.bad}" is not a dose (a number such as 50 or 1:50)`); continue; }
@@ -1996,19 +1997,25 @@ function planRegion(rg, lad) {
     else errors.push(`"${sr.name}": there are ${stds.length} standards and ${same.length ? 'several in its half of the plate' : 'none in its half of the plate'}; put the standard that belongs to it in the same rows, or split the plate into blocks`);
   }
   if (errors.length) return {subs: [], errors, notes};
-  // Blanks: when both halves of the plate (rows A-H / I-P) have blank wells, each sample uses the blank of its own half, like the
-  // standards; otherwise every blank well of the region is used. Per dose step the wells of that blank are averaged.
+  // Blanks: every blank well of the region is used for all samples (averaged per dose step), unless the blanks carry different names
+  // (`blank top`, `blank bottom`): then each sample uses the blank in its own half of the plate, like the standards.
   const rowsSeen = [...new Set(rg.cells.map(w => w.r))].sort((a, b) => a - b);
   const halfRows = b => rowsSeen.filter(r => (r >= 8 ? 1 : 0) === b);
-  const blankSplit = !!ser.blank && [0, 1].every(b => ser.blank.some(w => (w.r >= 8 ? 1 : 0) === b));
-  const blankCol = key => {
-    const wells = blankSplit ? ser.blank.filter(w => (w.r >= 8 ? 1 : 0) === key) : ser.blank;
-    return Array.from({length: 8}, (_, i) => { const ws = wells.filter(w => halfRows(w.r >= 8 ? 1 : 0).indexOf(w.r) === i); return ws.length ? ws : null; });
-  };
+  const blanks = ser.blanks, bown = new Map();
+  for (const sr of S) {
+    const same = blanks.filter(x => x.band === sr.band);
+    if (blanks.length <= 1) bown.set(sr, 0);
+    else if (same.length === 1) bown.set(sr, blanks.indexOf(same[0]));
+    else errors.push(`"${sr.name}": there are ${blanks.length} named blanks and ${same.length ? 'several in its half of the plate' : 'none in its half of the plate'}; name every blank the same to use them all, or put the blank that belongs to it in the same rows`);
+  }
+  if (errors.length) return {subs: [], errors, notes};
+  const blankCol = wells => Array.from({length: 8}, (_, i) => { const ws = wells.filter(w => halfRows(w.r >= 8 ? 1 : 0).indexOf(w.r) === i); return ws.length ? ws : null; });
+  const allBlank = blanks.length ? blankCol(blanks.flatMap(x => x.wells)) : null;
+  const blankSplit = blanks.length > 1;
   const groups = [];
   (stds.length ? stds.map((st, si) => ({st, mine: S.filter(sr => own.get(sr) === si)})) : [{st: null, mine: S}]).forEach(g => {
-    if (blankSplit) [0, 1].forEach(b => groups.push({st: g.st, bk: b, mine: g.mine.filter(sr => sr.band === b), part: g.mine.some(sr => sr.band !== b)}));
-    else groups.push({st: g.st, bk: 'all', mine: g.mine});
+    if (blankSplit) blanks.forEach((bl, bi) => groups.push({st: g.st, bl, mine: g.mine.filter(sr => bown.get(sr) === bi)}));
+    else groups.push({st: g.st, bl: null, mine: g.mine});
   });
   const many = stds.length > 1, subs = [];
   for (const g of groups) {
@@ -2020,13 +2027,14 @@ function planRegion(rg, lad) {
       k += n;
       const cols = Array(12).fill(null), names = Array(12).fill('');
       let c0 = 0;
-      if (ser.blank) { cols[0] = blankCol(g.bk); names[0] = 'blank'; c0 = 1; }
+      if (blanks.length) { cols[0] = g.bl ? blankCol(g.bl.wells) : allBlank; names[0] = 'blank'; c0 = 1; }
       mine.forEach((sr, i) => { cols[c0 + i] = sr.refs; names[c0 + i] = sr.name; });
       if (g.st) { cols[11] = g.st.refs; names[11] = 'standard'; }
-      subs.push({names, cols, nSamples: mine.length, blank: !!ser.blank, std: !!g.st, label: batchLabel(mine.map(m => m.name)), stdLabel: many ? g.st.label || g.st.name : ''});
+      subs.push({names, cols, nSamples: mine.length, blank: !!blanks.length, std: !!g.st, label: batchLabel(mine.map(m => m.name)), stdLabel: many ? g.st.label || g.st.name : ''});
     }
   }
-  if (blankSplit) notes.push('blanks in both halves of the plate: each sample uses the blank in its own half');
+  if (blankSplit) notes.push(`${blanks.length} named blanks (${blanks.map(x => x.label || x.name).join(', ')}): each sample uses the blank in its own half of the plate`);
+  else if (blanks.length && blanks[0].wells.length > 8) notes.push('all blank wells are averaged per dose step and used for every sample');
   if (!stds.length) notes.push('no standard in this region (borrow one from another plate in the review)');
   if (many) notes.push(`${stds.length} standards (${stds.map(x => x.label || x.name).join(', ')}): each sample uses the standard in its own half of the plate`);
   return {subs, errors, notes, nSamples: S.length, stdNames: stds.map(x => x.label || x.name), blankSplit};

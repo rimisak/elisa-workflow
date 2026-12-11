@@ -656,7 +656,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers, OD values, fit results, dilutions and standard concentrations (no sample names) to Anthropic, with your own key and after you tick the consent box. <b>Convert to a plate map with Claude</b> (offered for a workbook the app cannot read) sends that workbook's text, <i>including sample names</i>, and the plate file names, again with your own key and its own consent box. Both can also run without a key: you copy the prompt yourself and paste the reply back, and the app sends nothing. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.106.0 &nbsp;·&nbsp; 11/12/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.107.0 &nbsp;·&nbsp; 11/12/2026</div>
 
 <script>
 'use strict';
@@ -1966,6 +1966,7 @@ function regionSeries(cells, lad, errors, notes) {
     groups.get(key).wells.push(w);
   }
   const out = {stds: [], blanks: [], samples: [], zeros: []};
+  const neat = [];   // samples whose few undosed wells are read as undiluted replicates
   const bandOf = ws => { const n = [0, 0]; ws.forEach(w => n[w.r >= 8 ? 1 : 0]++); return n[1] > n[0] ? 1 : 0; };   // which half of a 384-well plate (rows A-H / I-P)
   for (const g of groups.values()) {
     if (/^blank( |$)/.test(g.name)) { out.blanks.push({name: g.name, label: g.name.replace(/^blank\s*/, ''), wells: g.wells, band: bandOf(g.wells)}); continue; }
@@ -2001,14 +2002,23 @@ function regionSeries(cells, lad, errors, notes) {
     } else {
       if (wells.length > MAP_STEPS) { errors.push(`"${g.name}" has ${wells.length} wells without doses (at most ${MAP_STEPS}, or give every well @dose)`); continue; }
       if (isStd && wells.length < STD_MIN_DOSES) { errors.push(`"${g.name}" has ${wells.length} wells (a standard curve needs at least ${STD_MIN_DOSES})`); continue; }
-      refs = wells.map(w => [w]);   // reading order = dilution order
-      if (wells.length !== MAP_STEPS) notes.push(`"${g.name}": ${wells.length} wells without doses are read as the first ${wells.length} steps of the ${isStd ? 'standard' : 'sample'} dilution series`);
+      if (!isStd && wells.length <= SINGLE_MAX_REPS) {
+        // Kit layout: a few wells with no dose are replicates of one undiluted sample (1:1), not the first dilution steps.
+        refs = [wells]; doses = [1];
+        neat.push(g.name);
+      } else {
+        refs = wells.map(w => [w]);   // reading order = dilution order
+        if (wells.length !== MAP_STEPS) notes.push(`"${g.name}": ${wells.length} wells without doses are read as the first ${wells.length} steps of the ${isStd ? 'standard' : 'sample'} dilution series`);
+      }
     }
     const band = bandOf(wells), ser = {name: g.name, refs: padSteps(refs), doses: doses && padSteps(doses), band};
     if (isStd) out.stds.push({...ser, label: g.name.replace(/^standard\s*/, '')}); else out.samples.push(ser);
   }
+  if (neat.length) notes.push(`${neat.length === 1 ? '"' + neat[0] + '" has' : neat.length + ' samples (' + neat.slice(0, 3).map(n => '"' + n + '"').join(', ') + (neat.length > 3 ? ', …' : '') + ') have'} at most ${SINGLE_MAX_REPS} wells without a dose: read as replicates of an undiluted sample (1:1, averaged), so a concentration but no ED50; give the wells doses to read them as dilution steps`);
   return out;
 }
+// Up to this many wells with no dose, for a sample, are replicates of one undiluted sample (kit layouts: duplicates, triplicates).
+const SINGLE_MAX_REPS = 4;
 // A batch label from its sample names: "EQ1–EQ10"; words every name ends with (a shared date) are dropped.
 function batchLabel(names) {
   if (!names.length) return 'standard only';

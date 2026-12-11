@@ -29,7 +29,7 @@ function grab(name) {
   return appJs.slice(i, k + 1);
 }
 const names = ['BATCH_MAX', 'batchLabel', 'MAP_SHEETS', 'MAP_ROWS', 'SUB_LETTERS', 'mapSheetOf', 'MAP_LABEL', 'mapName', 'MAP_LOOKALIKE', 'parseDose', 'parseWell',
-  'parsePlateMap', 'MAP_STEPS', 'STD_MIN_DOSES', 'fmtDose', 'padSteps', 'regionSeries', 'planRegion', 'compileMap', 'buildSubBlocks',
+  'parsePlateMap', 'MAP_STEPS', 'STD_MIN_DOSES', 'fmtDose', 'padSteps', 'SINGLE_MAX_REPS', 'regionSeries', 'planRegion', 'compileMap', 'buildSubBlocks',
   'DEFAULT_FIT', 'STD_CON_FLOOR', 'model4PL', 'solveGaussian', 'levenbergMarquardt', 'inverse4PL', 'exKey', 'colSteps', 'getSeries', 'estimateIC50',
   'fitBest4PL', 'clampED50', 'roundCon', 'ec50Gen', 'drain', 'stdFitPoints', 'sampleChoicePoint', 'stdFitConfig', 'calculateConcentrations',
   'assayDirection', 'spearman', 'competitiveFc', 'plateBounds', 'plateEntryGen'];

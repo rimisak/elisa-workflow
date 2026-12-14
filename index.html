@@ -665,7 +665,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers, OD values, fit results, dilutions and standard concentrations (no sample names) to Anthropic, with your own key and after you tick the consent box. <b>Convert to a plate map with Claude</b> (offered for a workbook the app cannot read) sends that workbook's text, <i>including sample names</i>, and the plate file names, again with your own key and its own consent box. Both can also run without a key: you copy the prompt yourself and paste the reply back, and the app sends nothing. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.114.0 &nbsp;·&nbsp; 14/12/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.114.1 &nbsp;·&nbsp; 14/12/2026</div>
 
 <script>
 'use strict';
@@ -4545,16 +4545,12 @@ function hotWarnNames(pc) {
 }
 
 // Outside-dilutions bands on the sample chart: the dilution factors below the lowest / above the highest dilution tested
-// on the plate. A side is shaded only when a shown sample's ED50 falls there (ed50Warnings "below/above dilutions"), and
-// replaces highlighting each extrapolated ED50 line.
+// on the plate ("below / above measured range"). Drawn on every sample chart wherever the axis reaches past the tested
+// dilutions, so an ED50 inside a band is visibly extrapolated; replaces highlighting each extrapolated ED50 line.
 function outsideDilutionsShadeSvg(pc, S, xd) {
-  const sides = {lo: false, hi: false}, doses = [];
-  for (const s of pc.samples) {
-    if (isHidden(pc, s)) continue;
-    for (const d of (s.doses || pc.axes.seriesSA || [])) if (d > 0 && isFinite(d)) doses.push(d);
-    if (!warnIgnored(pc, s)) for (const w of ed50Warnings(pc, s)) if (w.kind === 'range') sides[w.short.startsWith('below') ? 'lo' : 'hi'] = true;
-  }
-  if (!doses.length || (!sides.lo && !sides.hi)) return '';
+  const doses = [];
+  for (const s of pc.samples) for (const d of (s.doses || pc.axes.seriesSA || [])) if (d > 0 && isFinite(d)) doses.push(d);
+  if (!doses.length) return '';
   const lo = Math.min(...doses), hi = Math.max(...doses), y0 = CPAD.t, y1 = CHART_H - CPAD.b, x0 = CPAD.l, x1 = CHART_W - CPAD.r;
   let g = '';
   const band = (a, b, label, anchor) => {
@@ -4562,12 +4558,17 @@ function outsideDilutionsShadeSvg(pc, S, xd) {
     g += `<rect x="${a.toFixed(1)}" y="${y0}" width="${(b - a).toFixed(1)}" height="${y1 - y0}" fill="#8791a1" opacity=".16"/>`;
     const edge = anchor === 'end' ? a : b;
     g += `<line x1="${edge.toFixed(1)}" y1="${y0}" x2="${edge.toFixed(1)}" y2="${y1}" stroke="#8791a1" stroke-width="1" stroke-dasharray="3 3"/>`;
-    if (b - a >= 50) g += `<text x="${((a + b) / 2).toFixed(1)}" y="${y0 + 11}" font-size="9" fill="#5b6576" text-anchor="middle">${label}</text>`;
+    // Wide band: label across the top; narrow band: label written upwards along the band.
+    if (b - a >= 100) g += `<text x="${((a + b) / 2).toFixed(1)}" y="${y0 + 11}" font-size="9" fill="#5b6576" text-anchor="middle">${label}</text>`;
+    else if (b - a >= 11) {
+      const cx = ((a + b) / 2 + 3).toFixed(1), cy = (y0 + 6).toFixed(1);
+      g += `<text x="${cx}" y="${cy}" font-size="9" fill="#5b6576" text-anchor="end" transform="rotate(-90 ${cx} ${cy})">${label}</text>`;
+    }
   };
-  if (sides.lo && lo > xd.min) band(x0, S.X(lo), 'not tested', 'start');
-  if (sides.hi && hi < xd.max) band(S.X(hi), x1, 'not tested', 'end');
+  if (lo > xd.min) band(x0, S.X(Math.min(lo, xd.max)), 'below measured range', 'start');
+  if (hi < xd.max) band(S.X(Math.max(hi, xd.min)), x1, 'above measured range', 'end');
   if (!g) return '';
-  return `<g class="outside-shade" pointer-events="none">${g}<title>${escapeXml(`Outside the dilutions tested (1:${fmtTick(lo)} to 1:${fmtTick(hi)}): an ED50 here is extrapolated`)}</title></g>`;
+  return `<g class="outside-shade" pointer-events="none">${g}<title>${escapeXml(`Outside the measured range (dilutions 1:${fmtTick(lo)} to 1:${fmtTick(hi)}): an ED50 here is extrapolated`)}</title></g>`;
 }
 
 function renderSampleChart(pc) {
@@ -5112,7 +5113,7 @@ function plateBlockHtml(pc) {
     ${stdBar}
     ${prevBar}
     <div class="plate-charts-row">
-      <div class="chart-card"><div class="chart-title">Sample dose–response &amp; ED50<span class="info-i" tabindex="0">i<span class="info-pop"><b>ED50</b> is the dilution factor at which a sample's fitted curve reaches half-way between its top and bottom OD. A lower ED50 means a stronger sample. The dashed vertical line marks it for each sample.</span></span>${nHid && nHid < pc.samples.length ? `<span class="chart-note">Showing ${pc.samples.length - nHid} of ${pc.samples.length} curves</span>` : ''}</div>${renderSampleChart(pc)}<div class="chart-key"><svg width="22" height="8"><line x1="11" y1="0" x2="11" y2="8" stroke="#8791a1" stroke-width="1.5" stroke-dasharray="2 2"/></svg>Dashed vertical line = ED50 of that sample's fitted curve<br><svg width="22" height="10"><rect x="0" y="1" width="22" height="8" fill="#8791a1" opacity=".16"/></svg>Grey band = below the detection range (bottom) or outside the dilutions tested (sides: an ED50 there is extrapolated)</div></div>
+      <div class="chart-card"><div class="chart-title">Sample dose–response &amp; ED50<span class="info-i" tabindex="0">i<span class="info-pop"><b>ED50</b> is the dilution factor at which a sample's fitted curve reaches half-way between its top and bottom OD. A lower ED50 means a stronger sample. The dashed vertical line marks it for each sample.</span></span>${nHid && nHid < pc.samples.length ? `<span class="chart-note">Showing ${pc.samples.length - nHid} of ${pc.samples.length} curves</span>` : ''}</div>${renderSampleChart(pc)}<div class="chart-key"><svg width="22" height="8"><line x1="11" y1="0" x2="11" y2="8" stroke="#8791a1" stroke-width="1.5" stroke-dasharray="2 2"/></svg>Dashed vertical line = ED50 of that sample's fitted curve<br><svg width="22" height="10"><rect x="0" y="1" width="22" height="8" fill="#8791a1" opacity=".16"/></svg>Grey band = below the detection range (bottom) or below / above the measured range of dilutions (sides: an ED50 there is extrapolated)</div></div>
       <div class="chart-card"><div class="chart-title">Standard curve &amp; interpolation${pc.std.from != null ? ` (plate ${pc.std.from + 1}'s standard)` : ''}<span class="info-i" tabindex="0">i<span class="info-pop"><b>How the concentration is chosen.</b> For each sample the least-diluted reading inside the standard curve's quantifiable range (OD at or below its 95 % level, or the ceiling OD set in Advanced) is used (higher ODs are too close to saturation). That OD is read off the standard curve and multiplied by the sample's dilution factor at that reading. If every reading is above 1.5, OD 1.49 at the last dilution is assumed. Reported values never fall below 0.01.</span></span></div>${renderStandardChart(pc)}<div class="chart-key"><svg width="22" height="12"><polyline points="1,2 11,2 11,12" fill="none" stroke="#8791a1" stroke-width="1.5" stroke-dasharray="2 2"/></svg>Dashed line = the reading chosen for that sample (horizontal), read down to its concentration on the standard curve (vertical)<br><svg width="22" height="10"><rect x="0" y="1" width="22" height="8" fill="#8791a1" opacity=".16"/><line x1="0" y1="1" x2="22" y2="1" stroke="#8791a1" stroke-dasharray="3 3"/></svg>Grey band = below the standard curve's detection range (reported as &lt;)</div></div>
     </div>
     ${nextBar}

@@ -116,6 +116,12 @@ check(api.batchLabel(['A 1', 'A 2', 'A 3']) === 'A 1–A 3' && api.batchLabel(['
   const ib = api.compileMap(api.parsePlateMap(bookOf(mixB))), ibs = ib.plates[0] ? ib.plates[0].subs : [];
   check(ib.errors.length === 0 && ibs.length === 2 && ibs.every(s => s.cols[0][0][0].c === (s.stdLabel === 'YU2' ? 0 : 11)),
     'interleaved assays: each sample uses the blank its name points to' + (ib.errors.length ? ' (' + ib.errors[0] + ')' : ''));
+  // notes: a standard the samples point to by name gets no "read as a standard" note, the confirmations are info, and two
+  // blocks with the same notes ("top", "bottom") list each note once
+  const twoBlocks = api.compileMap(api.parsePlateMap(bookOf([['Plate 1 top'], ...mixB.slice(1), ['Plate 1 bottom'], ...mixB.slice(1).map((r, i) => ['IJKLMNOP'[i], ...r.slice(1)])])));
+  const tb = twoBlocks.plates[0] || {notes: [], info: []};
+  check(twoBlocks.errors.length === 0 && !tb.notes.some(n => /read as a standard/.test(n)), 'interleaved assays: no "read as a standard" note for name-matched standards' + (tb.notes.length ? ' (' + tb.notes.join(' | ') + ')' : ''));
+  check(tb.info.length === 2 && tb.info.every(n => n.startsWith('top, bottom: ')), 'notes shared by two blocks are listed once, naming both (' + tb.info.join(' | ') + ')');
   check(api.stdByName('Mouse 2', [{label: '2'}, {label: '3'}]) === null && api.stdByName('m3 yu2', [{label: 'YU2'}, {label: 'anti10'}]).label === 'YU2'
     && api.stdByName('YU2anti10', [{label: 'YU2'}, {label: 'anti10'}]) === null, 'stdByName: whole words only, position labels never match');
 }

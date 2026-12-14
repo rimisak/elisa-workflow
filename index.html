@@ -411,7 +411,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 .adv-fit .ai-body .ai-check input{width:auto;margin-top:2px}
 .adv-fit .ai-consent{background:var(--flag-wash);border:1px solid #f1c891;border-radius:8px;padding:6px 8px}
 .ai-msg{font-size:12px;margin-top:8px;padding:6px 8px;border-radius:8px}
-.ai-msg.info{background:var(--tmb-wash);color:var(--tmb-deep)}.ai-msg.ok{background:var(--ok-wash);color:var(--ok)}.ai-msg.err{background:var(--bad-wash);color:var(--bad)}
+.ai-msg.info{background:var(--tmb-wash);color:var(--tmb-deep)}.ai-msg.ok{background:var(--ok-wash);color:var(--ok)}.ai-msg.err{background:var(--bad-wash);color:var(--bad)}.ai-msg.warn{background:var(--flag-wash);color:var(--flag);margin-bottom:8px}.ai-msg.warn ul{margin:4px 0 0;padding-left:18px}
 .ai-prop{font-size:12px;margin-top:8px;padding:8px 10px;border:1px solid #d3d9e2;border-radius:10px;background:#f7f9fb}
 .ai-bar{height:6px;background:var(--line-soft);border-radius:4px;margin-top:8px;overflow:hidden}.ai-bar>div{height:100%;background:var(--tmb);transition:width .3s}
 .flag-ai{font-size:12px;color:var(--flag);background:var(--flag-wash);border-radius:8px;padding:4px 8px;margin:4px 0}
@@ -665,7 +665,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers, OD values, fit results, dilutions and standard concentrations (no sample names) to Anthropic, with your own key and after you tick the consent box. <b>Convert to a plate map with Claude</b> (offered for a workbook the app cannot read) sends that workbook's text, <i>including sample names</i>, and the plate file names, again with your own key and its own consent box. Both can also run without a key: you copy the prompt yourself and paste the reply back, and the app sends nothing. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.113.1 &nbsp;·&nbsp; 14/12/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.114.0 &nbsp;·&nbsp; 14/12/2026</div>
 
 <script>
 'use strict';
@@ -2531,33 +2531,41 @@ function mapBlocksFromNames(names, files, is384, seriesST, seriesSA) {
 // A region's name_ranges are A1 ranges (one column or one row of cells) listing, per plate column starting at first_column,
 // the text of that column's series; several ranges are joined with a space (e.g. mouse id + date). `direction` says whether
 // the doses run down the rows from first_row ("down": the first row is the highest concentration / lowest dilution) or up.
+// Recoverable gaps (missing or malformed doses, a region that does not fit) are `warnings`: the doses fall back to the
+// template's ladders and the region is left out, so a sparse workbook still gives a map to check and correct. `errors`
+// only when nothing usable is left.
 function buildMapFromRecipe(wb, rc) {
-  const errors = [];
+  const errors = [], warnings = [];
   // 8 doses, 0 for a position without a series point (a sample well there stays empty, a standard there is its zero calibrator)
-  const num8 = (a, what) => { if (!Array.isArray(a) || a.length !== 8 || a.some(v => !(+v >= 0)) || !a.some(v => +v > 0)) { errors.push(`${what}: 8 numbers (0 or more) expected`); return null; } return a.map(Number); };
-  const std = num8(rc.standard_doses, 'standard doses'), smp = num8(rc.sample_doses, 'sample doses');
+  const num8 = (a, what, def) => {
+    if (Array.isArray(a) && a.length === 8 && a.every(v => +v >= 0) && a.some(v => +v > 0)) return a.map(Number);
+    warnings.push(`${what}: not found in the workbook, placeholder ladder used (${def.map(fmtDose).join(', ')}): correct it in the plate map`);
+    return def;
+  };
+  const std = num8(rc.standard_doses, 'standard concentrations', Array.from({length: 8}, (_, i) => 1000 / Math.pow(5, i)));
+  const smp = num8(rc.sample_doses, 'sample dilutions', Array.from({length: 8}, (_, i) => 50 * Math.pow(3, i)));
   const blocks = [];
   const text = (ws, addr) => { const c = ws && ws[addr]; return c ? String(c.w !== undefined ? c.w : c.v).replace(/\s+/g, ' ').trim() : ''; };
   for (const p of rc.plates || []) {
     (p.regions || []).forEach((rg, ri) => {
       const ws = wb.Sheets[rg.sheet] || wb.Sheets[wb.SheetNames[0]], tag = `plate ${p.number}${rg.label ? ' ' + rg.label : ''}`;
       const r0 = MAP_ROWS.indexOf(String(rg.first_row || '').toUpperCase()), c0 = Math.max(1, +rg.first_column || 1);
-      if (!ws) { errors.push(`${tag}: sheet "${rg.sheet}" not found`); return; }
-      if (r0 < 0 || r0 + 8 > 16) { errors.push(`${tag}: first row "${rg.first_row}" is not a plate row (A-I)`); return; }
+      if (!ws) { warnings.push(`${tag} left out: sheet "${rg.sheet}" not found`); return; }
+      if (r0 < 0 || r0 + 8 > 16) { warnings.push(`${tag} left out: first row "${rg.first_row}" is not a plate row (A-I)`); return; }
       const lists = [];
       for (const rngText of rg.name_ranges || []) {
         let rng;
-        try { rng = XLSX.utils.decode_range(rngText.replace(/\$/g, '')); } catch (e) { errors.push(`${tag}: bad range "${rngText}"`); return; }
+        try { rng = XLSX.utils.decode_range(rngText.replace(/\$/g, '')); } catch (e) { warnings.push(`${tag} left out: bad range "${rngText}"`); return; }
         const cells = [];
         if (rng.s.c === rng.e.c) for (let r = rng.s.r; r <= rng.e.r; r++) cells.push(text(ws, XLSX.utils.encode_cell({r, c: rng.s.c})));
         else if (rng.s.r === rng.e.r) for (let c = rng.s.c; c <= rng.e.c; c++) cells.push(text(ws, XLSX.utils.encode_cell({r: rng.s.r, c})));
-        else { errors.push(`${tag}: range "${rngText}" must be a single column or row`); return; }
+        else { warnings.push(`${tag} left out: range "${rngText}" must be a single column or row`); return; }
         lists.push(cells);
       }
       const n = Math.max(0, ...lists.map(l => l.length));
-      if (!n) { errors.push(`${tag}: no name ranges`); return; }
+      if (!n) { warnings.push(`${tag} left out: no name ranges`); return; }
       const cols = Array.from({length: n}, (_, k) => c0 + k);
-      if (cols[n - 1] > 24) { errors.push(`${tag}: the names run past plate column 24`); return; }
+      if (cols[n - 1] > 24) { warnings.push(`${tag} left out: the names run past plate column 24`); return; }
       const up = String(rg.direction).toLowerCase() === 'up';
       const filled = lists.map(l => l.filter(Boolean).length), most = Math.max(...filled);
       const sparse = lists.map((l, li) => lists.length > 1 && filled[li] > 0 && filled[li] * 2 < most);
@@ -2571,14 +2579,14 @@ function buildMapFromRecipe(wb, rc) {
           .filter(Boolean).join(' ')).replace(/@/g, '-');
         const nm = mapName(raw), d = i2 => up ? 7 - i2 : i2;
         if (nm === 'blank') return 'blank';
-        if (nm !== 'standard' && smp && !smp[d(i)]) return '';
-        return nm === 'standard' ? `standard@${fmtDose(std ? std[d(i)] : 0)}` : `${nm}@${fmtDose(smp ? smp[d(i)] : 0)}`;
+        if (nm !== 'standard' && !smp[d(i)]) return '';
+        return nm === 'standard' ? `standard@${fmtDose(std[d(i)])}` : `${nm}@${fmtDose(smp[d(i)])}`;
       }));
       blocks.push({title: `Plate ${p.number}${rg.label ? ' ' + rg.label : ''}`, hint: ri === 0 ? (p.file_name || '') : '', cols, rowOff: r0, cells});
     });
   }
-  if (!blocks.length) errors.push('the recipe describes no plate');
-  return {aoa: mapAoa(rc.unit, blocks), blocks, errors};
+  if (!blocks.length) errors.push('the recipe describes no plate' + (warnings.length ? ' that fits the workbook (' + warnings.slice(0, 3).join('; ') + ')' : ''));
+  return {aoa: mapAoa(rc.unit || 'ng/mL', blocks), blocks, errors, warnings};
 }
 
 // Buttons: the current metadata (or a template) as a plate map file.
@@ -2614,6 +2622,7 @@ const CONV_SCHEMA = {
   properties: {
     feasible: {type: 'boolean'},
     explanation: {type: 'string'},
+    warnings: {type: 'array', items: {type: 'string'}},
     unit: {type: 'string'},
     standard_doses: {type: 'array', items: {type: 'number'}},
     sample_doses: {type: 'array', items: {type: 'number'}},
@@ -2625,17 +2634,17 @@ const CONV_SCHEMA = {
         required: ['label', 'sheet', 'first_row', 'direction', 'first_column', 'name_ranges'], additionalProperties: false}}},
       required: ['number', 'file_name', 'regions'], additionalProperties: false}}
   },
-  required: ['feasible', 'explanation', 'unit', 'standard_doses', 'sample_doses', 'plates'], additionalProperties: false
+  required: ['feasible', 'explanation', 'warnings', 'unit', 'standard_doses', 'sample_doses', 'plates'], additionalProperties: false
 };
 const CONV_SYSTEM = `You convert a lab's ELISA metadata spreadsheet into a recipe for an analysis tool. The tool analyses plates of up to 24 columns by 16 rows (a 384-well plate read as two halves, rows A-H "top" and rows I-P "bottom", or a 96-well plate with only rows A-H). Every plate column holds one dilution series of 8 wells down the rows (one sample, the standard, or a blank such as water or buffer).
 
 You get a dump of the workbook (each non-empty cell as ADDRESS=text, per sheet) and the plate files that will be paired with it. Find, for every plate and every half, where the NAME of each plate column is written (a row of cells, or a column of cells, one per plate column, e.g. a table whose rows are plate columns 1-24). Names may be spread over several ranges (for example a mouse id in one column and a date in the next); list every range, the tool joins them with a space. A label written only once above several columns (e.g. a subject id "301" above ten time points) can be given as a range over all those columns: in such a sparse range an empty cell repeats the value to its left. Standards and blanks keep their own name. Standards ("Standard", "Std") and blanks ("water", "blank", "buffer") are recognised from their text, so include their cells too. Give the top and the bottom half of a plate separate regions when they have their own standard.
 
-Return: unit (the standard's concentration unit, e.g. "ng/mL", default "ng/mL"); standard_doses = the 8 standard concentrations from the highest (first well down the plate) to the lowest, sample_doses = the 8 sample dilution factors from the lowest dilution (e.g. 50) to the highest (e.g. 1:50 then 3-fold gives 50,150,450,...). Read them from the workbook if given there (dilution tables, notes), otherwise set feasible to false. Each plate has regions (label such as "top" / "bottom", sheet name, first_row = plate row letter where the 8-point series starts (A for the top half, I for the bottom half of a 384 plate), direction "down" if the first well is the highest standard concentration / lowest sample dilution, else "up", first_column = plate column of the first range cell (1 normally), name_ranges as A1 ranges like "B4:B27" (one column or one row each, same length)). Number plates 1.. in the order of their plate files when you can tell, otherwise in workbook order, and set file_name to the plate file that belongs to it when the workbook says so (else "").
+Return: unit (the standard's concentration unit, e.g. "ng/mL", default "ng/mL"); standard_doses = the 8 standard concentrations from the highest (first well down the plate) to the lowest, sample_doses = the 8 sample dilution factors from the lowest dilution (e.g. 50) to the highest (e.g. 1:50 then 3-fold gives 50,150,450,...). Read them from the workbook if given there (dilution tables, notes); if they are not there, use the placeholders standard 1000, 200, 40, 8, 1.6, 0.32, 0.064, 0.0128 and samples 50, 150, 450, 1350, 4050, 12150, 36450, 109350 and say so in warnings. Each plate has regions (label such as "top" / "bottom", sheet name, first_row = plate row letter where the 8-point series starts (A for the top half, I for the bottom half of a 384 plate), direction "down" if the first well is the highest standard concentration / lowest sample dilution, else "up", first_column = plate column of the first range cell (1 normally), name_ranges as A1 ranges like "B4:B27" (one column or one row each, same length)). Number plates 1.. in the order of their plate files when you can tell, otherwise in workbook order, and set file_name to the plate file that belongs to it when the workbook says so (else "").
 
 The workbook may also hold the plate readings (numbers in a plate grid) and a reader's well list with generic labels such as "Sample X1" or "Standard S1": those are not names; use the labels the lab wrote (often a row of names above the readings, and doses in the columns where the row letters would be). A position without a sample (for example a last row left for the blank) gets dose 0.
 
-If the workbook is not an ELISA plate layout, or key information (doses, which cells are names) is missing or ambiguous, set feasible to false and explain in one or two sentences what is missing. Never invent names or doses. Keep explanation short and plain.`;
+Always attempt a conversion. When information is missing or ambiguous (no doses, unclear which cells are names, no standard or blank found, unclear direction, unclear plate pairing), make your best guess from the layout and add one short, plain warning per guess to warnings, saying what you assumed and what the user should check. Set feasible to false only when the workbook holds nothing that could be a plate layout at all (no cells that could name plate columns); then explain in one or two sentences what is missing. Never invent names: names always come from cells. Keep explanation short and plain.`;
 function convDump(wb, maxChars) {
   let out = '', cut = false;
   for (const sn of wb.SheetNames) {
@@ -2675,7 +2684,8 @@ function convHtml() {
   let body;
   if (c.result) {
     const r = c.result;
-    body = `<div class="adv-note">${esc(r.explanation || '')}</div>${r.infoHtml}
+    const warn = r.warnings && r.warnings.length ? `<div class="ai-msg warn"><b>The workbook had too little information for a sure conversion.</b> Claude guessed where it had to; check these before you use the map:<ul>${r.warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul></div>` : '';
+    body = `<div class="adv-note">${esc(r.explanation || '')}</div>${warn}${r.infoHtml}
       <div class="adv-btns"><button class="btn btn-sm" data-ai="convUse">Use this plate map</button>
       <button class="btn btn-secondary btn-sm" data-ai="convDownload">Download the converted file</button></div>
       <div class="adv-note">Check the preview against your own sheet before you use it: Claude read the layout, the names were copied from the cells.</div>`;
@@ -2711,14 +2721,19 @@ async function convRun() {
 }
 function convHandle(c, wb, rc) {
   c.manualOpen = false;
-    if (!rc.feasible) { c.msg = {text: 'Claude could not build a plate map: ' + (rc.explanation || 'the layout is unclear.'), kind: 'err'}; return; }
-    const res = buildMapFromRecipe(wb, rc);
-    if (res.errors.length) { c.msg = {text: 'The recipe does not fit the workbook: ' + res.errors.slice(0, 4).join('; '), kind: 'err'}; return; }
-    const out = mapBytes(mapWorkbook(res.aoa, 24));
-    let full; try { full = parseMetadata(out); } catch (e) { full = null; }
-    if (!full || !full.map || full.map.errors.length) { c.msg = {text: 'The converted file is not valid: ' + ((full && full.map && full.map.errors || []).slice(0, 3).join('; ') || 'no plates found'), kind: 'err'}; return; }
-    c.result = {bytes: out, name: c.name.replace(/\.xlsx?$/i, '') + ' (plate map).xlsx', explanation: rc.explanation, infoHtml: mapInfoHtml(full, true)};
-    c.msg = null;
+  // Attempt a conversion whenever Claude named any region: a sparse workbook gives a map with warnings to check, not a refusal.
+  const hasRegions = (rc.plates || []).some(p => (p.regions || []).length);
+  if (!rc.feasible && !hasRegions) { c.msg = {text: 'Claude could not build a plate map: ' + (rc.explanation || 'the layout is unclear.'), kind: 'err'}; return; }
+  const res = buildMapFromRecipe(wb, rc);
+  if (res.errors.length) { c.msg = {text: 'The recipe does not fit the workbook: ' + res.errors.slice(0, 4).join('; '), kind: 'err'}; return; }
+  const warnings = [...(rc.feasible ? [] : ['Claude was unsure this workbook holds a usable layout (see the note above)']),
+    ...(Array.isArray(rc.warnings) ? rc.warnings.filter(w => typeof w === 'string' && w.trim()) : []), ...res.warnings];
+  const out = mapBytes(mapWorkbook(res.aoa, 24));
+  let full; try { full = parseMetadata(out); } catch (e) { full = null; }
+  if (!full || !full.map || !full.map.plates.length) { c.msg = {text: 'The converted file is not valid: ' + ((full && full.map && full.map.errors || []).slice(0, 3).join('; ') || 'no plates found'), kind: 'err'}; return; }
+  if (full.map.errors.length) warnings.push('The converted plate map still has problems (listed in the preview): download it, fix them in Excel and drop it as the plate map.');
+  c.result = {bytes: out, name: c.name.replace(/\.xlsx?$/i, '') + ' (plate map).xlsx', explanation: rc.explanation, warnings, infoHtml: mapInfoHtml(full, true)};
+  c.msg = null;
 }
 function convUserText(wb) {
   const f = convFiles();

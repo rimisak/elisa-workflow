@@ -264,7 +264,11 @@ const rt = (n384) => {
   check(c2.errors.length === 0 && c2.plates[0].subs.length === 6 && c2.plates[0].subs[0].names[1] === 'M1 Sep-25-2026' && c2.plates[0].subs[3].names[1] === 'M1 Nov-24-2026', 'recipe: names are the cell texts joined (id + date), region by region');
   check(c2.plates[0].subs[0].names[11] === 'standard' && c2.plates[0].hint === 'one.CSV', 'recipe: standard recognised, file name kept as hint');
   const bad = api.buildMapFromRecipe(src, {...rc, sample_doses: [1, 2, 3]});
-  check(bad.errors.some(e => /sample doses/.test(e)), 'recipe: wrong dose list is an error');
+  check(!bad.errors.length && bad.warnings.some(e => /sample dilutions/.test(e)) && bad.aoa.some(r => r.some((v, k) => v === 'M1 Sep-25-2026' && r[k + 1] === 50)), 'recipe: a missing dose list falls back to the placeholder ladder with a warning');
+  const half = api.buildMapFromRecipe(src, {...rc, plates: [{number: 1, regions: [rc.plates[0].regions[0], {...rc.plates[0].regions[1], first_row: 'Z'}]}]});
+  check(!half.errors.length && half.blocks.length === 1 && half.warnings.some(e => /bottom left out/.test(e)), 'recipe: a region that does not fit is left out with a warning');
+  const none = api.buildMapFromRecipe(src, {...rc, plates: [{number: 1, regions: [{...rc.plates[0].regions[0], first_row: 'Z'}]}]});
+  check(none.errors.length === 1, 'recipe: nothing usable left is an error');
   const up = api.buildMapFromRecipe(src, {...rc, plates: [{number: 1, regions: [{...rc.plates[0].regions[0], direction: 'up'}]}]});
   check(up.aoa.some(r => r.some((v, k) => v === 'M1 Sep-25-2026' && r[k + 1] === 109350)), 'recipe: direction "up" reverses the doses (name and dose in separate cells)');
   check(up.aoa.merges.length > 0 && up.aoa.some(r => r.includes('dose')), 'writer: dose columns with a merged column number above each pair');

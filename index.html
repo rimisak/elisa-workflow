@@ -146,8 +146,9 @@ h1{font-size:28px;font-weight:500;letter-spacing:-.02em;line-height:1.1}
 .progress-fill{height:100%;width:0;background:linear-gradient(90deg,var(--tmb) 0%,#4f7fd6 55%,var(--stop) 100%);border-radius:999px;}
 .progress-meta{display:flex;justify-content:space-between;gap:12px;margin-top:6px;font-size:12px;color:var(--muted)}
 .sec{margin-bottom:6px}
-.sec-head{display:flex;align-items:center;gap:14px;background:transparent;border-radius:12px;padding:10px 12px 10px 0;cursor:pointer;user-select:none}
-.sec-head:hover{background:rgba(23,32,51,.04)}
+/* The header is a capsule whose round ends are concentric with the step well (left) and the open/close well (right): 6 px of air all round, radius = 6 + 17. The negative margin keeps the well on the rail. */
+.sec-head{--hp:6px;display:flex;align-items:center;gap:14px;background:transparent;border-radius:999px;padding:var(--hp);margin:0 calc(-1 * var(--hp));cursor:pointer;user-select:none;transition:background .15s}
+.sec-head:hover{background:rgba(23,32,51,.05)}
 /* Step markers are drawn as microplate wells: empty, developing (substrate blue), stopped (yellow), or red on an error. */
 .sec-num{width:34px;height:34px;border-radius:50%;background:radial-gradient(circle at 50% 38%,#fff 0 52%,#f3f5f8 70%,#dfe4eb 100%);box-shadow:inset 0 0 0 2px var(--line),inset 0 2px 4px rgba(23,32,51,.12);color:var(--muted);font-size:14px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;transition:background .5s,color .5s,box-shadow .5s}
 .sec[data-state=busy] .sec-num{background:radial-gradient(circle at 50% 35%,#4f7fd6 0,var(--tmb) 70%);box-shadow:inset 0 0 0 2px var(--tmb-deep),inset 0 2px 5px rgba(0,0,0,.25);color:#fff}
@@ -160,7 +161,11 @@ h1{font-size:28px;font-weight:500;letter-spacing:-.02em;line-height:1.1}
 .sec-badge.busy{background:var(--tmb-wash);color:var(--tmb-deep)}
 .sec-badge.done{background:var(--ok-wash);color:var(--ok)}
 .sec-badge.err{background:var(--bad-wash);color:var(--bad)}
-.sec-chev{color:var(--muted);transition:transform .2s;font-size:22px;line-height:1}
+/* Open/close control: an empty well at the right end of the capsule, the chevron drawn as two strokes so it sits dead centre. */
+.sec-chev{width:34px;height:34px;border-radius:50%;flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;color:var(--muted);background:#fff;box-shadow:inset 0 0 0 1.5px var(--line);transition:transform .2s,color .15s,box-shadow .15s}
+.sec-chev::before{content:"";width:8px;height:8px;border:solid currentColor;border-width:0 2px 2px 0;border-radius:0 0 2px 0;transform:translateY(-2px) rotate(45deg)}
+.sec-head:hover .sec-chev{color:var(--tmb);box-shadow:inset 0 0 0 1.5px var(--tmb)}
+@media (prefers-reduced-motion:reduce){.sec-head,.sec-chev{transition:none}}
 .sec:not(.open) .sec-chev{transform:rotate(-90deg)}
 .sec-body{display:none;margin-top:6px}
 /* Outside the review, the open steps hang off one rail that runs down from their well, so the page reads as a protocol. */
@@ -517,7 +522,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 <div class="sec open" id="secUpload">
   <div class="sec-head" onclick="toggleSection('secUpload')">
     <span class="sec-num">1</span><span class="sec-title">Upload</span>
-    <span class="sec-badge idle" id="badgeUpload">Waiting for files</span><span class="sec-chev">▾</span>
+    <span class="sec-badge idle" id="badgeUpload">Waiting for files</span><span class="sec-chev" aria-hidden="true"></span>
   </div>
   <div class="sec-body">
 <!-- CSV Drop Zone -->
@@ -570,7 +575,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 <div class="sec open" id="secProcessing">
   <div class="sec-head" onclick="toggleSection('secProcessing')">
     <span class="sec-num">2</span><span class="sec-title">Processing</span>
-    <span class="sec-badge idle" id="badgeProcessing">Not started</span><span class="sec-chev">▾</span>
+    <span class="sec-badge idle" id="badgeProcessing">Not started</span><span class="sec-chev" aria-hidden="true"></span>
   </div>
   <div class="sec-body">
 <!-- Analysis options -->
@@ -635,7 +640,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
   <div class="sec-head" onclick="toggleSection('secReview')">
     <span class="sec-num">3</span><span class="sec-title" style="flex:none">Reviewing</span>
     <span class="hist-btns" onclick="event.stopPropagation()"><button type="button" class="icon-btn" data-hist="undo" title="Undo (⌘Z / Ctrl+Z)" aria-label="Undo" disabled><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button><button type="button" class="icon-btn" data-hist="redo" title="Redo (⇧⌘Z / Ctrl+Y)" aria-label="Redo" disabled><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg></button></span>
-    <span class="sec-badge idle" id="badgeReview">Not started</span><span class="sec-chev">▾</span>
+    <span class="sec-badge idle" id="badgeReview">Not started</span><span class="sec-chev" aria-hidden="true"></span>
   </div>
   <div class="sec-body">
 <div class="sec-empty" id="reviewEmpty">Process your data to review the curves here.</div>
@@ -649,7 +654,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 <div class="sec" id="secDownload">
   <div class="sec-head" onclick="toggleSection('secDownload')">
     <span class="sec-num">4</span><span class="sec-title">Download</span>
-    <span class="sec-badge idle" id="badgeDownload">Not started</span><span class="sec-chev">▾</span>
+    <span class="sec-badge idle" id="badgeDownload">Not started</span><span class="sec-chev" aria-hidden="true"></span>
   </div>
   <div class="sec-body">
 <div class="card">

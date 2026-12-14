@@ -665,7 +665,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers, OD values, fit results, dilutions and standard concentrations (no sample names) to Anthropic, with your own key and after you tick the consent box. <b>Convert to a plate map with Claude</b> (offered for a workbook the app cannot read) sends that workbook's text, <i>including sample names</i>, and the plate file names, again with your own key and its own consent box. Both can also run without a key: you copy the prompt yourself and paste the reply back, and the app sends nothing. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.112.0 &nbsp;·&nbsp; 11/12/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.113.0 &nbsp;·&nbsp; 14/12/2026</div>
 
 <script>
 'use strict';
@@ -2172,20 +2172,32 @@ function batchLabel(names) {
 // Cuts one region into batches of at most 10 samples, each a 96-well plate: [blank] + samples + standard (standard last,
 // copied into every batch; the blank wells too). Samples are spread evenly over the batches.
 const BATCH_MAX = 10;
+// The standard a sample's name points to: a standard's label as a whole word of the name, any case ("Mouse3-YU2",
+// "YU2 mouse 3" → "standard YU2"). Position labels (top, A, 2…) never count, so "Mouse 2" is not read as "standard 2".
+// null unless exactly one standard matches.
+function stdByName(name, stds) {
+  const words = t => String(t).toLowerCase().split(/[^a-z0-9µ]+/).filter(Boolean).join(' ');
+  const n = ' ' + words(name) + ' ';
+  const hit = stds.filter(x => x.label && !MAP_LABEL.test(x.label.trim()) && words(x.label) && n.includes(' ' + words(x.label) + ' '));
+  return hit.length === 1 ? hit[0] : null;
+}
 function planRegion(rg, lad) {
   const errors = [], notes = [];
   const ser = regionSeries(rg.cells, lad, errors, notes);
   const S = ser.samples, stds = ser.stds;
   if (!S.length && !stds.length) { errors.push('no sample or standard series found'); return {subs: [], errors, notes}; }
-  // Which standard serves which samples: the one in the same half of the plate (rows A-H / I-P); a region with a single
+  // Which standard serves which samples: a sample whose name carries a standard's label ("S1-YU2" → "standard YU2", two
+  // assays interleaved on one plate); else the one in the same half of the plate (rows A-H / I-P); a region with a single
   // standard serves all its samples. Anything else is ambiguous and must be split into blocks.
   const own = new Map();
+  let byName = 0;
   for (const sr of S) {
-    const same = stds.filter(x => x.band === sr.band);
+    const same = stds.filter(x => x.band === sr.band), named = stds.length > 1 ? stdByName(sr.name, stds) : null;
     if (stds.length === 0) own.set(sr, -1);
     else if (stds.length === 1) own.set(sr, 0);
+    else if (named) { own.set(sr, stds.indexOf(named)); byName++; }
     else if (same.length === 1) own.set(sr, stds.indexOf(same[0]));
-    else errors.push(`"${sr.name}": there are ${stds.length} standards and ${same.length ? 'several in its half of the plate' : 'none in its half of the plate'}; put the standard that belongs to it in the same rows, or split the plate into blocks`);
+    else errors.push(`"${sr.name}": there are ${stds.length} standards and ${same.length ? 'several in its half of the plate' : 'none in its half of the plate'}; end the sample's name with its standard's label (as in "S1 ${stds[0].label || 'A'}" for "standard ${stds[0].label || 'A'}"), put its standard in the same rows, or split the plate into blocks`);
   }
   if (errors.length) return {subs: [], errors, notes};
   // Blanks: every blank well of the region is used for all samples (averaged per dose step), unless the blanks carry different names
@@ -2239,7 +2251,7 @@ function planRegion(rg, lad) {
   if (blankSplit) notes.push(`${blanks.length} named blanks (${blanks.map(x => x.label || x.name).join(', ')}): each sample uses the blank in its own half of the plate`);
   else if (blanks.length && blanks[0].wells.length > 8) notes.push('all blank wells are averaged per dose step and used for every sample');
   if (!stds.length) notes.push('no standard in this region (borrow one from another plate in the review)');
-  if (many) notes.push(`${stds.length} standards (${stds.map(x => x.label || x.name).join(', ')}): each sample uses the standard in its own half of the plate`);
+  if (many) notes.push(`${stds.length} standards (${stds.map(x => x.label || x.name).join(', ')}): ${byName === S.length ? 'each sample uses the standard whose label is in its name' : byName ? `${byName} of ${S.length} samples use the standard whose label is in their name, the others the standard in their own half of the plate` : 'each sample uses the standard in its own half of the plate'}`);
   return {subs, errors, notes, nSamples: S.length, stdNames: stds.map(x => x.label || x.name), blankSplit};
 }
 // Whole workbook: every plate's regions → subplates, each series with its own doses. Returns the compiled state used by the
@@ -2431,7 +2443,7 @@ const MAP_NOTES = [
   '1.  Fill the yellow cells: the standard unit and, for every well, a name and a dose.',
   '2.  Each plate region is one block, titled "Plate 1" or "Plate 1 top" (column B of the title row may hold the plate file\'s name). Every plate column has two sheet columns, name and dose, under one merged column number.',
   '3.  Dose = dilution factor for samples (50 means 1:50), concentration for the standard (in the unit above). Wells with the same name form one series of 8 doses; the doses set the order, so a series may run in any direction. The dose column copies and pastes as a whole.',
-  '4.  Call the standard "standard" and empty wells "blank" (water and buffer work too; no dose needed). Leave unused wells empty. Different standards on one plate (say top and bottom half)? Name them "standard top", "standard bottom": every sample is fitted against the standard in its own half of the plate (rows A–H or I–P). All wells called "blank" are averaged and used for every sample; name them "blank top" and "blank bottom" to use them half by half.',
+  '4.  Call the standard "standard" and empty wells "blank" (water and buffer work too; no dose needed). Leave unused wells empty. Different standards on one plate (say top and bottom half)? Name them "standard top", "standard bottom": every sample is fitted against the standard in its own half of the plate (rows A–H or I–P). Two assays mixed on one plate? Name the standards after them ("standard YU2", "standard anti10") and end every sample name with its assay ("S1-YU2"): each sample is fitted against the standard its name points to. All wells called "blank" are averaged and used for every sample; name them "blank top" and "blank bottom" to use them half by half.',
   '5.  All sample series share one dilution series and all standard series another (a constant factor per step). Wells with the same name and dose are replicates and are averaged; the review shows their %CV and lets you leave a single replicate out.',
   '6.  A plate is cut into 96-well plates of at most 11 samples + the standard (copied into each). Use several blocks for one plate ("Plate 1 top", "Plate 1 bottom") when its parts have their own standard or are different assays; names are only compared inside a block.'
 ];

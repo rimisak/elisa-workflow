@@ -28,7 +28,7 @@ function grab(name) {
   return appJs.slice(i, k + 1);
 }
 const names = ['BATCH_MAX', 'batchLabel', 'subOrigin', 'NOTE_COLS', 'TEMPLATE_YELLOW', 'MAP_SHEETS', 'MAP_ROWS', 'SUB_LETTERS', 'mapSheetOf', 'mapName', 'parseDose', 'parseWell', 'parsePlateMap', 'MAP_LABEL', 'MAP_LOOKALIKE', 'MAP_STEPS', 'STD_MIN_DOSES', 'padSteps', 'fmtDose',
-  'SINGLE_MAX_REPS', 'regionSeries', 'planRegion', 'compileMap', 'pairMapPlates', 'buildSubBlocks', 'subReplicates', 'isIdentitySub', 'compileFiles',
+  'SINGLE_MAX_REPS', 'regionSeries', 'stdByName', 'planRegion', 'compileMap', 'pairMapPlates', 'buildSubBlocks', 'subReplicates', 'isIdentitySub', 'compileFiles',
   'exKey', 'getSeries', 'REP_CV_WARN', 'repStats', 'repMarkers',
   'SUBPLATES', 'subplateOf384', 'split384Text', 'mapAoa', 'mapWorkbook', 'mapBlocksFromNames', 'buildMapFromRecipe', 'MAP_NOTES',
   'parseCsvText', 'detectReader', 'splitReaderLine', 'readerNumber', 'pickDelimiter', 'blockWavelength', 'parseReaderText', 'readerToCanonicalText', 'normalizePlateText', 'parse384Blocks', 'parseWellList', 'plateReadProblem', 'READER_PATTERNS', 'fileWorkbook', 'cellReading', 'adapt384Text', 'adaptBuild', 'splitCombinedWorkbook', 'mapBytes'];
@@ -103,6 +103,16 @@ check(api.batchLabel(['A 1', 'A 2', 'A 3']) === 'A 1–A 3' && api.batchLabel(['
   // ambiguous: two standards in the same half
   const amb = api.compileMap(api.parsePlateMap(bookOf([['Plate 1'], ...half(0, 'top', 'Sep-25').map((r, k) => r.map((v, c) => c === 23 ? 'Standard other@' + STD[k] : v))])));
   check(amb.errors.some(e => /standards/.test(e)), 'ambiguous standards (two in one half) are reported');
+  // two assays interleaved in one half: each sample names its standard ("S1-YU2" → "standard YU2")
+  const mix = [['Plate 1'], ...Array.from({length: 8}, (_, i) => ['ABCDEFGH'[i], 'blank',
+    ...Array.from({length: 8}, (_, c) => `S${c + 1}-${c % 2 ? 'anti10' : 'YU2'}@${SMP[i]}`), `standard anti10@${STD[i]}`, `Standard YU2@${STD[i]}`])];
+  const im = api.compileMap(api.parsePlateMap(bookOf(mix)));
+  const ims = im.plates[0] ? im.plates[0].subs : [];
+  check(im.errors.length === 0 && ims.length === 2, 'interleaved assays: no errors, one batch per standard' + (im.errors.length ? ' (' + im.errors[0] + ')' : ''));
+  check(ims.every(s => s.names.slice(1, 11).filter(Boolean).every(n => n.endsWith('-' + s.stdLabel)) && s.cols[11][0][0].c === (s.stdLabel === 'anti10' ? 9 : 10)),
+    'interleaved assays: every sample is fitted against the standard its name points to');
+  check(api.stdByName('Mouse 2', [{label: '2'}, {label: '3'}]) === null && api.stdByName('m3 yu2', [{label: 'YU2'}, {label: 'anti10'}]).label === 'YU2'
+    && api.stdByName('YU2anti10', [{label: 'YU2'}, {label: 'anti10'}]) === null, 'stdByName: whole words only, position labels never match');
 }
 
 // ---- blanks: all blank wells serve all samples, unless the blanks carry different names ----

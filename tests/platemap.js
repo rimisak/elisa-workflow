@@ -111,6 +111,11 @@ check(api.batchLabel(['A 1', 'A 2', 'A 3']) === 'A 1–A 3' && api.batchLabel(['
   check(im.errors.length === 0 && ims.length === 2, 'interleaved assays: no errors, one batch per standard' + (im.errors.length ? ' (' + im.errors[0] + ')' : ''));
   check(ims.every(s => s.names.slice(1, 11).filter(Boolean).every(n => n.endsWith('-' + s.stdLabel)) && s.cols[11][0][0].c === (s.stdLabel === 'anti10' ? 9 : 10)),
     'interleaved assays: every sample is fitted against the standard its name points to');
+  // ... and named blanks are matched the same way ("blank YU2" in column 1, "blank anti10" in column 2)
+  const mixB = mix.map(r => r.length > 1 ? r.map((v, c) => c === 1 ? 'blank YU2' : v).concat(['blank anti10']) : r);
+  const ib = api.compileMap(api.parsePlateMap(bookOf(mixB))), ibs = ib.plates[0] ? ib.plates[0].subs : [];
+  check(ib.errors.length === 0 && ibs.length === 2 && ibs.every(s => s.cols[0][0][0].c === (s.stdLabel === 'YU2' ? 0 : 11)),
+    'interleaved assays: each sample uses the blank its name points to' + (ib.errors.length ? ' (' + ib.errors[0] + ')' : ''));
   check(api.stdByName('Mouse 2', [{label: '2'}, {label: '3'}]) === null && api.stdByName('m3 yu2', [{label: 'YU2'}, {label: 'anti10'}]).label === 'YU2'
     && api.stdByName('YU2anti10', [{label: 'YU2'}, {label: 'anti10'}]) === null, 'stdByName: whole words only, position labels never match');
 }

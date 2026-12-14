@@ -227,6 +227,7 @@ body:not(.rv-lock) .sec-body{margin-left:16px;padding:4px 0 8px 32px;border-left
 .dash-hit{stroke-opacity:0;pointer-events:stroke;cursor:help}.dash-hit:hover{stroke-opacity:.2}
 #chartTip{position:fixed;z-index:50;pointer-events:none;background:var(--ink);color:#fff;font-size:12px;padding:5px 8px;border-radius:6px;display:none;white-space:nowrap}
 #chartTip.act{pointer-events:auto}
+#chartTip.wrap{white-space:normal;max-width:300px;line-height:1.45}
 #chartTip .tip-acts{display:flex;gap:6px;margin-top:6px}
 #chartTip button{border:1px solid var(--flag-line);border-radius:999px;padding:3px 12px;font-size:12px;cursor:pointer;background:var(--flag-wash);color:var(--flag)}
 #chartTip button:hover{background:#fbe3c6}
@@ -665,7 +666,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers, OD values, fit results, dilutions and standard concentrations (no sample names) to Anthropic, with your own key and after you tick the consent box. <b>Convert to a plate map with Claude</b> (offered for a workbook the app cannot read) sends that workbook's text, <i>including sample names</i>, and the plate file names, again with your own key and its own consent box. Both can also run without a key: you copy the prompt yourself and paste the reply back, and the app sends nothing. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.114.1 &nbsp;·&nbsp; 14/12/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.114.2 &nbsp;·&nbsp; 14/12/2026</div>
 
 <script>
 'use strict';
@@ -4524,11 +4525,11 @@ function belowRangeShadeSvg(pc, S, yd, labelLeft) {
   const x0 = CPAD.l, x1 = CHART_W - CPAD.r, yEdge = S.Y(clampTo(edge, yd.min, yd.max));
   const yA = comp ? CPAD.t : yEdge, yB = comp ? yEdge : CHART_H - CPAD.b, h = yB - yA;
   if (!(h > 0.5)) return '';
-  const tip = escapeXml(`Below the standard curve's range (OD ${comp ? '≥' : '≤'} ${edge.toFixed(3)}): concentrations read here are reported as "<"`);
-  let g = `<g class="below-shade" pointer-events="none"><rect x="${x0}" y="${yA.toFixed(1)}" width="${x1 - x0}" height="${h.toFixed(1)}" fill="#8791a1" opacity=".16"/>`;
+  const tip = escapeXml(`Below the detection range. The standard curve is only reliable between its lowest and highest quantifiable OD; here the OD is ${comp ? 'above' : 'below'} ${edge.toFixed(3)}, so the standard curve cannot tell concentrations apart. A sample whose reading falls in this band gets its concentration reported as "<" (less than) the value at the dashed line, not as an exact number.`);
+  let g = `<g class="below-shade" data-tip="${tip}"><rect x="${x0}" y="${yA.toFixed(1)}" width="${x1 - x0}" height="${h.toFixed(1)}" fill="#8791a1" opacity=".16"/>`;
   g += `<line x1="${x0}" y1="${yEdge.toFixed(1)}" x2="${x1}" y2="${yEdge.toFixed(1)}" stroke="#8791a1" stroke-width="1" stroke-dasharray="3 3"/>`;
   if (h >= 12) g += `<text x="${labelLeft ? x0 + 5 : x1 - 5}" y="${(comp ? yA + 11 : yB - 4).toFixed(1)}" font-size="9" fill="#5b6576" text-anchor="${labelLeft ? 'start' : 'end'}">below detection range</text>`;
-  g += `<title>${tip}</title></g>`;
+  g += `</g>`;
   return g;
 }
 // A sample's concentration is below the standard curve's range (shown by the shaded band, not highlighted per sample).
@@ -4553,9 +4554,9 @@ function outsideDilutionsShadeSvg(pc, S, xd) {
   if (!doses.length) return '';
   const lo = Math.min(...doses), hi = Math.max(...doses), y0 = CPAD.t, y1 = CHART_H - CPAD.b, x0 = CPAD.l, x1 = CHART_W - CPAD.r;
   let g = '';
-  const band = (a, b, label, anchor) => {
+  const band = (a, b, label, anchor, tip) => {
     if (!(b - a > 0.5)) return;
-    g += `<rect x="${a.toFixed(1)}" y="${y0}" width="${(b - a).toFixed(1)}" height="${y1 - y0}" fill="#8791a1" opacity=".16"/>`;
+    g += `<g data-tip="${escapeXml(tip)}"><rect x="${a.toFixed(1)}" y="${y0}" width="${(b - a).toFixed(1)}" height="${y1 - y0}" fill="#8791a1" opacity=".16"/>`;
     const edge = anchor === 'end' ? a : b;
     g += `<line x1="${edge.toFixed(1)}" y1="${y0}" x2="${edge.toFixed(1)}" y2="${y1}" stroke="#8791a1" stroke-width="1" stroke-dasharray="3 3"/>`;
     // Wide band: label across the top; narrow band: label written upwards along the band.
@@ -4564,11 +4565,13 @@ function outsideDilutionsShadeSvg(pc, S, xd) {
       const cx = ((a + b) / 2 + 3).toFixed(1), cy = (y0 + 6).toFixed(1);
       g += `<text x="${cx}" y="${cy}" font-size="9" fill="#5b6576" text-anchor="end" transform="rotate(-90 ${cx} ${cy})">${label}</text>`;
     }
+    g += '</g>';
   };
-  if (lo > xd.min) band(x0, S.X(Math.min(lo, xd.max)), 'below measured range', 'start');
-  if (hi < xd.max) band(S.X(Math.max(hi, xd.min)), x1, 'above measured range', 'end');
+  const rangeTxt = `This plate measured dilutions from 1:${fmtTick(lo)} to 1:${fmtTick(hi)}.`;
+  if (lo > xd.min) band(x0, S.X(Math.min(lo, xd.max)), 'below measured range', 'start', `Below the measured range. ${rangeTxt} Dilution factors left of the dashed line are lower than the least-diluted well, so no readings exist there and the curve is only extended by the fit. An ED50 in this band is extrapolated: the sample is stronger than the first dilution can resolve, so treat the value as approximate.`);
+  if (hi < xd.max) band(S.X(Math.max(hi, xd.min)), x1, 'above measured range', 'end', `Above the measured range. ${rangeTxt} Dilution factors right of the dashed line are higher than the most-diluted well, so no readings exist there and the curve is only extended by the fit. An ED50 in this band is extrapolated: the sample is weaker than the last dilution can resolve, so treat the value as approximate.`);
   if (!g) return '';
-  return `<g class="outside-shade" pointer-events="none">${g}<title>${escapeXml(`Outside the measured range (dilutions 1:${fmtTick(lo)} to 1:${fmtTick(hi)}): an ED50 here is extrapolated`)}</title></g>`;
+  return `<g class="outside-shade">${g}</g>`;
 }
 
 function renderSampleChart(pc) {
@@ -5743,12 +5746,17 @@ function clearPlateExclusions(p) {
   tip.id = 'chartTip';
   document.body.appendChild(tip);
   let anchor = null, timer = 0; // anchor = suggested point whose buttons are showing
-  const place = e => { tip.style.left = (e.clientX + 12) + 'px'; tip.style.top = (e.clientY + 14) + 'px'; };
+  const place = e => {
+    const w = tip.offsetWidth, h = tip.offsetHeight;
+    tip.style.left = Math.max(4, Math.min(e.clientX + 12, innerWidth - w - 4)) + 'px';
+    tip.style.top = (e.clientY + 14 + h > innerHeight ? Math.max(4, e.clientY - h - 8) : e.clientY + 14) + 'px';
+  };
   const hide = () => { clearTimeout(timer); timer = 0; anchor = null; tip.className = ''; tip.style.display = 'none'; };
   const show = (el, e) => {
     hide();
     if (!el || !el.isConnected) return;
     tip.textContent = el.dataset.tip; tip.style.display = 'block';
+    if (el.dataset.tip.length > 70) tip.className = 'wrap';
     const key = el.dataset.sug, rk = el.dataset.rep, st = rk ? repOf(rk) : null;
     if (!key && !st) { place(e); return; }
     anchor = el; tip.className = 'act';

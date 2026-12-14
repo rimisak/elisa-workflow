@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Working rules for every change
 
-- **Update the footer on every change.** The page footer in `index.html` (`.page-footer`, near the end of the markup) reads `Kasimir Reich · v<version> · <DD/MM/YYYY>`. Set the date to today's date and bump the version in the same edit. Version scheme: `MAJOR.MINOR.PATCH` — patch for fixes and tweaks, minor for new features, major for breaking changes to the workflow or output layout. Current: v1.115.0
+- **Update the footer on every change.** The page footer in `index.html` (`.page-footer`, near the end of the markup) reads `Kasimir Reich · v<version> · <DD/MM/YYYY>`. Set the date to today's date and bump the version in the same edit. Version scheme: `MAJOR.MINOR.PATCH` — patch for fixes and tweaks, minor for new features, major for breaking changes to the workflow or output layout. Current: v1.115.1
 - **Commit after each edit.** When a change is finished, commit it straight away (small, focused commits; message explains the why). Don't let edits pile up uncommitted.
 - **Put every new PR in the local clone for testing.** The owner tests in their Mac clone (`~/Documents/Claude Code/ELISA-Workflow-App`), not in a separate preview folder. Once a PR is pushed, switch that clone to the PR's branch (`git fetch origin <branch> && git switch <branch>`, after checking `git status` is clean; never discard local changes) and say in the reply that it is ready to open there. After the PR is merged or closed, switch the clone back to `main`, which the launchd job `com.rimisak.elisa-workflow-sync` pulls every 10 minutes.
 

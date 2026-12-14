@@ -369,5 +369,37 @@ const rt = (n384) => {
   check(row7.slice(0, 5).every(v => v === '') && row7[5] === 'standard@0', 'dose 0 leaves a sample well empty and makes the standard\'s zero calibrator');
 }
 
+// ---- the template's notes: they read back as no block, and the worked examples in them compile as described ----
+{
+  const viaFile = (blocks, n384) => { const wb = api.mapWorkbook(api.mapAoa('ng/mL', blocks), n384 ? 24 : 12, true);
+    return api.compileMap(api.parsePlateMap(XLSX.read(XLSX.write(wb, {bookType: 'xlsx', type: 'array'}), {type: 'array'}))); };
+  const ST = Array.from({length: 8}, (_, i) => 1000 / Math.pow(5, i)), SA = Array.from({length: 8}, (_, i) => 50 * Math.pow(3, i));
+  const cols24 = Array.from({length: 24}, (_, j) => j + 1), cols12 = cols24.slice(0, 12);
+  // the blank 384 template, as plateMapFromCurrent writes it
+  const tpl = viaFile([1, 2].map(f => ({title: `Plate ${f}`, hint: `plate ${f}`, cols: cols24, rowOff: 0,
+    cells: Array.from({length: 16}, (_, i) => cols24.map(c => c === 24 ? `standard@${ST[i % 8]}` : c === 23 ? 'blank' : `sample ${c + 22 * (i >> 3)}@${SA[i % 8]}`))})), true);
+  check(tpl.errors.length === 0 && tpl.plates.length === 2 && tpl.plates.every(p => p.subs.length === 5 && p.subs.reduce((a, s) => a + s.nSamples, 0) === 44), 'template: the notes are not read as blocks, 2 plates × 44 samples in 5 batches' + (tpl.errors.length ? ' (' + tpl.errors.join(' | ') + ')' : ''));
+  const heads = api.MAP_NOTES.filter(t => t.startsWith('## ')).length;
+  check(heads >= 4 && api.mapAoa('ng/mL', []).noteHeads.size === heads && !api.mapAoa('ng/mL', []).some(r => /^## /.test(String(r[0] || ''))), 'template: section headings are marked and written without the marker');
+  // A: 96-well, blank + 10 samples + standard
+  const exA = viaFile([{title: 'Plate 1', cols: cols12, rowOff: 0, cells: Array.from({length: 8}, (_, i) => cols12.map(c => c === 1 ? 'blank' : c === 12 ? `standard@${ST[i]}` : `S${c - 1}@${SA[i]}`))}]);
+  check(exA.errors.length === 0 && exA.plates[0].subs.length === 1 && exA.plates[0].subs[0].nSamples === 10, 'example A: one batch of 10 samples');
+  // B: two assays in alternating columns, blanks named per assay, then all called "blank"
+  const exB = blank => viaFile([{title: 'Plate 1', cols: cols24, rowOff: 0, cells: Array.from({length: 16}, (_, i) => cols24.map(c => {
+    const a = c % 2 ? 'YU2' : 'anti10';
+    if (i >= 8) return c <= 2 ? (blank ? 'blank' : `blank ${a}`) : '';
+    return c <= 2 ? `standard ${a}@${ST[i]}` : `M${Math.ceil((c - 2) / 2)}-${a}@${SA[i]}`; }))}], true);
+  [false, true].forEach(same => { const b = exB(same), subs = b.plates[0] ? b.plates[0].subs : [];
+    check(b.errors.length === 0 && subs.length === 4 && subs.every(s => s.names.slice(1, 11).filter(Boolean).every(n => n.endsWith(s.stdLabel))), `example B (${same ? 'one blank' : 'blank per assay'}): every sample with its own assay's standard` + (b.errors.length ? ' (' + b.errors.join(' | ') + ')' : '')); });
+  // C: one standard per half
+  const exC = viaFile([{title: 'Plate 1', cols: cols24, rowOff: 0, cells: Array.from({length: 16}, (_, i) => cols24.map(c => c === 24 ? `standard ${i < 8 ? 'top' : 'bottom'}@${ST[i % 8]}` : c <= 4 ? `S${c + 4 * (i >> 3)}@${SA[i % 8]}` : ''))}], true);
+  check(exC.errors.length === 0 && exC.plates[0].subs.length === 2 && exC.plates[0].subs.find(s => s.stdLabel === 'top').names.includes('S1') && exC.plates[0].subs.find(s => s.stdLabel === 'bottom').names.includes('S5'), 'example C: top samples use the top standard, bottom ones the bottom standard');
+  // D: kit in duplicates (7 concentrations and 0; samples in two undosed wells)
+  const kit = [1000, 500, 250, 125, 62.5, 31.25, 15.6, 0];
+  const exD = viaFile([{title: 'Plate 1', cols: cols12, rowOff: 0, cells: Array.from({length: 8}, (_, i) => cols12.map(c => c <= 2 ? `standard@${kit[i]}` : `P${(c - 3) * 4 + (i >> 1) + 1}`))}]);
+  const dS = exD.plates[0] ? exD.plates[0].subs : [];
+  check(exD.errors.length === 0 && dS.reduce((a, s) => a + s.nSamples, 0) === 40 && dS.every(s => s.blank && s.doses[1][0] === 1 && s.doses[1][1] === null), 'example D: 40 samples read as undiluted duplicates, the zero calibrator as the blank' + (exD.errors.length ? ' (' + exD.errors.join(' | ') + ')' : ''));
+}
+
 console.log(failed ? `\n${failed} check(s) FAILED` : '\nall checks passed');
 process.exit(failed ? 1 : 0);

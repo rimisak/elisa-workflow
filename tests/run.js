@@ -82,5 +82,19 @@ for (const dil of [2, 3, 5]) {
   check(run(3.0, [2.6, 2.0, 1.2, 0.6, 0.3, 0.15, 0.08, 0.05], fc).sampleChoices[1].chosenVal === 1.2, 'an explicit ceiling OD overrides the automatic one');
 }
 
+// 5. A standard that stops short of its plateau (fitted top extrapolated far above the highest standard): the window
+//    is measured to the highest standard, so the lower standards are not "below range" and nothing is read above it.
+{
+  const seriesST = Array.from({length: 7}, (_, i) => 2500 / Math.pow(2, i));
+  const std = seriesST.map(c => 0.08 + (4.5 - 0.08) / (1 + Math.pow(c / 7000, -1.6)));
+  const fc = clone(api.DEFAULT_FIT); fc.lower[0] = 0.06; fc.upper[0] = 0.12; fc.lower[1] = 0.6; fc.upper[1] = 4.7;
+  const r = api.calculateConcentrations(new Map([['standard', std], ['s1', [0.5, 0.3, 0.2, 0.1]], ['', [null, null, null, null]]]),
+    seriesST, [2, 6, 18, 54], fc, null, 1);
+  const R = r.stdRange, odAt625 = std[2];
+  check(R.lowOD < odAt625, `unsaturated standard: floor ${R.lowOD.toFixed(3)} OD sits below the 625 standard (${odAt625.toFixed(3)} OD)`);
+  check(R.highOD <= Math.max(...std) + 0.01, `unsaturated standard: ceiling ${R.highOD.toFixed(3)} OD does not run above the top standard (${Math.max(...std).toFixed(3)} OD)`);
+  check(r.conRow[3] === '/' && r.choValRow[3] === '/', 'an empty well-column gets no stand-in value or concentration');
+}
+
 console.log(failed ? `\n${failed} check(s) failed` : '\nall checks passed');
 process.exit(failed ? 1 : 0);

@@ -27,7 +27,7 @@ function grab(name) {
   }
   return appJs.slice(i, k + 1);
 }
-const names = ['BATCH_MAX', 'batchLabel', 'subOrigin', 'NOTE_COLS', 'TEMPLATE_YELLOW', 'MAP_SHEETS', 'MAP_ROWS', 'SUB_LETTERS', 'mapSheetOf', 'mapName', 'parseDose', 'parseWell', 'parsePlateMap', 'MAP_LABEL', 'MAP_LOOKALIKE', 'MAP_STEPS', 'STD_MIN_DOSES', 'padSteps', 'fmtDose',
+const names = ['BATCH_MAX', 'batchLabel', 'subOrigin', 'mapGroups', 'NOTE_COLS', 'TEMPLATE_YELLOW', 'MAP_SHEETS', 'MAP_ROWS', 'SUB_LETTERS', 'mapSheetOf', 'mapName', 'parseDose', 'parseWell', 'parsePlateMap', 'MAP_LABEL', 'MAP_LOOKALIKE', 'MAP_STEPS', 'STD_MIN_DOSES', 'padSteps', 'fmtDose',
   'SINGLE_MAX_REPS', 'regionSeries', 'stdByName', 'planRegion', 'compileMap', 'pairMapPlates', 'buildSubBlocks', 'subReplicates', 'isIdentitySub', 'compileFiles',
   'exKey', 'getSeries', 'REP_CV_WARN', 'repStats', 'repMarkers',
   'SUBPLATES', 'subplateOf384', 'split384Text', 'mapAoa', 'mapWorkbook', 'mapBlocksFromNames', 'buildMapFromRecipe', 'MAP_NOTES',
@@ -120,6 +120,10 @@ check(api.batchLabel(['A 1', 'A 2', 'A 3']) === 'A 1–A 3' && api.batchLabel(['
   // blocks with the same notes ("top", "bottom") list each note once
   const twoBlocks = api.compileMap(api.parsePlateMap(bookOf([['Plate 1 top'], ...mixB.slice(1), ['Plate 1 bottom'], ...mixB.slice(1).map((r, i) => ['IJKLMNOP'[i], ...r.slice(1)])])));
   const tb = twoBlocks.plates[0] || {notes: [], info: []};
+  // preview colours: one colour per standard; batches that share a standard share it
+  const tg = twoBlocks.plates[0] ? api.mapGroups(twoBlocks.plates[0]) : {n: 0, of: []}, pg = api.mapGroups(p1);
+  check(tg.n === 4 && new Set(tg.of).size === 4 && pg.n === 2 && pg.of.join() === '0,0,0,1,1,1',
+    'plate map colours: one per standard (' + tg.of.join() + ' / ' + pg.of.join() + ')');
   check(twoBlocks.errors.length === 0 && !tb.notes.some(n => /read as a standard/.test(n)), 'interleaved assays: no "read as a standard" note for name-matched standards' + (tb.notes.length ? ' (' + tb.notes.join(' | ') + ')' : ''));
   check(tb.info.length === 2 && tb.info.every(n => n.startsWith('top, bottom: ')), 'notes shared by two blocks are listed once, naming both (' + tb.info.join(' | ') + ')');
   check(api.stdByName('Mouse 2', [{label: '2'}, {label: '3'}]) === null && api.stdByName('m3 yu2', [{label: 'YU2'}, {label: 'anti10'}]).label === 'YU2'

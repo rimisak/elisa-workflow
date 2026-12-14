@@ -671,7 +671,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 
 <div id="aiModal" class="ai-modal"><div id="reviewAI" class="card adv-fit"></div></div>
 <div class="page-privacy">Your files are processed in this browser and are never uploaded. To survive a reload, the loaded files and your review are kept in this browser's storage (and an API key only if you tick "Remember"). Only <b>Review with Claude</b> sends plate numbers, OD values, fit results, dilutions and standard concentrations (no sample names) to Anthropic, with your own key and after you tick the consent box. <b>Convert to a plate map with Claude</b> (offered for a workbook the app cannot read) sends that workbook's text, <i>including sample names</i>, and the plate file names, again with your own key and its own consent box. Both can also run without a key: you copy the prompt yourself and paste the reply back, and the app sends nothing. On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.114.3 &nbsp;·&nbsp; 14/12/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.115.0 &nbsp;·&nbsp; 14/12/2026</div>
 
 <script>
 'use strict';
@@ -1925,6 +1925,35 @@ function plateReadProblem(text) {
 // of the app sees plain plates.
 const SUBPLATES = ['A', 'B', 'C', 'D'];
 const SUB_COLORS = ['#2d5fc4', '#1b8a6b', '#8a4fc4', '#c2417a', '#2a9bb5', '#7d8c1f', '#9a6b45', '#8791a1'];
+// Batches of a map plate grouped by the standard wells they use: one colour per group, so a standard, its blank and its
+// samples share a hue. A batch without a standard is its own group. → {of: [group per batch], n}
+function mapGroups(plate) {
+  const keys = new Map(), of = plate.subs.map((s, si) => {
+    const j = s.names.indexOf('standard'), refs = j >= 0 && s.cols[j] ? s.cols[j].flatMap(x => x || []).map(w => w.r + ',' + w.c).sort() : [];
+    const k = refs.length ? refs.join(';') : 'b' + si;
+    if (!keys.has(k)) keys.set(k, keys.size);
+    return keys.get(k);
+  });
+  return {of, n: keys.size};
+}
+// One well drawn in a group's colour: standard = filled with a dark ring, blank = pale with a ring in the colour, sample =
+// filled; colour fades with the dilution step i. cols: one colour, or several for a blank that several groups share.
+function mapWellSvg(cx, cy, rad, role, i, cols, sw) {
+  sw = sw || 1;
+  if (role === 'blank') {
+    if (cols.length === 1) return `<circle cx="${cx}" cy="${cy}" r="${rad - sw * .6}" fill="${cols[0]}" fill-opacity=".22" stroke="${cols[0]}" stroke-width="${sw * 1.2}"/>`;
+    // shared blank: one pale wedge per group inside a neutral ring
+    let g = '';
+    cols.forEach((c, k) => {
+      const a0 = -Math.PI / 2 + k * 2 * Math.PI / cols.length, a1 = a0 + 2 * Math.PI / cols.length, r = rad - sw * .6;
+      g += `<path d="M${cx},${cy} L${(cx + r * Math.cos(a0)).toFixed(2)},${(cy + r * Math.sin(a0)).toFixed(2)} A${r},${r} 0 0 1 ${(cx + r * Math.cos(a1)).toFixed(2)},${(cy + r * Math.sin(a1)).toFixed(2)} Z" fill="${c}" fill-opacity=".38"/>`;
+    });
+    return g + `<circle cx="${cx}" cy="${cy}" r="${rad - sw * .6}" fill="none" stroke="#8791a1" stroke-width="${sw}"/>`;
+  }
+  const op = (1 - i * (role === 'std' ? 0.07 : 0.095)).toFixed(2);
+  if (role === 'std') return `<circle cx="${cx}" cy="${cy}" r="${rad - sw * .8}" fill="${cols[0]}" fill-opacity="${op}" stroke="#172033" stroke-width="${sw * 1.6}"/>`;
+  return `<circle cx="${cx}" cy="${cy}" r="${rad}" fill="${cols[0]}" fill-opacity="${op}"/>`;
+}
 // 0-based plate row / col → 0..3
 const subplateOf384 = (r, c) => (r >= 8 ? 2 : 0) + (c % 2);
 
@@ -2397,7 +2426,7 @@ function compileFiles(items, cm, fallback) {
         res = {name: it.name + tail, text: r.text,
                reader: `plate map${several ? ', batch ' + sub.label : ''}`, warnings: s === 0 ? r.warnings : []};   // the map's notes are in its preview, folded
       }
-      out.push({...res, names: sub.names, doses: sub.doses, src: it.name, mapPlate: pi, sub: s, how, batch: several ? sub.label : '', region: sub.region || '', size: plate.size, origin: subOrigin(sub), ...(reps ? {reps} : {})});
+      out.push({...res, names: sub.names, doses: sub.doses, src: it.name, mapPlate: pi, sub: s, grp: mapGroups(plate).of[s], how, batch: several ? sub.label : '', region: sub.region || '', size: plate.size, origin: subOrigin(sub), ...(reps ? {reps} : {})});
     });
   }
   return out;
@@ -2430,31 +2459,49 @@ function numRanges(list) {
   }
   return out.map(([a, b]) => a === b ? String(a) : b === a + 1 ? `${a}, ${b}` : `${a}–${b}`).join(', ');
 }
-// One plate of the map as dots: colour = subplate, fading with the dose, standard orange with a dark outline,
-// blank grey; hollow = labelled in the map but not used, faint = empty in the map.
+// One plate of the map as dots: colour = the standard a well belongs with (mapGroups), so a standard, its blank and its
+// samples share a hue; standard ringed dark, blank pale with a coloured ring, samples fading with the dose;
+// grey outline = labelled in the map but not used, faint = empty in the map.
 function mapPlateSvg(plate) {
   const big = plate.size === 384, R = big ? 16 : 8, C = big ? 24 : 12, cs = big ? 16 : 24, x0 = 18, y0 = 16;
-  const info = new Map(), inMap = new Map();
+  const info = new Map(), inMap = new Map(), grp = mapGroups(plate).of;
   for (const rg of plate.regions) for (const w of rg.cells) inMap.set(w.r + ',' + w.c, w);
   plate.subs.forEach((s, si) => s.cols.forEach((col, j) => col && col.forEach((refs, i) => (refs || []).forEach(w => {
-    const k = w.r + ',' + w.c;
-    if (!info.has(k)) info.set(k, {sub: si, role: s.names[j] === 'standard' ? 'std' : s.names[j] === 'blank' ? 'blank' : 'smp', i});
+    const k = w.r + ',' + w.c, g = grp[si];
+    if (!info.has(k)) info.set(k, {sub: si, groups: [g], role: s.names[j] === 'standard' ? 'std' : s.names[j] === 'blank' ? 'blank' : 'smp', i});
+    else if (!info.get(k).groups.includes(g)) info.get(k).groups.push(g);
   }))));
-  let svg = `<svg viewBox="0 0 ${x0 + C * cs + 4} ${y0 + R * cs + 4}" style="width:100%;max-width:${big ? 460 : 320}px;display:block" role="img" aria-label="${plate.size}-well plate map: wells coloured by batch">`;
+  let svg = `<svg viewBox="0 0 ${x0 + C * cs + 4} ${y0 + R * cs + 4}" style="width:100%;max-width:${big ? 460 : 320}px;display:block" role="img" aria-label="${plate.size}-well plate map: wells coloured by the standard they belong with">`;
   for (let c = 0; c < C; c++) svg += `<text x="${x0 + c * cs + cs / 2}" y="11" text-anchor="middle" font-size="8" fill="#5b6576">${c + 1}</text>`;
   for (let r = 0; r < R; r++) {
     svg += `<text x="${x0 - 5}" y="${y0 + r * cs + cs / 2 + 3}" text-anchor="end" font-size="8" fill="#5b6576">${MAP_ROWS[r]}</text>`;
     for (let c = 0; c < C; c++) {
       const k = r + ',' + c, o = info.get(k), w = inMap.get(k), cx = x0 + c * cs + cs / 2, cy = y0 + r * cs + cs / 2, rad = cs / 2 - 2;
-      const tip = `${MAP_ROWS[r]}${c + 1}${w ? ' · ' + w.name + (w.dose !== null ? ' @ ' + fmtDose(w.dose) : '') : ''}${o ? ' · batch ' + plate.subs[o.sub].label : w ? ' · not used' : ''}`;
-      if (o) {
-        const fill = o.role === 'std' ? '#e3882b' : o.role === 'blank' ? '#a9b1bd' : SUB_COLORS[o.sub % SUB_COLORS.length];
-        svg += `<circle cx="${cx}" cy="${cy}" r="${rad}" fill="${fill}" fill-opacity="${o.role === 'smp' ? 1 - o.i * 0.095 : o.role === 'blank' ? .6 : 1 - o.i * 0.07}"${o.role === 'std' ? ' stroke="#172033" stroke-width="1"' : ''}><title>${escapeXml(tip)}</title></circle>`;
-      } else if (w) svg += `<circle cx="${cx}" cy="${cy}" r="${rad}" fill="none" stroke="#a9b1bd" stroke-width="1"><title>${escapeXml(tip)}</title></circle>`;
+      const role = o ? (o.role === 'std' ? 'standard' : o.role === 'blank' ? 'blank' : 'sample') : '';
+      const tip = `${MAP_ROWS[r]}${c + 1}${w ? ' · ' + w.name + (w.dose !== null ? ' @ ' + fmtDose(w.dose) : '') : ''}${o ? ' · ' + role + (o.groups.length > 1 ? ', shared by ' + o.groups.length + ' standards' : '') + ' · batch ' + plate.subs[o.sub].label : w ? ' · not used' : ''}`;
+      if (o) svg += `<g><title>${escapeXml(tip)}</title>${mapWellSvg(cx, cy, rad, o.role, o.i, o.groups.map(g => SUB_COLORS[g % SUB_COLORS.length]))}</g>`;
+      else if (w) svg += `<circle cx="${cx}" cy="${cy}" r="${rad - .5}" fill="none" stroke="#a9b1bd" stroke-width="1" stroke-dasharray="2 1.6"><title>${escapeXml(tip)}</title></circle>`;
       else svg += `<circle cx="${cx}" cy="${cy}" r="${rad - 1}" fill="#e3e8ef" fill-opacity=".5"/>`;
     }
   }
   return svg + '</svg>';
+}
+// The legend beside the plate picture: one entry per standard (colour group) with its batches, then a key to the well marks.
+function mapLegendHtml(plate) {
+  const esc = escapeXml, {of, n} = mapGroups(plate), dot = (role, col, i) => `<svg width="14" height="14" viewBox="0 0 14 14" style="vertical-align:-2px;margin-right:4px">${mapWellSvg(7, 7, 6, role, i || 0, [col])}</svg>`;
+  let h = '';
+  for (let g = 0; g < n; g++) {
+    const subs = plate.subs.filter((s, si) => of[si] === g), col = SUB_COLORS[g % SUB_COLORS.length], first = subs[0];
+    const nS = subs.reduce((a, s) => a + s.nSamples, 0), hasStd = first.std, hasBlank = subs.some(s => s.blank);
+    const name = first.region || (hasStd ? 'Standard' : 'No standard');
+    const batches = subs.length === 1 ? `<div style="color:var(--muted);padding-left:20px">${esc(first.label)}</div>`
+      : subs.map(s => `<div style="color:var(--muted);padding-left:20px">${esc(s.label)} · ${s.nSamples}</div>`).join('');
+    h += `<div style="margin-bottom:6px">${dot(hasStd ? 'std' : 'smp', col)}<b>${esc(name)}</b>: ${hasStd ? 'standard' : '<span style="color:var(--flag)">no standard</span>'}${hasBlank ? ' + blank' : ''} + ${nS} sample${nS === 1 ? '' : 's'}${subs.length > 1 ? ' in ' + subs.length + ' batches' : ''}${batches}</div>`;
+  }
+  const grey = '#5b6576';
+  h += `<div style="margin-top:8px;color:var(--muted);line-height:1.9">One colour = one standard with its blank and samples.<br>
+    <span style="white-space:nowrap;margin-right:10px">${dot('std', grey)}standard</span><span style="white-space:nowrap;margin-right:10px">${dot('blank', grey)}blank</span><span style="white-space:nowrap;margin-right:10px">${dot('smp', grey)}sample, paler with each dilution</span><span style="white-space:nowrap"><svg width="14" height="14" viewBox="0 0 14 14" style="vertical-align:-2px;margin-right:4px"><circle cx="7" cy="7" r="5.5" fill="none" stroke="#a9b1bd" stroke-dasharray="2 1.6"/></svg>in the map but not used</span></div>`;
+  return h;
 }
 function mapInfoHtml(meta, preview) {   // preview: a map that is not loaded yet (Claude's conversion)
   const cm = meta.map, esc = escapeXml;
@@ -2471,11 +2518,11 @@ function mapInfoHtml(meta, preview) {   // preview: a map that is not loaded yet
   cm.plates.forEach((p, pi) => {
     const srcs = split ? [...new Set(csvFiles.filter(f => f.mapPlate === pi).map(f => f.src))] : [];
     const files = srcs.length ? srcs.map(esc).join(', ') : split ? '<i style="color:#a8500a">no plate file</i>' : csvFiles.length ? '<i>plate files paired when cut</i>' : '<i>no plate file loaded yet</i>';
-    const legend = p.subs.map((s, si) => `<div><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${SUB_COLORS[si % SUB_COLORS.length]};margin-right:6px"></span><b>${esc(s.label)}</b>${s.region ? ' <span style="color:#5b6576">(' + esc(s.region) + ')</span>' : ''}: ${s.nSamples} sample${s.nSamples === 1 ? '' : 's'}${s.std ? ' + standard' : ' (no standard)'}${s.blank ? ' + blank' : ''}</div>`).join('');
+    const legend = mapLegendHtml(p);
     const plain = (p.regionInfo || []).map(g => `<div>${g.label ? '<b>' + esc(g.label) + '</b>: ' : ''}${g.nSamples} sample${g.nSamples === 1 ? '' : 's'} → ${g.sizes.length} batch${g.sizes.length === 1 ? '' : 'es'} (${g.sizes.join(', ')}), ${g.std ? 'each with ' + (g.stds.length > 1 ? (g.stdByName ? 'the standard its name points to (' : 'the standard of its own half (') + g.stds.map(esc).join(', ') + ')' : 'the standard') + (g.blank ? (g.blankSplit ? (g.blankByName ? ' and the blank its name points to' : ' and the blank of its own half') : ' and the blank') : '') + ' (wells with the same name and dose are averaged)' : 'no standard'}</div>`).join('');
     h += `<details ${mapOpen.has(pi) ? 'open' : ''} ontoggle="mapToggle(${pi}, this.open)" style="margin-top:6px"><summary style="cursor:pointer;font-weight:600">${p.num ? 'Plate ' + p.num : 'All plates'} → ${files} · ${p.size}-well · ${p.subs.length} batch${p.subs.length === 1 ? '' : 'es'}${p.errors.length ? ' <span style="color:#b3261e">· problems</span>' : p.notes.length ? ' <span style="color:var(--flag)">· see the notes above</span>' : ''}</summary>
       ${p.errors.map(bad).join('')}<div style="margin-top:4px">${plain}</div>
-      <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start;margin-top:6px"><div style="flex:1 1 300px;min-width:0">${mapPlateSvg(p)}</div><div style="flex:1 1 200px;line-height:1.7">${legend}<div style="margin-top:4px">Orange outlined = standard, grey = blank, fading colour = dilution, hollow = in the map but not used.</div></div></div></details>`;
+      <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start;margin-top:6px"><div style="flex:1 1 300px;min-width:0">${mapPlateSvg(p)}</div><div style="flex:1 1 200px;line-height:1.5">${legend}</div></div></details>`;
   });
   return h;
 }
@@ -5167,7 +5214,7 @@ function plateBlockHtml(pc) {
   </div>`;
 }
 
-// A small map of the source plate for a batch: this batch's wells coloured (samples blue, standard orange, blank grey), the
+// A small map of the source plate for a batch: this batch's wells in its standard's colour (as in the plate map preview), the
 // other batches of the same plate faint. '' for plates that were not cut by a plate map.
 function batchThumbHtml(p) {
   const r = review, f = r.files && r.files[p];
@@ -5175,11 +5222,11 @@ function batchThumbHtml(p) {
   const mine = r.thumbs && r.thumbs[p];
   if (!mine) return '';
   const size = mine.size === 384 ? 384 : 96, R = size === 384 ? 16 : 8, C = size === 384 ? 24 : 12, cs = 5;
-  // same colours as the plate map preview: colour = batch, fading with the dose step, standard orange with a dark outline, blank grey
+  // same marks as the plate map preview: colour = the standard the wells belong with, standard ringed dark, blank pale, samples fading with the dose step
   const dots = new Map();
   const put = (t, mineFlag) => t.origin.forEach(([rr, cc, role]) => {
     const k = rr + ',' + cc;
-    if (!dots.has(k) || mineFlag) dots.set(k, {role, col: SUB_COLORS[(t.sub || 0) % SUB_COLORS.length], i: rr % 8, mine: mineFlag});
+    if (!dots.has(k) || mineFlag) dots.set(k, {role, col: SUB_COLORS[(t.grp != null ? t.grp : t.sub || 0) % SUB_COLORS.length], i: rr % 8, mine: mineFlag});
   });
   r.thumbs.forEach(t => { if (t && t !== mine && t.src === mine.src && t.mapPlate === mine.mapPlate) put(t, false); });
   put(mine, true);
@@ -5187,9 +5234,8 @@ function batchThumbHtml(p) {
   for (let rr = 0; rr < R; rr++) for (let cc = 0; cc < C; cc++) {
     const d = dots.get(rr + ',' + cc), x = cc * cs + cs / 2, y = rr * cs + cs / 2;
     if (!d) { svg += `<circle cx="${x}" cy="${y}" r="1.6" fill="#e3e8ef"/>`; continue; }
-    const fill = d.role === 1 ? '#e3882b' : d.role === 2 ? '#a9b1bd' : d.col;
-    const op = (d.role === 0 ? 1 - d.i * 0.095 : d.role === 2 ? .6 : 1 - d.i * 0.07) * (d.mine ? 1 : 0.28);
-    svg += `<circle cx="${x}" cy="${y}" r="2.1" fill="${fill}" fill-opacity="${op.toFixed(2)}"${d.role === 1 && d.mine ? ' stroke="#172033" stroke-width=".5"' : ''}/>`;
+    const w = mapWellSvg(x, y, 2.3, d.role === 1 ? 'std' : d.role === 2 ? 'blank' : 'smp', d.i, [d.col], .4);
+    svg += d.mine ? w : `<g opacity=".28">${w}</g>`;
   }
   // a frame around this batch's samples; a batch can run across the edge between two blocks (e.g. the end of the top half and the start of
   // the bottom one), so every contiguous block of wells (same half of the plate, neighbouring columns) gets its own frame
@@ -6421,7 +6467,7 @@ async function runProcessing(saved, autoAI) {
     prog.set(1, 'Parsing files…');
     const files = csvFiles.map(f => ({name: f.name, sig: textSig(f.text), ...(f.batch !== undefined ? {src: f.src, batch: f.batch, region: f.region || ''} : {})}));
     // where each batch came from on its 384-well plate: kept with this run, so it survives a new plate map being loaded afterwards
-    const thumbs = csvFiles.map(f => f.origin ? {origin: f.origin, size: f.size, src: f.src, mapPlate: f.mapPlate, sub: f.sub} : null);
+    const thumbs = csvFiles.map(f => f.origin ? {origin: f.origin, size: f.size, src: f.src, mapPlate: f.mapPlate, sub: f.sub, grp: f.grp} : null);
     const reps = csvFiles.map(f => f.reps || null);   // single readings of averaged replicates (plate map), for %CV and leaving one out
     const csvArrays = csvFiles.map(f => parseCsvText(f.text));
     const numPlates = csvArrays.length;

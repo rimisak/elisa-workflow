@@ -678,7 +678,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 <p>Both can also run without a key: you copy the prompt yourself and paste the reply back, and the app sends nothing.</p>
 <p>On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</p>
 </div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.115.2 &nbsp;·&nbsp; 14/12/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.115.3 &nbsp;·&nbsp; 14/12/2026</div>
 
 <script>
 'use strict';
@@ -2538,9 +2538,9 @@ function mapInfoHtml(meta, preview) {   // preview: a map that is not loaded yet
 // Sheet content for a list of blocks [{title, hint, cols (plate column per sheet column, 1-24), rowOff (index of the first
 // plate row), cells: string[rows][cols]}] plus the explanatory notes under them.
 const MAP_NOTES = [
-  'How to fill in this sheet',
+  'How to fill in the plate map',
   '## Basics',
-  '1.  Fill the yellow cells: the standard unit, then a name and a dose for every well you use. Leave unused wells empty.',
+  '1.  On the "Plate map" sheet, fill the yellow cells: the standard unit, then a name and a dose for every well you use. Leave unused wells empty.',
   '2.  One block per plate: a title row "Plate 1" (column B may hold the plate file\'s name), then rows A–H (96-well) or A–P (384-well) under the column numbers. Each plate column has a name and a dose column.',
   '3.  Dose: for a sample the dilution factor (50, 1:50 and 1/50 all mean 1:50); for the standard the concentration in the unit above. Blanks need no dose.',
   '## Series and replicates',
@@ -2564,13 +2564,13 @@ const MAP_NOTES = [
   'C.  One standard per half: "standard top" in column 24 rows A–H, "standard bottom" in rows I–P; samples in rows A–H use the top one, rows I–P the bottom one.',
   'D.  Kit in duplicates: "standard" at 7 concentrations and 0, two wells each (columns 1–2); every sample in two wells with no dose.'
 ];
-// Rows: the "How to read this sheet" notes first, then the standard unit, then one block per plate region. aoa.input lists
+// Rows: a pointer to the notes sheet, then the standard unit, then one block per plate region. aoa.input lists
 // the [row, col] of every cell the user fills in (the unit and every well), for the yellow marking of a template.
-// The notes are merged across columns A-L, wrapped.
-const NOTE_COLS = 12;
+const NOTES_SHEET = 'How to fill in';
 function mapAoa(unit, blocks, notes = MAP_NOTES) {
   const aoa = [], input = [], merges = [];
-  if (notes && notes.length) { const heads = new Set(); notes.forEach((t, k) => { merges.push({s: {r: k, c: 0}, e: {r: k, c: NOTE_COLS - 1}}); if (t.startsWith('## ')) heads.add(k); aoa.push([t.replace(/^## /, '')]); }); aoa.notes = notes.length; aoa.noteHeads = heads; aoa.push([]); }
+  // The notes go on their own sheet (NOTES_SHEET, written by mapWorkbook, never read back); this sheet only points to it.
+  if (notes && notes.length) { aoa.noteList = notes; aoa.push([`Instructions: see the sheet "${NOTES_SHEET}" (it is not needed to load the map).`]); aoa.push([]); }
   aoa.push(['Standard unit', unit || 'ng/mL']); input.push([aoa.length - 1, 1]);
   aoa.push([]);
   for (const b of blocks) {
@@ -2604,21 +2604,23 @@ function mapWorkbook(aoa, ncols, yellow) {
     for (const [r, c] of aoa.input || []) { const a = XLSX.utils.encode_cell({r, c}); if (!ws[a]) ws[a] = {t: 's', v: ''}; ws[a].s = st; }
     const ref = XLSX.utils.decode_range(ws['!ref']); aoa.input.forEach(([r, c]) => { ref.e.r = Math.max(ref.e.r, r); ref.e.c = Math.max(ref.e.c, c); }); ws['!ref'] = XLSX.utils.encode_range(ref);
   }
-  // Notes: a bold heading, then wrapped lines on a light band, rows tall enough for their text.
-  if (aoa.notes) {
-    const w = ws['!cols'].slice(0, NOTE_COLS).reduce((a, c) => a + c.wch, 0), rowsH = [];
-    for (let r = 0; r < aoa.notes; r++) {
-      const a = XLSX.utils.encode_cell({r, c: 0}), txt = String(aoa[r][0] || '');
-      const head = aoa.noteHeads && aoa.noteHeads.has(r);   // a section heading inside the notes: bold, on the band
-      ws[a].s = r === 0 ? {font: {bold: true, sz: 14}, alignment: {vertical: 'center'}}
-        : {fill: {patternType: 'solid', fgColor: {rgb: 'F2F2F7'}}, alignment: {wrapText: true, vertical: head ? 'bottom' : 'top'}, ...(head ? {font: {bold: true}} : {})};
-      for (let c = 1; c < NOTE_COLS; c++) { const b = XLSX.utils.encode_cell({r, c}); if (!ws[b]) ws[b] = {t: 's', v: ''}; if (r) ws[b].s = ws[a].s; }
-      rowsH.push({hpt: r === 0 ? 24 : head ? 22 : 15 * Math.max(1, Math.ceil(txt.length / (w * 0.95))) + 6});
-    }
-    ws['!rows'] = rowsH;
-  }
   XLSX.utils.book_append_sheet(wb, ws, 'Plate map');
+  if (aoa.noteList) XLSX.utils.book_append_sheet(wb, notesSheet(aoa.noteList), NOTES_SHEET);
   return wb;
+}
+// The tutorial sheet: a bold title, section headings ("## " entries) in bold, every line wrapped in one wide column on a
+// light band, rows tall enough for their text. Only for reading: parsePlateMap reads MAP_SHEETS, never this one.
+function notesSheet(notes) {
+  const W = 110, ws = XLSX.utils.aoa_to_sheet(notes.map(t => [t.replace(/^## /, '')])), rows = [];
+  ws['!cols'] = [{wch: W}];
+  notes.forEach((t, r) => {
+    const head = t.startsWith('## '), c = ws[XLSX.utils.encode_cell({r, c: 0})];
+    c.s = r === 0 ? {font: {bold: true, sz: 14}, alignment: {vertical: 'center'}}
+      : {fill: {patternType: 'solid', fgColor: {rgb: 'F2F2F7'}}, alignment: {wrapText: true, vertical: head ? 'bottom' : 'top'}, ...(head ? {font: {bold: true}} : {})};
+    rows.push({hpt: r === 0 ? 26 : head ? 24 : 15 * Math.max(1, Math.ceil(t.length / (W * 1.05))) + 6});
+  });
+  ws['!rows'] = rows;
+  return ws;
 }
 const mapBytes = wb => new Uint8Array(XLSX.write(wb, {bookType: 'xlsx', type: 'array'}));
 // Names-based metadata → plate map blocks. A 96-well file is one block; a 384-well file is four (its subplates A-D at their
@@ -2760,7 +2762,7 @@ Always attempt a conversion. When information is missing or ambiguous (no doses,
 function convDump(wb, maxChars) {
   let out = '', cut = false;
   for (const sn of wb.SheetNames) {
-    const ws = wb.Sheets[sn]; if (!ws || !ws['!ref']) continue;
+    const ws = wb.Sheets[sn]; if (!ws || !ws['!ref'] || sn === NOTES_SHEET) continue;
     out += `## sheet "${sn}" (${ws['!ref']})\n`;
     const rng = XLSX.utils.decode_range(ws['!ref']);
     for (let r = rng.s.r; r <= Math.min(rng.e.r, 200) && !cut; r++) {
@@ -2885,13 +2887,13 @@ function splitCombinedWorkbook(wb) {
   if (!pm || !pm.plates.length) return null;
   const nb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(nb, wb.Sheets[sn], sn);
-  return {mapBytes: mapBytes(nb), dataSheets: wb.SheetNames.filter(n => n !== sn && wb.Sheets[n] && wb.Sheets[n]['!ref'])};
+  return {mapBytes: mapBytes(nb), dataSheets: wb.SheetNames.filter(n => n !== sn && n !== NOTES_SHEET && wb.Sheets[n] && wb.Sheets[n]['!ref'])};
 }
 // Does a plate workbook also hold a lab's own layout (a "standard" / "blank" / "water" label written by hand)? The
 // reader's well-list ids ("Standard S1", "Blank B", "Sample X1") do not count.
 function workbookHasLayout(wb) {
   for (const sn of wb.SheetNames) {
-    const ws = wb.Sheets[sn]; if (!ws || !ws['!ref']) continue;
+    const ws = wb.Sheets[sn]; if (!ws || !ws['!ref'] || sn === NOTES_SHEET) continue;
     const rng = XLSX.utils.decode_range(ws['!ref']);
     for (let r = rng.s.r; r <= Math.min(rng.e.r, 200); r++)
       for (let c = rng.s.c; c <= Math.min(rng.e.c, 60); c++) {

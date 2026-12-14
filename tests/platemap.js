@@ -27,7 +27,7 @@ function grab(name) {
   }
   return appJs.slice(i, k + 1);
 }
-const names = ['BATCH_MAX', 'batchLabel', 'subOrigin', 'mapGroups', 'NOTE_COLS', 'TEMPLATE_YELLOW', 'MAP_SHEETS', 'MAP_ROWS', 'SUB_LETTERS', 'mapSheetOf', 'mapName', 'parseDose', 'parseWell', 'parsePlateMap', 'MAP_LABEL', 'MAP_LOOKALIKE', 'MAP_STEPS', 'STD_MIN_DOSES', 'padSteps', 'fmtDose',
+const names = ['BATCH_MAX', 'batchLabel', 'subOrigin', 'mapGroups', 'NOTES_SHEET', 'notesSheet', 'TEMPLATE_YELLOW', 'MAP_SHEETS', 'MAP_ROWS', 'SUB_LETTERS', 'mapSheetOf', 'mapName', 'parseDose', 'parseWell', 'parsePlateMap', 'MAP_LABEL', 'MAP_LOOKALIKE', 'MAP_STEPS', 'STD_MIN_DOSES', 'padSteps', 'fmtDose',
   'SINGLE_MAX_REPS', 'regionSeries', 'stdByName', 'planRegion', 'compileMap', 'pairMapPlates', 'buildSubBlocks', 'subReplicates', 'isIdentitySub', 'compileFiles',
   'exKey', 'getSeries', 'REP_CV_WARN', 'repStats', 'repMarkers',
   'SUBPLATES', 'subplateOf384', 'split384Text', 'mapAoa', 'mapWorkbook', 'mapBlocksFromNames', 'buildMapFromRecipe', 'MAP_NOTES',
@@ -380,7 +380,11 @@ const rt = (n384) => {
     cells: Array.from({length: 16}, (_, i) => cols24.map(c => c === 24 ? `standard@${ST[i % 8]}` : c === 23 ? 'blank' : `sample ${c + 22 * (i >> 3)}@${SA[i % 8]}`))})), true);
   check(tpl.errors.length === 0 && tpl.plates.length === 2 && tpl.plates.every(p => p.subs.length === 5 && p.subs.reduce((a, s) => a + s.nSamples, 0) === 44), 'template: the notes are not read as blocks, 2 plates × 44 samples in 5 batches' + (tpl.errors.length ? ' (' + tpl.errors.join(' | ') + ')' : ''));
   const heads = api.MAP_NOTES.filter(t => t.startsWith('## ')).length;
-  check(heads >= 4 && api.mapAoa('ng/mL', []).noteHeads.size === heads && !api.mapAoa('ng/mL', []).some(r => /^## /.test(String(r[0] || ''))), 'template: section headings are marked and written without the marker');
+  const twb = XLSX.read(XLSX.write(api.mapWorkbook(api.mapAoa('ng/mL', []), 24, true), {bookType: 'xlsx', type: 'array'}), {type: 'array'});
+  const nrows = XLSX.utils.sheet_to_json(twb.Sheets[api.NOTES_SHEET] || {}, {header: 1});
+  check(twb.SheetNames.join() === 'Plate map,' + api.NOTES_SHEET && nrows.length === api.MAP_NOTES.length && heads >= 4 && !nrows.some(r => /^## /.test(String(r[0]))), 'template: the notes are on their own sheet, headings written without the marker');
+  const only = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(only, twb.Sheets['Plate map'], 'Plate map');
+  check(api.parsePlateMap(only) !== null, 'template: the plate map sheet loads without the notes sheet');
   // A: 96-well, blank + 10 samples + standard
   const exA = viaFile([{title: 'Plate 1', cols: cols12, rowOff: 0, cells: Array.from({length: 8}, (_, i) => cols12.map(c => c === 1 ? 'blank' : c === 12 ? `standard@${ST[i]}` : `S${c - 1}@${SA[i]}`))}]);
   check(exA.errors.length === 0 && exA.plates[0].subs.length === 1 && exA.plates[0].subs[0].nSamples === 10, 'example A: one batch of 10 samples');

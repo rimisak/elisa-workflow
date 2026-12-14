@@ -678,7 +678,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 <p>Both can also run without a key: you copy the prompt yourself and paste the reply back, and the app sends nothing.</p>
 <p>On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</p>
 </div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.115.1 &nbsp;·&nbsp; 14/12/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.115.3 &nbsp;·&nbsp; 14/12/2026</div>
 
 <script>
 'use strict';
@@ -2538,21 +2538,39 @@ function mapInfoHtml(meta, preview) {   // preview: a map that is not loaded yet
 // Sheet content for a list of blocks [{title, hint, cols (plate column per sheet column, 1-24), rowOff (index of the first
 // plate row), cells: string[rows][cols]}] plus the explanatory notes under them.
 const MAP_NOTES = [
-  'How to read this sheet',
-  '1.  Fill the yellow cells: the standard unit and, for every well, a name and a dose.',
-  '2.  Each plate region is one block, titled "Plate 1" or "Plate 1 top" (column B of the title row may hold the plate file\'s name). Every plate column has two sheet columns, name and dose, under one merged column number.',
-  '3.  Dose = dilution factor for samples (50 means 1:50), concentration for the standard (in the unit above). Wells with the same name form one series of 8 doses; the doses set the order, so a series may run in any direction. The dose column copies and pastes as a whole.',
-  '4.  Call the standard "standard" and empty wells "blank" (water and buffer work too; no dose needed). Leave unused wells empty. Different standards on one plate (say top and bottom half)? Name them "standard top", "standard bottom": every sample is fitted against the standard in its own half of the plate (rows A–H or I–P). Two assays mixed on one plate? Name the standards after them ("standard YU2", "standard anti10") and end every sample name with its assay ("S1-YU2"): each sample is fitted against the standard its name points to (blanks named "blank YU2", "blank anti10" are matched the same way). All wells called "blank" are averaged and used for every sample; name them "blank top" and "blank bottom" to use them half by half.',
-  '5.  All sample series share one dilution series and all standard series another (a constant factor per step). Wells with the same name and dose are replicates and are averaged; the review shows their %CV and lets you leave a single replicate out.',
-  '6.  A plate is cut into 96-well plates of at most 11 samples + the standard (copied into each). Use several blocks for one plate ("Plate 1 top", "Plate 1 bottom") when its parts have their own standard or are different assays; names are only compared inside a block.'
+  'How to fill in the plate map',
+  '## Basics',
+  '1.  On the "Plate map" sheet, fill the yellow cells: the standard unit, then a name and a dose for every well you use. Leave unused wells empty.',
+  '2.  One block per plate: a title row "Plate 1" (column B may hold the plate file\'s name), then rows A–H (96-well) or A–P (384-well) under the column numbers. Each plate column has a name and a dose column.',
+  '3.  Dose: for a sample the dilution factor (50, 1:50 and 1/50 all mean 1:50); for the standard the concentration in the unit above. Blanks need no dose.',
+  '## Series and replicates',
+  '4.  Wells with the same name (any case) in a block form one series. The doses set the order, so its wells can sit anywhere and run in any direction. A series has 1 to 8 doses of its own; series may use different ladders.',
+  '5.  Same name and same dose = replicates, averaged (the review shows their %CV and lets you drop one). So two different samples always need two different names.',
+  '6.  A sample with 4 or more doses gets an ED50 and a concentration, fewer doses a concentration only. A sample in up to 4 wells with no dose is read as undiluted replicates (kit layouts). The standard needs at least 4 concentrations; its dose 0 (zero calibrator) is used as the blank.',
+  '## Standards and blanks',
+  '7.  Name the standard "standard" (or "std") and blanks "blank" (or water, buffer, empty). A block with one standard uses it for every sample. All wells named just "blank" are averaged row by row and used for every sample.',
+  '8.  Several standards in one block: name each "standard <label>". A sample uses the standard whose label is a separate word of its name ("S1-YU2", "YU2 S1" → "standard YU2"; "S1YU2" does not match); otherwise the standard in its own half of the plate (rows A–H or I–P). Blanks named "blank <label>" are matched the same way.',
+  '9.  Position labels (top, bottom, one letter, a number up to 99, I–IV) are matched only by half, never by name: "standard top" serves rows A–H, and "Mouse 2" does not point to "standard 2". To match by name, use a label such as the assay ("YU2", "anti10").',
+  '10. A sample that could belong to two standards (or blanks), or to none, makes the map fail: put the label in its name, move the standard into its half, or split the plate into blocks.',
+  '## Several plates and blocks',
+  '11. Several plate files: one block per plate ("Plate 1", "Plate 2"…). Files are paired by the name in column B, else by "plate 2" / "P2" in the file name, else in file-name order. One block titled "All plates" is used for every file.',
+  '12. A plate can be split into blocks ("Plate 1 top", "Plate 1 bottom"), each on its own wells. Names are compared only inside a block, so each block needs its own standard (and blank).',
+  '13. The plates are cut only with the loaded plate map: after editing the map, load it again. The app splits every block into batches of up to 10 samples and copies the standard and blank into each; you do not plan batches.',
+  '## Pitfalls',
+  '14. Every name that starts with "standard" is a standard ("standard serum" too), so call reference samples "reference …". "Std serum 3" or "Blank-ctrl" stay samples. Refused: more than 8 doses in a series, a sample at dose 0, a series with doses in some wells only. Check the preview after loading: one colour = one standard with its blank and samples.',
+  '## Examples',
+  'A.  96-well, one assay: column 1 "blank"; columns 2–11 "S1"…"S10" at 50, 150, 450… down rows A–H; column 12 "standard" at 1000, 200, 40… (÷5).',
+  'B.  Two assays in alternating columns of a 384-well plate: "standard YU2" in column 1, "standard anti10" in column 2; samples "M1-YU2", "M1-anti10", "M2-YU2"… each down its own column; blanks "blank YU2" / "blank anti10", or all "blank" to average them for both.',
+  'C.  One standard per half: "standard top" in column 24 rows A–H, "standard bottom" in rows I–P; samples in rows A–H use the top one, rows I–P the bottom one.',
+  'D.  Kit in duplicates: "standard" at 7 concentrations and 0, two wells each (columns 1–2); every sample in two wells with no dose.'
 ];
-// Rows: the "How to read this sheet" notes first, then the standard unit, then one block per plate region. aoa.input lists
+// Rows: a pointer to the notes sheet, then the standard unit, then one block per plate region. aoa.input lists
 // the [row, col] of every cell the user fills in (the unit and every well), for the yellow marking of a template.
-// The notes are merged across columns A-L, wrapped.
-const NOTE_COLS = 12;
+const NOTES_SHEET = 'How to fill in';
 function mapAoa(unit, blocks, notes = MAP_NOTES) {
   const aoa = [], input = [], merges = [];
-  if (notes && notes.length) { notes.forEach((t, k) => { merges.push({s: {r: k, c: 0}, e: {r: k, c: NOTE_COLS - 1}}); aoa.push([t]); }); aoa.notes = notes.length; aoa.push([]); }
+  // The notes go on their own sheet (NOTES_SHEET, written by mapWorkbook, never read back); this sheet only points to it.
+  if (notes && notes.length) { aoa.noteList = notes; aoa.push([`Instructions: see the sheet "${NOTES_SHEET}" (it is not needed to load the map).`]); aoa.push([]); }
   aoa.push(['Standard unit', unit || 'ng/mL']); input.push([aoa.length - 1, 1]);
   aoa.push([]);
   for (const b of blocks) {
@@ -2586,19 +2604,23 @@ function mapWorkbook(aoa, ncols, yellow) {
     for (const [r, c] of aoa.input || []) { const a = XLSX.utils.encode_cell({r, c}); if (!ws[a]) ws[a] = {t: 's', v: ''}; ws[a].s = st; }
     const ref = XLSX.utils.decode_range(ws['!ref']); aoa.input.forEach(([r, c]) => { ref.e.r = Math.max(ref.e.r, r); ref.e.c = Math.max(ref.e.c, c); }); ws['!ref'] = XLSX.utils.encode_range(ref);
   }
-  // Notes: a bold heading, then wrapped lines on a light band, rows tall enough for their text.
-  if (aoa.notes) {
-    const w = ws['!cols'].slice(0, NOTE_COLS).reduce((a, c) => a + c.wch, 0), rowsH = [];
-    for (let r = 0; r < aoa.notes; r++) {
-      const a = XLSX.utils.encode_cell({r, c: 0}), txt = String(aoa[r][0] || '');
-      ws[a].s = r === 0 ? {font: {bold: true, sz: 14}, alignment: {vertical: 'center'}} : {fill: {patternType: 'solid', fgColor: {rgb: 'F2F2F7'}}, alignment: {wrapText: true, vertical: 'top'}};
-      for (let c = 1; c < NOTE_COLS; c++) { const b = XLSX.utils.encode_cell({r, c}); if (!ws[b]) ws[b] = {t: 's', v: ''}; if (r) ws[b].s = ws[a].s; }
-      rowsH.push({hpt: r === 0 ? 24 : 15 * Math.max(1, Math.ceil(txt.length / (w * 0.95))) + 6});
-    }
-    ws['!rows'] = rowsH;
-  }
   XLSX.utils.book_append_sheet(wb, ws, 'Plate map');
+  if (aoa.noteList) XLSX.utils.book_append_sheet(wb, notesSheet(aoa.noteList), NOTES_SHEET);
   return wb;
+}
+// The tutorial sheet: a bold title, section headings ("## " entries) in bold, every line wrapped in one wide column on a
+// light band, rows tall enough for their text. Only for reading: parsePlateMap reads MAP_SHEETS, never this one.
+function notesSheet(notes) {
+  const W = 110, ws = XLSX.utils.aoa_to_sheet(notes.map(t => [t.replace(/^## /, '')])), rows = [];
+  ws['!cols'] = [{wch: W}];
+  notes.forEach((t, r) => {
+    const head = t.startsWith('## '), c = ws[XLSX.utils.encode_cell({r, c: 0})];
+    c.s = r === 0 ? {font: {bold: true, sz: 14}, alignment: {vertical: 'center'}}
+      : {fill: {patternType: 'solid', fgColor: {rgb: 'F2F2F7'}}, alignment: {wrapText: true, vertical: head ? 'bottom' : 'top'}, ...(head ? {font: {bold: true}} : {})};
+    rows.push({hpt: r === 0 ? 26 : head ? 24 : 15 * Math.max(1, Math.ceil(t.length / (W * 1.05))) + 6});
+  });
+  ws['!rows'] = rows;
+  return ws;
 }
 const mapBytes = wb => new Uint8Array(XLSX.write(wb, {bookType: 'xlsx', type: 'array'}));
 // Names-based metadata → plate map blocks. A 96-well file is one block; a 384-well file is four (its subplates A-D at their
@@ -2740,7 +2762,7 @@ Always attempt a conversion. When information is missing or ambiguous (no doses,
 function convDump(wb, maxChars) {
   let out = '', cut = false;
   for (const sn of wb.SheetNames) {
-    const ws = wb.Sheets[sn]; if (!ws || !ws['!ref']) continue;
+    const ws = wb.Sheets[sn]; if (!ws || !ws['!ref'] || sn === NOTES_SHEET) continue;
     out += `## sheet "${sn}" (${ws['!ref']})\n`;
     const rng = XLSX.utils.decode_range(ws['!ref']);
     for (let r = rng.s.r; r <= Math.min(rng.e.r, 200) && !cut; r++) {
@@ -2865,13 +2887,13 @@ function splitCombinedWorkbook(wb) {
   if (!pm || !pm.plates.length) return null;
   const nb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(nb, wb.Sheets[sn], sn);
-  return {mapBytes: mapBytes(nb), dataSheets: wb.SheetNames.filter(n => n !== sn && wb.Sheets[n] && wb.Sheets[n]['!ref'])};
+  return {mapBytes: mapBytes(nb), dataSheets: wb.SheetNames.filter(n => n !== sn && n !== NOTES_SHEET && wb.Sheets[n] && wb.Sheets[n]['!ref'])};
 }
 // Does a plate workbook also hold a lab's own layout (a "standard" / "blank" / "water" label written by hand)? The
 // reader's well-list ids ("Standard S1", "Blank B", "Sample X1") do not count.
 function workbookHasLayout(wb) {
   for (const sn of wb.SheetNames) {
-    const ws = wb.Sheets[sn]; if (!ws || !ws['!ref']) continue;
+    const ws = wb.Sheets[sn]; if (!ws || !ws['!ref'] || sn === NOTES_SHEET) continue;
     const rng = XLSX.utils.decode_range(ws['!ref']);
     for (let r = rng.s.r; r <= Math.min(rng.e.r, 200); r++)
       for (let c = rng.s.c; c <= Math.min(rng.e.c, 60); c++) {

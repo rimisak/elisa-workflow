@@ -204,11 +204,8 @@ body:not(.rv-lock) .sec-body{margin-left:16px;padding:4px 0 8px 32px;border-left
 .text-input:focus{border-color:var(--tmb)}
 .process-btn{width:100%;padding:12px;font-size:16px;font-weight:600;border-radius:10px}
 .log-row{display:flex;gap:12px;align-items:stretch;margin-top:12px}
-.run-info{flex:0 0 240px;background:var(--card,var(--bench));border:1px solid rgba(128,128,128,.25);border-radius:10px;padding:14px 16px;font-size:12px;line-height:1.6}
-.run-info h4{margin:0 0 4px;font-size:13px;font-weight:600;color:var(--ink)}
-.run-info div+h4{margin-top:10px}
 .log-row .log-box{flex:1;min-width:0}
-@media(max-width:640px){.log-row{flex-direction:column}.run-info{flex:none}}
+@media(max-width:640px){.log-row{flex-direction:column}}
 .log-box{background:var(--ink);border-radius:10px;padding:14px 16px;min-height:120px;max-height:280px;overflow-y:auto;font-family:'SF Mono',Menlo,Monaco,monospace;font-size:12px;line-height:1.6}
 .log-line{color:#d3d9e2;white-space:pre-wrap;word-break:break-word}
 .log-line.success{color:#30d158}
@@ -363,9 +360,6 @@ body.rv-lock #chartsSection{flex:1;min-height:0;display:grid!important;grid-temp
 /* Right column: the cards scroll together; the accept / back / next buttons stay pinned below them. */
 body.rv-lock #reviewSide{grid-column:2;grid-row:1;display:flex;flex-direction:column;min-height:0}
 body.rv-lock #reviewSideScroll{flex:1;min-height:0;overflow-y:auto;padding:1px 1px 0}
-body.rv-lock #reviewRunInfo{margin-bottom:14px}
-body.rv-lock #reviewRunInfo:empty{display:none}
-#reviewRunInfo{background:#fff;border:1px solid var(--line-soft);flex:none}
 /* Accept / next: a narrow strip beside the plate box that widens over it on hover. */
 /* Back / accept / next stack at the bottom of the right-hand column, beside the plate box. */
 body.rv-lock #reviewImpact{margin-bottom:10px}
@@ -5436,7 +5430,6 @@ document.addEventListener('input', e => {
 });
 
 // Run parameters shown above the review header (filled in by runProcessing).
-let runInfoHtml = '';
 
 // A typed number with a decimal point or comma ("0,01"); NaN when empty or unreadable. Number inputs reject the
 // comma in some browsers and hand over an empty value, so the settings use text fields.
@@ -5576,7 +5569,6 @@ async function applyFitSettings(fc) {
   if (bad) return adv.innerHTML = advFitHtml(bad);
   for (const k of ['minED50', 'minCon']) if (fc[k] != null && !(Number.isFinite(fc[k]) && fc[k] >= 0)) return adv.innerHTML = advFitHtml('The lowest reported values must be empty or a number ≥ 0.');
   fitConfig = fc; r.meta.fit = fc; r.meta.fitSource = 'manual override (Review)'; syncOdLimits();
-  runInfoHtml = runInfoHtml.replace(/(<h4>Curve-fit settings<\/h4><div>)[^<]*/, '$1manual override (Review)');
   await refitAll('Refitting all plates with the new settings…');
 }
 
@@ -5585,7 +5577,6 @@ function renderReview(animate) {
   if (!sec || !review) return;
   const keep = document.getElementById('reviewSideScroll'), top = keep ? keep.scrollTop : 0;
   sec.innerHTML = `<div id="reviewSide"><button id="aiOpenBtn" class="btn btn-primary process-btn${aiAllDone() ? ' done' : ''}" data-ai="open">${aiOpenLabel()}</button><div id="reviewSideScroll">`
-    + `<div id="reviewRunInfo" class="run-info">${runInfoHtml}</div>`
     + `<div id="reviewHeader" class="card">${reviewHeaderHtml()}</div>`
     + `<div id="reviewImpact" class="card imp-card">${impactCardHtml()}</div>`
     + `<details id="reviewAdv" class="card adv-fit"${review.advOpen ? ' open' : ''}>${advFitHtml()}</details>`
@@ -6131,7 +6122,7 @@ function histSnap(r) {
   const data = {excl: set(r.excl), inv: set(r.inv), repExcl: set(r.repExcl), plateFit: structuredClone(r.plateFit || {}), ignored: set(r.ignored), warnIgnored: set(r.warnIgnored), accepted: set(r.accepted), aiAcc: set(r.aiAcc), aiDone: set(r.aiDone),
     aiReasons: map(r.aiReasons), aiReports: map(r.aiReports), aiNotes: map(r.aiNotes), aiFlags: map(r.aiFlags), aiRun: r.aiRun || null,
     stdFrom: {...(r.stdFrom || {})}, odLimits: {...(r.odLimits || {})}, fit: structuredClone(fitConfig)};
-  return {data, sig: JSON.stringify(data), sugImpact: r.sugImpact, fitSource: r.meta.fitSource, runInfo: runInfoHtml};
+  return {data, sig: JSON.stringify(data), sugImpact: r.sugImpact, fitSource: r.meta.fitSource};
 }
 function histStart() {
   if (!review) return;
@@ -6175,7 +6166,7 @@ async function histApply(dir) {
   for (const k of ['aiReasons', 'aiReports', 'aiNotes', 'aiFlags']) r[k] = new Map(d[k]);
   r.aiRun = d.aiRun; r.stdFrom = {...d.stdFrom}; r.odLimits = {...d.odLimits};
   if (JSON.stringify(d.fit) !== JSON.stringify(from.data.fit)) {
-    fitConfig = structuredClone(d.fit); r.meta.fit = fitConfig; r.meta.fitSource = to.fitSource; runInfoHtml = to.runInfo;
+    fitConfig = structuredClone(d.fit); r.meta.fit = fitConfig; r.meta.fitSource = to.fitSource;
     r.sugImpact = to.sugImpact; r.cache.clear();
   }
   r.plateFit = structuredClone(d.plateFit);
@@ -6531,12 +6522,6 @@ async function runProcessing(saved, autoAI) {
     if (saved && saved.fit) { meta.fit = saved.fit; meta.fitSource = 'manual override (Review)'; }
     fitConfig = meta.fit;
     if (fitConfig.dataBounds !== false && !(fitConfig.userSet || []).slice(0, 2).every(Boolean)) meta.fitSource += ' + per-plate bottom/top from blanks and signal';
-    runInfoHtml =
-      `<h4>Standard</h4><div>${meta.stdStart} ${escapeXml(meta.unit)}, 1:${meta.stdDil} dilution</div>` +
-      `<h4>Samples</h4><div>1:${meta.sampleStart} start, 1:${meta.sampleDil} dilution</div>` +
-      `<h4>Curve-fit settings</h4><div>${meta.fitSource}</div>`;
-    const ri = document.getElementById('reviewRunInfo');
-    if (ri) ri.innerHTML = runInfoHtml;
     log(`  Curve-fit settings: ${meta.fitSource}.`);
     for (const w of meta.fitWarnings) log(`  Settings: ${w}`, 'warn');
     if (meta.universalStd) log('  Universal standard curve is used for all plates.');

@@ -300,6 +300,8 @@ body:not(.rv-lock) .sec-body{margin-left:16px;padding:4px 0 8px 32px;border-left
 #reviewHeader>.row-bar>span{flex-basis:100%}
 .rv-tab{border:1px solid #d3d9e2;background:#fff;border-radius:999px;padding:4px 12px;font-size:12px;cursor:pointer;color:var(--ink-2)}
 .rv-tab.on{background:var(--tmb);border-color:var(--tmb);color:#fff}
+.mapviews .mv{display:none;gap:16px;flex-wrap:wrap;align-items:flex-start;margin-top:6px}
+.mapviews[data-mv=std] .mv-std,.mapviews[data-mv=dose] .mv-dose,.mapviews[data-mv=sample] .mv-sample{display:flex}
 .keycap{font:inherit;font-size:10px;font-weight:600;margin-left:6px;padding:0 5px;border-radius:4px;border:1px solid currentColor;border-bottom-width:2px;opacity:.85}
 .pt-strip{display:flex;flex-wrap:wrap;gap:3px;margin-top:4px;padding:4px;max-height:320px;overflow-y:auto}
 .pgroup{display:flex;flex-wrap:wrap;align-items:center;gap:3px;width:100%;margin-top:3px}
@@ -672,7 +674,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 <p>Both can also run without a key: you copy the prompt yourself and paste the reply back, and the app sends nothing.</p>
 <p>On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</p>
 </div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.115.7 &nbsp;·&nbsp; 15/12/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.116.0 &nbsp;·&nbsp; 15/12/2026</div>
 
 <script>
 'use strict';
@@ -1953,6 +1955,7 @@ function mapWellSvg(cx, cy, rad, role, i, cols, sw) {
     });
     return g + `<circle cx="${cx}" cy="${cy}" r="${rad - sw * .6}" fill="none" stroke="#8791a1" stroke-width="${sw}"/>`;
   }
+  if (role === 'one') { const q = rad - sw * .6; return `<rect x="${(cx - q).toFixed(2)}" y="${(cy - q).toFixed(2)}" width="${(2 * q).toFixed(2)}" height="${(2 * q).toFixed(2)}" rx="${(q * .3).toFixed(2)}" fill="${cols[0]}"/>`; }
   const op = (1 - i * (role === 'std' ? 0.07 : 0.095)).toFixed(2);
   if (role === 'std') return `<circle cx="${cx}" cy="${cy}" r="${rad - sw * .8}" fill="${cols[0]}" fill-opacity="${op}" stroke="#172033" stroke-width="${sw * 1.6}"/>`;
   return `<circle cx="${cx}" cy="${cy}" r="${rad}" fill="${cols[0]}" fill-opacity="${op}"/>`;
@@ -2462,36 +2465,110 @@ function numRanges(list) {
   }
   return out.map(([a, b]) => a === b ? String(a) : b === a + 1 ? `${a}, ${b}` : `${a}–${b}`).join(', ');
 }
-// One plate of the map as dots: colour = the standard a well belongs with (mapGroups), so a standard, its blank and its
-// samples share a hue; standard ringed dark, blank pale with a coloured ring, samples fading with the dose;
-// grey outline = labelled in the map but not used, faint = empty in the map.
-function mapPlateSvg(plate) {
+// ─── Plate map views: by standard (default), by dilution, by sample ───
+// The preview draws every plate in all three views; a switch (mapViewSwitchHtml) shows one (CSS on .mapviews[data-mv]).
+const MAP_VIEWS = [['std', 'By standard'], ['dose', 'By dilution'], ['sample', 'By sample']];
+let mapView = (() => { try { const v = localStorage.getItem('elisaMapView'); return MAP_VIEWS.some(x => x[0] === v) ? v : 'std'; } catch (_) { return 'std'; } })();
+function setMapView(v) {
+  mapView = v;
+  try { localStorage.setItem('elisaMapView', v); } catch (_) {}
+  document.querySelectorAll('.mapviews').forEach(el => { el.dataset.mv = v; });
+  document.querySelectorAll('[data-mapview]').forEach(b => { const on = b.dataset.mapview === v; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+}
+const mapViewSwitchHtml = () => `<div class="rv-toprow" style="margin-top:6px"><span class="rv-label">Colour the wells</span><div class="rv-tabs" role="group" aria-label="Colour the plate map wells" style="margin:2px 0 0">${MAP_VIEWS.map(([v, l]) => `<button type="button" class="rv-tab${mapView === v ? ' on' : ''}" data-mapview="${v}" aria-pressed="${mapView === v}" onclick="setMapView('${v}')">${l}</button>`).join('')}</div></div>`;
+// Dilution view: samples from the least (dark blue) to the most diluted (pale green), the standard from the highest
+// (dark violet) to the lowest concentration (pale violet). No orange or yellow (flagged / finished).
+const DOSE_RAMP = ['#0b2f6b', '#2d5fc4', '#2a9bb5', '#3fae84', '#a6d79b'], STD_RAMP = ['#3a1670', '#7a4fc4', '#d2c2ee'];
+function rampColor(stops, t) {
+  const x = Math.max(0, Math.min(1, t)) * (stops.length - 1), k = Math.min(stops.length - 2, Math.floor(x)), f = x - k;
+  const ch = (h, o) => parseInt(h.slice(o, o + 2), 16);
+  return '#' + [1, 3, 5].map(o => Math.round(ch(stops[k], o) + (ch(stops[k + 1], o) - ch(stops[k], o)) * f).toString(16).padStart(2, '0')).join('');
+}
+// Sample view: one colour per sample; the review palette first, then golden-angle hues that skip orange and yellow.
+function mapSampleColor(k) {
+  if (k < SAMPLE_PALETTE.length) return SAMPLE_PALETTE[k];
+  let h = (k * 137.508) % 360; if (h > 15 && h < 70) h += 60;
+  return `hsl(${h.toFixed(0)},${[62, 72, 52][k % 3]}%,${[40, 50, 32][Math.floor(k / 3) % 3]}%)`;
+}
+// Every used well of a map plate: batch, colour groups (mapGroups), role (std / blank / smp, or 'one' for a sample measured
+// at a single dilution: drawn as a rounded square in every view), dose step i, the series' name, region and dose.
+function mapWellInfo(plate) {
+  const info = new Map(), grp = mapGroups(plate).of;
+  plate.subs.forEach((s, si) => s.cols.forEach((col, j) => {
+    if (!col) return;
+    const nm = s.names[j], steps = col.filter(x => x && x.length).length;
+    const role = nm === 'standard' ? 'std' : nm === 'blank' ? 'blank' : steps <= 1 ? 'one' : 'smp';
+    col.forEach((refs, i) => (refs || []).forEach(w => {
+      const k = w.r + ',' + w.c, g = grp[si];
+      if (!info.has(k)) info.set(k, {sub: si, groups: [g], role, i, name: nm, region: s.region || '', stdLabel: s.stdLabel || '', dose: s.doses && s.doses[j] ? s.doses[j][i] : null});
+      else if (!info.get(k).groups.includes(g)) info.get(k).groups.push(g);
+    }));
+  }));
+  return info;
+}
+// The series of a map plate, each once (a standard is copied into every batch): {key, name, role, doses (in step order)}.
+function mapSeriesList(plate) {
+  const seen = new Map();
+  plate.subs.forEach(s => s.cols.forEach((col, j) => {
+    const nm = s.names[j];
+    if (!col || nm === 'blank') return;
+    const isStd = nm === 'standard', key = (isStd ? 'std|' + (s.stdLabel || s.region || '') : 'smp|' + (s.region || '') + '|' + nm.toLowerCase());
+    if (seen.has(key)) return;
+    const doses = col.map((x, i) => x && x.length && s.doses && s.doses[j] ? s.doses[j][i] : null).filter(d => d !== null && d !== undefined);
+    seen.set(key, {key, name: isStd ? ['standard', s.stdLabel].filter(Boolean).join(' ') : nm, region: s.region || '', role: isStd ? 'std' : doses.length <= 1 ? 'one' : 'smp', doses});
+  }));
+  return [...seen.values()];
+}
+// Colours of the three views for one plate: dose → colour (samples, standard), sample key → colour.
+function mapViewColors(plate) {
+  const series = mapSeriesList(plate), smpD = new Set(), stdD = new Set();
+  series.forEach(x => x.doses.forEach(d => (x.role === 'std' ? stdD : smpD).add(d)));
+  const scale = (set, ramp, desc) => { const v = [...set].sort((a, b) => desc ? b - a : a - b); return new Map(v.map((d, k) => [d, rampColor(ramp, v.length > 1 ? k / (v.length - 1) : 0)])); };
+  const smpCol = new Map();
+  series.filter(x => x.role !== 'std').forEach(x => smpCol.set(x.key, mapSampleColor(smpCol.size)));
+  return {series, smpDose: scale(smpD, DOSE_RAMP), stdDose: scale(stdD, STD_RAMP, true), smpCol};
+}
+const fmtMapDose = (d, role, unit) => role === 'std' ? fmtDose(d) + (unit ? ' ' + unit : '') : '1:' + fmtDose(d);
+// One plate of the map as dots. view 'std': colour = the standard a well belongs with (mapGroups), so a standard, its blank
+// and its samples share a hue; 'dose': colour = the dose (one scale for samples, one for the standard); 'sample': one colour
+// per sample. Standard ringed dark, blank pale with a ring, series fading with the dose (not in the dilution view),
+// single-dilution samples as squares; grey dashed outline = labelled in the map but not used, faint = empty in the map.
+function mapPlateSvg(plate, view = 'std', unit = '', vc = mapViewColors(plate)) {
   const big = plate.size === 384, R = big ? 16 : 8, C = big ? 24 : 12, cs = big ? 16 : 24, x0 = 18, y0 = 16;
-  const info = new Map(), inMap = new Map(), grp = mapGroups(plate).of;
+  const info = mapWellInfo(plate), inMap = new Map();
   for (const rg of plate.regions) for (const w of rg.cells) inMap.set(w.r + ',' + w.c, w);
-  plate.subs.forEach((s, si) => s.cols.forEach((col, j) => col && col.forEach((refs, i) => (refs || []).forEach(w => {
-    const k = w.r + ',' + w.c, g = grp[si];
-    if (!info.has(k)) info.set(k, {sub: si, groups: [g], role: s.names[j] === 'standard' ? 'std' : s.names[j] === 'blank' ? 'blank' : 'smp', i});
-    else if (!info.get(k).groups.includes(g)) info.get(k).groups.push(g);
-  }))));
-  let svg = `<svg viewBox="0 0 ${x0 + C * cs + 4} ${y0 + R * cs + 4}" style="width:100%;max-width:${big ? 460 : 320}px;display:block" role="img" aria-label="${plate.size}-well plate map: wells coloured by the standard they belong with">`;
+  const what = {std: 'the standard they belong with', dose: 'their dilution or concentration', sample: 'their sample'}[view];
+  let svg = `<svg viewBox="0 0 ${x0 + C * cs + 4} ${y0 + R * cs + 4}" style="width:100%;max-width:${big ? 460 : 320}px;display:block" role="img" aria-label="${plate.size}-well plate map: wells coloured by ${what}">`;
   for (let c = 0; c < C; c++) svg += `<text x="${x0 + c * cs + cs / 2}" y="11" text-anchor="middle" font-size="8" fill="#5b6576">${c + 1}</text>`;
   for (let r = 0; r < R; r++) {
     svg += `<text x="${x0 - 5}" y="${y0 + r * cs + cs / 2 + 3}" text-anchor="end" font-size="8" fill="#5b6576">${MAP_ROWS[r]}</text>`;
     for (let c = 0; c < C; c++) {
       const k = r + ',' + c, o = info.get(k), w = inMap.get(k), cx = x0 + c * cs + cs / 2, cy = y0 + r * cs + cs / 2, rad = cs / 2 - 2;
-      const role = o ? (o.role === 'std' ? 'standard' : o.role === 'blank' ? 'blank' : 'sample') : '';
-      const tip = `${MAP_ROWS[r]}${c + 1}${w ? ' · ' + w.name + (w.dose !== null ? ' @ ' + fmtDose(w.dose) : '') : ''}${o ? ' · ' + role + (o.groups.length > 1 ? ', shared by ' + o.groups.length + ' standards' : '') + ' · batch ' + plate.subs[o.sub].label : w ? ' · not used' : ''}`;
-      if (o) svg += `<g><title>${escapeXml(tip)}</title>${mapWellSvg(cx, cy, rad, o.role, o.i, o.groups.map(g => SUB_COLORS[g % SUB_COLORS.length]))}</g>`;
+      const role = o ? (o.role === 'std' ? 'standard' : o.role === 'blank' ? 'blank' : o.role === 'one' ? 'sample, single dilution' : 'sample') : '';
+      const dose = o && o.dose !== null && o.role !== 'blank' ? ' · ' + fmtMapDose(o.dose, o.role, unit) : '';
+      const tip = `${MAP_ROWS[r]}${c + 1}${w ? ' · ' + w.name : ''}${o ? dose + ' · ' + role + (o.groups.length > 1 ? ', shared by ' + o.groups.length + ' standards' : '') + ' · batch ' + plate.subs[o.sub].label : w ? (w.dose !== null ? ' @ ' + fmtDose(w.dose) : '') + ' · not used' : ''}`;
+      if (o) {
+        let cols, i = o.i;
+        if (view === 'dose') { cols = o.role === 'blank' ? ['#8791a1'] : [(o.role === 'std' ? vc.stdDose : vc.smpDose).get(o.dose) || '#8791a1']; i = 0; }
+        else if (view === 'sample') cols = o.role === 'blank' ? ['#8791a1'] : o.role === 'std' ? ['#3d4656'] : [vc.smpCol.get('smp|' + o.region + '|' + o.name.toLowerCase()) || '#8791a1'];
+        else cols = o.groups.map(g => SUB_COLORS[g % SUB_COLORS.length]);
+        svg += `<g><title>${escapeXml(tip)}</title>${mapWellSvg(cx, cy, rad, o.role, i, cols)}</g>`;
+      }
       else if (w) svg += `<circle cx="${cx}" cy="${cy}" r="${rad - .5}" fill="none" stroke="#a9b1bd" stroke-width="1" stroke-dasharray="2 1.6"><title>${escapeXml(tip)}</title></circle>`;
       else svg += `<circle cx="${cx}" cy="${cy}" r="${rad - 1}" fill="#e3e8ef" fill-opacity=".5"/>`;
     }
   }
   return svg + '</svg>';
 }
+const mapDot = (role, col, i) => `<svg width="14" height="14" viewBox="0 0 14 14" style="vertical-align:-2px;margin-right:4px" aria-hidden="true">${mapWellSvg(7, 7, 6, role, i || 0, [col])}</svg>`;
+// The key to the well marks under each legend; fade: series get paler with each dilution in this view.
+function mapKeyHtml(fade, std, blank) {
+  const grey = '#5b6576', it = (svg, t) => `<span style="white-space:nowrap;margin-right:10px">${svg}${t}</span>`;
+  return `<div style="margin-top:8px;color:var(--muted);line-height:1.9">${it(mapDot('std', std || grey), 'standard')}${it(mapDot('blank', blank || grey), 'blank')}${it(mapDot('smp', grey), fade ? 'sample, paler with each dilution' : 'sample series')}${it(mapDot('one', grey), 'sample at a single dilution')}${it('<svg width="14" height="14" viewBox="0 0 14 14" style="vertical-align:-2px;margin-right:4px" aria-hidden="true"><circle cx="7" cy="7" r="5.5" fill="none" stroke="#a9b1bd" stroke-dasharray="2 1.6"/></svg>', 'in the map but not used')}</div>`;
+}
 // The legend beside the plate picture: one entry per standard (colour group) with its batches, then a key to the well marks.
 function mapLegendHtml(plate) {
-  const esc = escapeXml, {of, n} = mapGroups(plate), dot = (role, col, i) => `<svg width="14" height="14" viewBox="0 0 14 14" style="vertical-align:-2px;margin-right:4px">${mapWellSvg(7, 7, 6, role, i || 0, [col])}</svg>`;
+  const esc = escapeXml, {of, n} = mapGroups(plate);
   let h = '';
   for (let g = 0; g < n; g++) {
     const subs = plate.subs.filter((s, si) => of[si] === g), col = SUB_COLORS[g % SUB_COLORS.length], first = subs[0];
@@ -2499,17 +2576,49 @@ function mapLegendHtml(plate) {
     const name = first.region || (hasStd ? 'Standard' : 'No standard');
     const batches = subs.length === 1 ? `<div style="color:var(--muted);padding-left:20px">${esc(first.label)}</div>`
       : subs.map(s => `<div style="color:var(--muted);padding-left:20px">${esc(s.label)} · ${s.nSamples}</div>`).join('');
-    h += `<div style="margin-bottom:6px">${dot(hasStd ? 'std' : 'smp', col)}<b>${esc(name)}</b>: ${hasStd ? 'standard' : '<span style="color:var(--flag)">no standard</span>'}${hasBlank ? ' + blank' : ''} + ${nS} sample${nS === 1 ? '' : 's'}${subs.length > 1 ? ' in ' + subs.length + ' batches' : ''}${batches}</div>`;
+    h += `<div style="margin-bottom:6px">${mapDot(hasStd ? 'std' : 'smp', col)}<b>${esc(name)}</b>: ${hasStd ? 'standard' : '<span style="color:var(--flag)">no standard</span>'}${hasBlank ? ' + blank' : ''} + ${nS} sample${nS === 1 ? '' : 's'}${subs.length > 1 ? ' in ' + subs.length + ' batches' : ''}${batches}</div>`;
   }
-  const grey = '#5b6576';
-  h += `<div style="margin-top:8px;color:var(--muted);line-height:1.9">One colour = one standard with its blank and samples.<br>
-    <span style="white-space:nowrap;margin-right:10px">${dot('std', grey)}standard</span><span style="white-space:nowrap;margin-right:10px">${dot('blank', grey)}blank</span><span style="white-space:nowrap;margin-right:10px">${dot('smp', grey)}sample, paler with each dilution</span><span style="white-space:nowrap"><svg width="14" height="14" viewBox="0 0 14 14" style="vertical-align:-2px;margin-right:4px"><circle cx="7" cy="7" r="5.5" fill="none" stroke="#a9b1bd" stroke-dasharray="2 1.6"/></svg>in the map but not used</span></div>`;
-  return h;
+  return h + `<div style="color:var(--muted);margin-top:8px">One colour = one standard with its blank and samples.</div>` + mapKeyHtml(true);
+}
+// "S1, S2, S3, S4, S5, S6, S7, S8, S9" → "S1, S2, S3 … S9 (9)"; the whole list goes in the tooltip.
+function mapNameList(names) {
+  const esc = escapeXml, all = names.join(', ');
+  return names.length <= 6 ? esc(all) : `<span title="${esc(all)}">${esc(names.slice(0, 3).join(', '))} … ${esc(names[names.length - 1])} (${names.length})</span>`;
+}
+// Dilution view legend: the dose scales, then the series grouped by their ladder ("which series has which dilution").
+function mapDoseLegendHtml(plate, unit, vc) {
+  const esc = escapeXml, chip = (role, col, t) => `<span style="white-space:nowrap;margin-right:8px;display:inline-block">${mapDot(role, col)}${esc(t)}</span>`;
+  const groups = new Map();
+  for (const x of vc.series) {
+    const k = x.role + '|' + x.doses.join(',');
+    if (!groups.has(k)) groups.set(k, {role: x.role, doses: x.doses, names: []});
+    groups.get(k).names.push(x.name + (x.region && x.role !== 'std' && plate.regions.length > 1 ? ' (' + x.region + ')' : ''));
+  }
+  const order = {std: 0, smp: 1, one: 2};
+  let h = '<div style="margin-bottom:4px"><b>Which series has which dilution</b></div>';
+  [...groups.values()].sort((a, b) => order[a.role] - order[b.role]).forEach(g => {
+    const scale = g.role === 'std' ? vc.stdDose : vc.smpDose, dRole = g.role === 'smp' ? 'smp' : g.role;
+    const title = g.role === 'std' ? mapNameList(g.names) + ` · ${unit ? esc(unit) : 'concentration'}` : mapNameList(g.names) + (g.role === 'one' ? ' · single dilution' : ` · ${g.doses.length} dilutions`);
+    h += `<div style="margin-bottom:6px"><div>${title}</div><div style="padding-left:6px">${g.doses.length ? g.doses.map(d => chip(dRole, scale.get(d), g.role === 'std' ? fmtDose(d) : '1:' + fmtDose(d))).join('') : '<span style="color:var(--muted)">no doses</span>'}</div></div>`;
+  });
+  return h + `<div style="color:var(--muted);margin-top:6px">One colour = one dose: samples from dark blue (least diluted) to pale green (most diluted), the standard from dark to pale violet (highest to lowest concentration). Single-dilution samples take the colour of their dilution.</div>` + mapKeyHtml(false, STD_RAMP[1], '#8791a1');
+}
+// Sample view legend: every sample with its colour.
+function mapSampleLegendHtml(plate, vc) {
+  const esc = escapeXml, smp = vc.series.filter(x => x.role !== 'std');
+  const dup = new Set(), seen = new Set(); smp.forEach(x => { const n = x.name.toLowerCase(); if (seen.has(n)) dup.add(n); seen.add(n); });
+  const chips = [...smp].sort((a, b) => a.name.localeCompare(b.name, undefined, {numeric: true})).map(x => `<span style="white-space:nowrap;margin:0 10px 2px 0;display:inline-block">${mapDot(x.role, vc.smpCol.get(x.key))}${esc(x.name + (dup.has(x.name.toLowerCase()) && x.region ? ' (' + x.region + ')' : ''))}</span>`).join('');
+  return `<div style="margin-bottom:4px"><b>${smp.length} sample${smp.length === 1 ? '' : 's'}</b>, one colour each</div><div style="line-height:1.7">${chips || '<span style="color:var(--muted)">none</span>'}</div>` + mapKeyHtml(true, '#3d4656', '#8791a1');
+}
+// All three views of one plate; the switch shows one.
+function mapViewsHtml(plate, unit) {
+  const vc = mapViewColors(plate), row = (v, legend) => `<div class="mv mv-${v}"><div style="flex:1 1 300px;min-width:0">${mapPlateSvg(plate, v, unit, vc)}</div><div style="flex:1 1 200px;line-height:1.5">${legend}</div></div>`;
+  return `<div class="mapviews" data-mv="${mapView}">${row('std', mapLegendHtml(plate))}${row('dose', mapDoseLegendHtml(plate, unit, vc))}${row('sample', mapSampleLegendHtml(plate, vc))}</div>`;
 }
 function mapInfoHtml(meta, preview) {   // preview: a map that is not loaded yet (Claude's conversion)
   const cm = meta.map, esc = escapeXml;
   const warn = t => `<div style="color:#a8500a">⚠ ${esc(t)}</div>`, bad = t => `<div style="color:#b3261e">✕ ${esc(t)}</div>`;
-  let h = `<div><b>Plate map</b> (sheet “${esc(cm.sheet)}”) · ${cm.plates.length} plate${cm.plates.length === 1 ? '' : 's'} · unit ${esc(meta.unit)} · every series uses the doses written in its wells</div>`;
+  let h = `<div><b>Plate map</b> (sheet “${esc(cm.sheet)}”) · ${cm.plates.length} plate${cm.plates.length === 1 ? '' : 's'} · unit ${esc(meta.unit)} · every series uses the doses written in its wells</div>` + mapViewSwitchHtml();
   cm.errors.forEach(e => { h += bad(e); });
   h += mapNotesHtml(cm.plates);
   const split = !preview && csvFiles.length && platesCutWithMap();
@@ -2521,11 +2630,10 @@ function mapInfoHtml(meta, preview) {   // preview: a map that is not loaded yet
   cm.plates.forEach((p, pi) => {
     const srcs = split ? [...new Set(csvFiles.filter(f => f.mapPlate === pi).map(f => f.src))] : [];
     const files = srcs.length ? srcs.map(esc).join(', ') : split ? '<i style="color:#a8500a">no plate file</i>' : csvFiles.length ? '<i>plate files paired when cut</i>' : '<i>no plate file loaded yet</i>';
-    const legend = mapLegendHtml(p);
     const plain = (p.regionInfo || []).map(g => `<div>${g.label ? '<b>' + esc(g.label) + '</b>: ' : ''}${g.nSamples} sample${g.nSamples === 1 ? '' : 's'} → ${g.sizes.length} batch${g.sizes.length === 1 ? '' : 'es'} (${g.sizes.join(', ')}), ${g.std ? 'each with ' + (g.stds.length > 1 ? (g.stdByName ? 'the standard its name points to (' : 'the standard of its own half (') + g.stds.map(esc).join(', ') + ')' : 'the standard') + (g.blank ? (g.blankSplit ? (g.blankByName ? ' and the blank its name points to' : ' and the blank of its own half') : ' and the blank') : '') + ' (wells with the same name and dose are averaged)' : 'no standard'}</div>`).join('');
     h += `<details ${mapOpen.has(pi) ? 'open' : ''} ontoggle="mapToggle(${pi}, this.open)" style="margin-top:6px"><summary style="cursor:pointer;font-weight:600">${p.num ? 'Plate ' + p.num : 'All plates'} → ${files} · ${p.size}-well · ${p.subs.length} batch${p.subs.length === 1 ? '' : 'es'}${p.errors.length ? ' <span style="color:#b3261e">· problems</span>' : p.notes.length ? ' <span style="color:var(--flag)">· see the notes above</span>' : ''}</summary>
       ${p.errors.map(bad).join('')}<div style="margin-top:4px">${plain}</div>
-      <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start;margin-top:6px"><div style="flex:1 1 300px;min-width:0">${mapPlateSvg(p)}</div><div style="flex:1 1 200px;line-height:1.5">${legend}</div></div></details>`;
+      ${mapViewsHtml(p, meta.unit)}</details>`;
   });
   return h;
 }

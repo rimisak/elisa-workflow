@@ -27,7 +27,7 @@ function grab(name) {
   }
   return appJs.slice(i, k + 1);
 }
-const names = ['BATCH_MAX', 'batchLabel', 'subOrigin', 'mapGroups', 'NOTES_SHEET', 'notesSheet', 'TEMPLATE_YELLOW', 'MAP_SHEETS', 'MAP_ROWS', 'SUB_LETTERS', 'mapSheetOf', 'mapName', 'parseDose', 'parseWell', 'parsePlateMap', 'MAP_LABEL', 'MAP_LOOKALIKE', 'MAP_STEPS', 'STD_MIN_DOSES', 'padSteps', 'fmtDose',
+const names = ['BATCH_MAX', 'batchLabel', 'subOrigin', 'mapGroups', 'NOTES_SHEET', 'notesSheet', 'TEMPLATE_YELLOW', 'TEMPLATE_ORANGE', 'MAP_SHEETS', 'MAP_ROWS', 'SUB_LETTERS', 'mapSheetOf', 'mapName', 'parseDose', 'parseWell', 'parsePlateMap', 'MAP_LABEL', 'MAP_LOOKALIKE', 'MAP_STEPS', 'STD_MIN_DOSES', 'padSteps', 'fmtDose',
   'SINGLE_MAX_REPS', 'regionSeries', 'stdByName', 'planRegion', 'compileMap', 'pairMapPlates', 'buildSubBlocks', 'subReplicates', 'isIdentitySub', 'compileFiles',
   'exKey', 'getSeries', 'REP_CV_WARN', 'repStats', 'repMarkers',
   'SUBPLATES', 'subplateOf384', 'split384Text', 'mapAoa', 'mapWorkbook', 'mapBlocksFromNames', 'buildMapFromRecipe', 'MAP_NOTES',
@@ -383,6 +383,13 @@ const rt = (n384) => {
   const twb = XLSX.read(XLSX.write(api.mapWorkbook(api.mapAoa('ng/mL', []), 24, true), {bookType: 'xlsx', type: 'array'}), {type: 'array'});
   const nrows = XLSX.utils.sheet_to_json(twb.Sheets[api.NOTES_SHEET] || {}, {header: 1});
   check(twb.SheetNames.join() === 'Plate map,' + api.NOTES_SHEET && nrows.length === api.MAP_NOTES.length && heads >= 4 && !nrows.some(r => /^## /.test(String(r[0]))), 'template: the notes are on their own sheet, headings written without the marker');
+  { // name cells (and the unit) yellow, dose cells orange
+    const aoa = api.mapAoa('ng/mL', [{title: 'Plate 1', cols: cols12, rowOff: 0, cells: Array.from({length: 8}, () => cols12.map(() => ''))}]);
+    const ws = api.mapWorkbook(aoa, 12, true).Sheets['Plate map'], rgb = (r, c) => { const x = ws[XLSX.utils.encode_cell({r, c})]; return x && x.s && x.s.fill.fgColor.rgb; };
+    const doses = aoa.input.filter(e => e[2] === 'dose'), rest = aoa.input.filter(e => e[2] !== 'dose');
+    check(doses.length === 96 && rest.length === 97 && doses.every(([r, c]) => rgb(r, c) === api.TEMPLATE_ORANGE) && rest.every(([r, c]) => rgb(r, c) === api.TEMPLATE_YELLOW)
+      && doses.every(([r, c]) => aoa.find(l => l[1] === 'name')[c] === 'dose'), 'template: name cells yellow, dose cells orange');
+  }
   const only = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(only, twb.Sheets['Plate map'], 'Plate map');
   check(api.parsePlateMap(only) !== null, 'template: the plate map sheet loads without the notes sheet');
   // A: 96-well, blank + 10 samples + standard

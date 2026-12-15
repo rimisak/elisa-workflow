@@ -678,7 +678,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 <p>Both can also run without a key: you copy the prompt yourself and paste the reply back, and the app sends nothing.</p>
 <p>On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</p>
 </div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.115.6 &nbsp;·&nbsp; 15/12/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.115.8 &nbsp;·&nbsp; 15/12/2026</div>
 
 <script>
 'use strict';
@@ -1456,6 +1456,8 @@ function createCsvTemplate() {
 
 // Fill of the cells the template asks you to fill in. Not a sample colour: parseMetadata ignores exactly this value.
 const TEMPLATE_YELLOW = 'FFF3B0';
+// The plate-map template's dose cells, so names and doses tell apart at a glance.
+const TEMPLATE_ORANGE = 'FFD9A8';
 function buildTemplateWorkbook(numPlates, plateLabel = p => `plate ${p+1}`) {
   const wb = XLSX.utils.book_new();
   // Header row labels the 12 physical plate columns; data rows are pre-filled
@@ -2540,7 +2542,7 @@ function mapInfoHtml(meta, preview) {   // preview: a map that is not loaded yet
 const MAP_NOTES = [
   'How to fill in the plate map',
   '## Basics',
-  '1.  On the "Plate map" sheet, fill the yellow cells: the standard unit, then a name and a dose for every well you use. Leave unused wells empty.',
+  '1.  On the "Plate map" sheet, fill the coloured cells: the standard unit, then a name (yellow) and a dose (orange) for every well you use. Leave unused wells empty.',
   '2.  One block per plate: a title row "Plate 1" (column B may hold the plate file\'s name), then rows A–H (96-well) or A–P (384-well) under the column numbers. Each plate column has a name and a dose column.',
   '3.  Dose: for a sample the dilution factor (50, 1:50 and 1/50 all mean 1:50); for the standard the concentration in the unit above. Blanks need no dose.',
   '## Series and replicates',
@@ -2565,7 +2567,8 @@ const MAP_NOTES = [
   'D.  Kit in duplicates: "standard" at 7 concentrations and 0, two wells each (columns 1–2); every sample in two wells with no dose.'
 ];
 // Rows: a pointer to the notes sheet, then the standard unit, then one block per plate region. aoa.input lists
-// the [row, col] of every cell the user fills in (the unit and every well), for the yellow marking of a template.
+// the [row, col] of every cell the user fills in (the unit and every well; a dose cell carries a third entry 'dose'),
+// for the yellow (names, unit) and orange (doses) marking of a template.
 const NOTES_SHEET = 'How to fill in';
 function mapAoa(unit, blocks, notes = MAP_NOTES) {
   const aoa = [], input = [], merges = [];
@@ -2585,7 +2588,7 @@ function mapAoa(unit, blocks, notes = MAP_NOTES) {
       row.forEach((w, k) => {
         const at = String(w || '').indexOf('@'), nm = at < 0 ? String(w || '') : w.slice(0, at), d = at < 0 ? '' : w.slice(at + 1);
         line.push(nm, d !== '' && isFinite(Number(d)) ? Number(d) : d);
-        input.push([aoa.length, 1 + 2 * k], [aoa.length, 2 + 2 * k]);
+        input.push([aoa.length, 1 + 2 * k], [aoa.length, 2 + 2 * k, 'dose']);
       });
       aoa.push(line);
     });
@@ -2594,14 +2597,15 @@ function mapAoa(unit, blocks, notes = MAP_NOTES) {
   aoa.input = input; aoa.merges = merges;
   return aoa;
 }
-// yellow: mark the input cells (a blank template); a filled-in file (a conversion, an export) stays plain.
+// yellow: mark the input cells (a blank template): names and the unit yellow, doses orange; a filled-in file
+// (a conversion, an export) stays plain.
 function mapWorkbook(aoa, ncols, yellow) {
   const wb = XLSX.utils.book_new(), ws = XLSX.utils.aoa_to_sheet(aoa);
   ws['!cols'] = [{wch: 16}, ...Array.from({length: (ncols || 24) * 2}, (_, i) => ({wch: i % 2 ? 9 : 17}))];
   if (aoa.merges && aoa.merges.length) ws['!merges'] = aoa.merges;
   if (yellow) {
-    const st = {fill: {patternType: 'solid', fgColor: {rgb: TEMPLATE_YELLOW}}};
-    for (const [r, c] of aoa.input || []) { const a = XLSX.utils.encode_cell({r, c}); if (!ws[a]) ws[a] = {t: 's', v: ''}; ws[a].s = st; }
+    const fill = rgb => ({fill: {patternType: 'solid', fgColor: {rgb}}}), st = fill(TEMPLATE_YELLOW), stDose = fill(TEMPLATE_ORANGE);
+    for (const [r, c, kind] of aoa.input || []) { const a = XLSX.utils.encode_cell({r, c}); if (!ws[a]) ws[a] = {t: 's', v: ''}; ws[a].s = kind === 'dose' ? stDose : st; }
     const ref = XLSX.utils.decode_range(ws['!ref']); aoa.input.forEach(([r, c]) => { ref.e.r = Math.max(ref.e.r, r); ref.e.c = Math.max(ref.e.c, c); }); ws['!ref'] = XLSX.utils.encode_range(ref);
   }
   XLSX.utils.book_append_sheet(wb, ws, 'Plate map');

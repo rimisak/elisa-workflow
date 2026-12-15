@@ -678,7 +678,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 <p>Both can also run without a key: you copy the prompt yourself and paste the reply back, and the app sends nothing.</p>
 <p>On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</p>
 </div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.115.4 &nbsp;·&nbsp; 14/12/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.115.6 &nbsp;·&nbsp; 15/12/2026</div>
 
 <script>
 'use strict';
@@ -2703,25 +2703,23 @@ function buildMapFromRecipe(wb, rc) {
   return {aoa: mapAoa(rc.unit || 'ng/mL', blocks), blocks, errors, warnings};
 }
 
-// Buttons: the current metadata (or a template) as a plate map file.
+// "Download plate map template": always a blank template, never the loaded plate map (that has its own Download
+// button beside Clear). Only its size follows the loaded plate files (number of plates, 96 or 384 wells).
 function plateMapFromCurrent() {
   const nF = csvFiles.length ? new Set(csvFiles.map(f => f.src || f.name.replace(/ · Subplate [A-Z]$/, ''))).size : 0;
   const is384 = document.getElementById('plate384Chk').checked || csvFiles.some(f => f.raw384 || f.src || / · Subplate [A-Z]$/.test(f.name));   // the checkbox is not restored with stored files
-  let meta = null;
-  if (metaBytes) { try { meta = parseMetadata(metaBytes); } catch (e) { meta = null; } }
-  if (meta && meta.map) return {bytes: metaBytes, name: metaName.replace(/\.xlsx?$/i, '') + '.xlsx'};
   const per = is384 ? 4 : 1;
   const files = nF ? [...new Set(csvFiles.map(f => f.src || f.name.replace(/ · Subplate [A-Z]$/, '')))] : Array.from({length: 6}, (_, i) => `plate ${i + 1}`);
   const defNames = ['blank', ...Array.from({length: 10}, (_, i) => `sample ${i + 1}`), 'standard'];
-  const names = meta && meta.names.length ? meta.names : files.flatMap(() => Array.from({length: per}, () => defNames));
-  const st = meta ? meta.seriesST : Array.from({length: 8}, (_, i) => 1000 / Math.pow(5, i)), sa = meta ? meta.seriesSA : Array.from({length: 8}, (_, i) => 50 * Math.pow(3, i));
+  const names = files.flatMap(() => Array.from({length: per}, () => defNames));
+  const st = Array.from({length: 8}, (_, i) => 1000 / Math.pow(5, i)), sa = Array.from({length: 8}, (_, i) => 50 * Math.pow(3, i));
   let blocks;
-  if (!meta && (is384 || !nF)) {   // blank template for 384-well plates: one block per plate, rows A-P, columns 1-24 (22 samples + blank + standard)
+  if (is384 || !nF) {   // blank template for 384-well plates: one block per plate, rows A-P, columns 1-24 (22 samples + blank + standard)
     const fn = Array.from({length: nF || 2}, (_, i) => nF ? files[i] : `plate ${i + 1}`), cols = Array.from({length: 24}, (_, j) => j + 1);
     const dose = (c, i, half) => c === 24 ? `standard@${fmtDose(st[i])}` : c === 23 ? 'blank' : `sample ${c + 22 * half}@${fmtDose(sa[i])}`;   // numbered on through the bottom half
     blocks = fn.map((fname, f) => ({title: `Plate ${f + 1}`, hint: fname, cols, rowOff: 0, cells: Array.from({length: 16}, (_, i) => cols.map(c => dose(c, i % 8, i >> 3)))}));   // one block, rows A-P like the real plate
   } else blocks = mapBlocksFromNames(names, files, is384, st, sa);
-  return {bytes: mapBytes(mapWorkbook(mapAoa(meta ? meta.unit : 'ng/mL', blocks), 24, !meta)), name: meta ? 'PlateMap.xlsx' : 'PlateMap_template.xlsx'};
+  return {bytes: mapBytes(mapWorkbook(mapAoa('ng/mL', blocks), 24, true)), name: 'PlateMap_template.xlsx'};
 }
 
 // ─── AI CONVERSION OF AN INCOMPATIBLE METADATA WORKBOOK ───────────────────────────────────────────────────────

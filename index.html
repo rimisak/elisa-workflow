@@ -674,7 +674,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 <p>Both can also run without a key: you copy the prompt yourself and paste the reply back, and the app sends nothing.</p>
 <p>On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</p>
 </div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.116.2 &nbsp;·&nbsp; 15/12/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.116.4 &nbsp;·&nbsp; 15/12/2026</div>
 
 <script>
 'use strict';
@@ -6535,6 +6535,23 @@ async function restoreFromWorkbook(bytes) {
 
 // The workbook bytes are built ahead of the click: Safari only honours a download that starts
 // synchronously inside the user's click, not after awaits (it opens the blob instead).
+// Every row gets an explicit height. Without one, macOS Quick Look draws a row that has no cell in column A (the sample
+// names, the 1-12 header rows) hugely tall and pushes the plate data off screen. Excel ignores the difference.
+function fixRowHeights(ws) {
+  if (!ws || !ws['!ref']) return;
+  const range = XLSX.utils.decode_range(ws['!ref']), rows = ws['!rows'] || [];
+  for (let R = 0; R <= range.e.r; R++) {
+    if (rows[R] && (rows[R].hpt || rows[R].hpx || rows[R].hidden)) continue;
+    let sz = 11;
+    for (let C = range.s.c; C <= range.e.c; C++) {
+      const c = ws[XLSX.utils.encode_cell({r: R, c: C})];
+      const f = c && c.s && c.s.font;
+      if (f && f.sz > sz) sz = f.sz;
+    }
+    rows[R] = {...(rows[R] || {}), hpt: Math.max(15, Math.round(sz * 1.4))};
+  }
+  ws['!rows'] = rows;
+}
 async function buildResultsBytes() {
   const r = review;
   const {ws: wsData, condfmt, plateFits} = r.analysis;
@@ -6547,6 +6564,7 @@ async function buildResultsBytes() {
   XLSX.utils.book_append_sheet(wb, buildSessionSheet(), SESSION_SHEET);
   wb.Workbook = wb.Workbook || {};
   wb.Workbook.Sheets = wb.SheetNames.map(n => ({Hidden: n === SESSION_SHEET ? 2 : 0}));  // very hidden
+  wb.SheetNames.forEach(n => { if (n !== SESSION_SHEET) fixRowHeights(wb.Sheets[n]); });
   let buf = XLSX.write(wb, {bookType:'xlsx', type:'array'});
   return await injectConditionalFormatting(buf, condfmt, {'xl/worksheets/sheet2.xml': resultsCondfmt});
 }

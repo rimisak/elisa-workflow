@@ -674,7 +674,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 <p>Both can also run without a key: you copy the prompt yourself and paste the reply back, and the app sends nothing.</p>
 <p>On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</p>
 </div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.116.3 &nbsp;·&nbsp; 15/12/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.117.0 &nbsp;·&nbsp; 15/12/2026</div>
 
 <script>
 'use strict';
@@ -2292,7 +2292,7 @@ function planRegion(rg, lad) {
       if (blanks.length) { cols[0] = g.bl ? blankCol(g.bl.wells) : allBlank; names[0] = 'blank'; c0 = 1; }
       mine.forEach((sr, i) => { cols[c0 + i] = sr.refs; names[c0 + i] = sr.name; doses[c0 + i] = sr.doses; });
       if (g.st) { cols[11] = g.st.refs; names[11] = 'standard'; doses[11] = g.st.doses; }
-      subs.push({names, cols, doses, nSamples: mine.length, blank: !!blanks.length, std: !!g.st, label: batchLabel(mine.map(m => m.name)), stdLabel: many ? g.st.label || g.st.name : ''});
+      subs.push({names, cols, doses, nSamples: mine.length, blank: !!blanks.length, std: !!g.st, label: batchLabel(mine.map(m => m.name)), stdLabel: many ? g.st.label || g.st.name : '', stdName: g.st ? g.st.label || g.st.name : ''});
     }
   }
   if (blankSplit) {
@@ -2432,7 +2432,7 @@ function compileFiles(items, cm, fallback) {
         res = {name: it.name + tail, text: r.text,
                reader: `plate map${several ? ', batch ' + sub.label : ''}`, warnings: s === 0 ? r.warnings : []};   // the map's notes are in its preview, folded
       }
-      out.push({...res, names: sub.names, doses: sub.doses, src: it.name, mapPlate: pi, sub: s, grp: mapGroups(plate).of[s], how, batch: several ? sub.label : '', region: sub.region || '', size: plate.size, origin: subOrigin(sub), ...(reps ? {reps} : {})});
+      out.push({...res, names: sub.names, doses: sub.doses, src: it.name, mapPlate: pi, sub: s, grp: mapGroups(plate).of[s], how, batch: several ? sub.label : '', region: sub.region || '', stdName: sub.stdName || '', size: plate.size, origin: subOrigin(sub), ...(reps ? {reps} : {})});
     });
   }
   return out;
@@ -4791,16 +4791,87 @@ function outsideDilutionsShadeSvg(pc, S, xd) {
   return `<g class="outside-shade">${g}</g>`;
 }
 
-function renderSampleChart(pc) {
-  const xs = [], ys = [];
-  for (const s of pc.samples) {
+// Shared chart axes (v1.117.0): plates fitted against the same standard (same standard name in the plate map; one
+// group for a Names workbook) draw their charts on the same axes, so flicking through plates does not rescale them.
+// Each plate's own range covers all its points (excluded ones too, so toggling a point does not move the axes), its
+// fitted asymptotes when near the data (±25 % of its OD span) and its extrapolated ED50s / concentrations within one
+// decade of its measured x range (beyond that a line sits at the edge and the curve is clipped). The group range spans
+// the plates' ranges, leaving out the most extreme tenth of plates on each side (groups of 5+), so one odd plate does
+// not squash the others; a plate reaching past the group range widens only its own charts, so every point stays shown.
+function chartGroupKey(pc) {
+  const p = pc.std && pc.std.from != null ? pc.std.from : pc.plateIndex;   // a borrowed standard: the source plate's group
+  const f = review && review.files && review.files[p];
+  return f && f.stdName ? String(f.stdName).toLowerCase() : '';
+}
+function chartGroup(pc) {
+  const all = review && review.analysis && review.analysis.plateCharts;
+  if (!all || !all.includes(pc)) return [pc];
+  const key = chartGroupKey(pc);
+  return all.filter(q => q && chartGroupKey(q) === key);   // still-fitting plates are null
+}
+function sharedDomains(xs, ys, exX, exY) {
+  const pos = xs.filter(v => v > 0 && isFinite(v));
+  if (!pos.length) pos.push(1, 10);
+  const lo = Math.min(...pos) / 10, hi = Math.max(...pos) * 10;
+  for (const v of exX) if (v >= lo && v <= hi) pos.push(v);
+  const fy = ys.filter(v => v != null && isFinite(v));
+  if (fy.length) {
+    const a = Math.min(...fy), b = Math.max(...fy), m = (b - a) * 0.25 || 0.1;
+    for (const v of exY) if (isFinite(v) && v >= a - m && v <= b + m) fy.push(v);
+  } else fy.push(...exY.filter(isFinite));
+  return {xd: logDomain(pos), yd: linDomain(fy)};
+}
+function ownSampleDomains(q) {
+  const xs = [], ys = [], ex = [], ey = [];
+  for (const s of q.samples) {
     for (const p of s.points) { xs.push(p.x); ys.push(p.y); }
-    if (s.params) { ys.push(s.params[0], s.params[1]); if (s.ed50 > 0) xs.push(s.ed50); }
+    if (s.params) { ey.push(s.params[0], s.params[1]); if (s.ed50 > 0) ex.push(s.ed50); }
   }
-  if (!xs.length) { xs.push(1, 10); }
-  const xd = logDomain(xs), yd = linDomain(ys);
-  const S = makeScales(xd, yd);
-  let body = axisSvg(xd, yd, S, 'Sample dilution factor (log)', 'OD') + belowRangeShadeSvg(pc, S, yd, true)   // label on the left, away from the dilute (low) readings
+  return sharedDomains(xs, ys, ex, ey);
+}
+function ownStandardDomains(q) {
+  const xs = [], ys = [], ex = [], ey = [];
+  for (const p of q.std.points) { xs.push(p.x); ys.push(p.y); }
+  if (q.std.from != null && review && review.analysis) {   // the source plate's standard is drawn too
+    const src = review.analysis.plateCharts[q.std.from];
+    if (src) for (const p of src.std.points) { xs.push(p.x); ys.push(p.y); }
+  }
+  if (q.std.params) ey.push(q.std.params[0], q.std.params[1]);
+  for (const s of q.samples) {
+    if (s.chosenVal != null) ys.push(s.chosenVal);
+    if (s.intersectionX != null && s.intersectionX > 0) ex.push(s.intersectionX);
+  }
+  return sharedDomains(xs, ys, ex, ey);
+}
+function groupDomains(pc, own) {
+  const mine = own(pc), doms = chartGroup(pc).map(q => q === pc ? mine : own(q));
+  if (doms.length < 2) return mine;
+  const cut = doms.length >= 5 ? Math.floor(doms.length / 10) : 0;   // plates left out on each side
+  const lowQ = vals => vals.sort((a, b) => a - b)[cut], highQ = vals => vals.sort((a, b) => b - a)[cut];
+  const span = (k, d) => ({min: Math.min(lowQ(doms.map(x => x[k].min)), d.min), max: Math.max(highQ(doms.map(x => x[k].max)), d.max)});
+  return {xd: span('xd', mine.xd), yd: span('yd', mine.yd)};
+}
+function sampleDomains(pc) { return groupDomains(pc, ownSampleDomains); }
+function standardDomains(pc) { return groupDomains(pc, ownStandardDomains); }
+// Plates drawn while others were still fitting got the axes of the plates ready then: redraw their charts.
+function refreshChartAxes() {
+  if (!review || !review.analysis) return;
+  document.querySelectorAll('#reviewList > .plate-charts-block').forEach(el => {
+    const pc = review.analysis.plateCharts[+el.dataset.plate], svgs = el.querySelectorAll('.chart-card > svg');
+    if (!pc || svgs.length < 2) return;
+    svgs[0].outerHTML = renderSampleChart(pc);
+    svgs[1].outerHTML = renderStandardChart(pc);
+  });
+}
+// Curves are clipped to the plot area (an asymptote may lie outside the shared range).
+function plotClip(id) {
+  return `<defs><clipPath id="${id}"><rect x="${CPAD.l}" y="${CPAD.t}" width="${CHART_W - CPAD.l - CPAD.r}" height="${CHART_H - CPAD.t - CPAD.b}"/></clipPath></defs>`;
+}
+
+function renderSampleChart(pc) {
+  const {xd, yd} = sampleDomains(pc);
+  const S = makeScales(xd, yd), clip = `cs-${pc.plateIndex}`;
+  let body = plotClip(clip) + axisSvg(xd, yd, S, 'Sample dilution factor (log)', 'OD') + belowRangeShadeSvg(pc, S, yd, true)   // label on the left, away from the dilute (low) readings
     + outsideDilutionsShadeSvg(pc, S, xd);
   let pts = ''; // points are drawn after every line so guide lines never cover them
   // ED50 lines are no longer highlighted one by one: below-range readings and ED50s outside the dilutions are shaded.
@@ -4817,8 +4888,8 @@ function renderSampleChart(pc) {
     if (s.params) {
       const d = curvePath(s.params, xd, S);
       // Poorly fitted curves get a red glow (wide, soft red stroke under the curve; pointer-events off).
-      if (poor.has(s.name)) body += `<path d="${d}" fill="none" stroke="#b3261e" stroke-width="7" stroke-linecap="round" opacity=".35" style="filter:blur(2.5px)" pointer-events="none"/>`;
-      body += `<path d="${d}" fill="none" stroke="${col}" stroke-width="1.6"/>`;
+      if (poor.has(s.name)) body += `<path d="${d}" clip-path="url(#${clip})" fill="none" stroke="#b3261e" stroke-width="7" stroke-linecap="round" opacity=".35" style="filter:blur(2.5px)" pointer-events="none"/>`;
+      body += `<path d="${d}" clip-path="url(#${clip})" fill="none" stroke="${col}" stroke-width="1.6"/>`;
     }
     for (const p of s.points) pts += pointSvg(p, S, col, 2.8, `${s.name}, 1:${fmtTick(p.x)}`);
   });
@@ -4828,23 +4899,15 @@ function renderSampleChart(pc) {
 // Right graph: standard points + fitted standard curve, plus per-sample guide lines
 // (horizontal from y-axis to the curve at the chosen OD, then vertical down to the concentration).
 function renderStandardChart(pc) {
-  const xs = [], ys = [];
   const donorPts = pc.std.from != null && review && review.analysis ? review.analysis.plateCharts[pc.std.from].std.points.filter(q => !q.excluded) : [];
-  for (const p of [...pc.std.points, ...donorPts]) { xs.push(p.x); ys.push(p.y); }
-  if (pc.std.params) ys.push(pc.std.params[0], pc.std.params[1]);
-  for (const s of pc.samples) {
-    if (s.chosenVal != null) ys.push(s.chosenVal);
-    if (s.intersectionX != null && s.intersectionX > 0) xs.push(s.intersectionX);
-  }
-  if (!xs.length) { xs.push(1, 10); }
-  const xd = logDomain(xs), yd = linDomain(ys);
-  const S = makeScales(xd, yd);
-  let body = axisSvg(xd, yd, S, 'Concentration (log)', 'OD') + belowRangeShadeSvg(pc, S, yd);
+  const {xd, yd} = standardDomains(pc);
+  const S = makeScales(xd, yd), clip = `ct-${pc.plateIndex}`;
+  let body = plotClip(clip) + axisSvg(xd, yd, S, 'Concentration (log)', 'OD') + belowRangeShadeSvg(pc, S, yd);
   if (pc.std.params) {
     const d = curvePath(pc.std.params, xd, S);
     // A poor or failed standard fit gets the same red glow as poorly fitted sample curves.
-    if (plateFlags(pc).notes.some(t => /poor standard curve|standard-curve fit failed/.test(t))) body += `<path d="${d}" fill="none" stroke="#b3261e" stroke-width="7" stroke-linecap="round" opacity=".35" style="filter:blur(2.5px)" pointer-events="none"/>`;
-    body += `<path d="${d}" fill="none" stroke="#172033" stroke-width="1.8"/>`;
+    if (plateFlags(pc).notes.some(t => /poor standard curve|standard-curve fit failed/.test(t))) body += `<path d="${d}" clip-path="url(#${clip})" fill="none" stroke="#b3261e" stroke-width="7" stroke-linecap="round" opacity=".35" style="filter:blur(2.5px)" pointer-events="none"/>`;
+    body += `<path d="${d}" clip-path="url(#${clip})" fill="none" stroke="#172033" stroke-width="1.8"/>`;
   }
   let pts = '';
   for (const p of pc.std.points) pts += pointSvg(p, S, '#172033', 3, `Standard, ${fmtTick(p.x)}`);
@@ -6614,7 +6677,7 @@ async function runProcessing(saved, autoAI) {
     stage = 'parsing the CSV files';
     log('Parsing CSV files...', 'info');
     prog.set(1, 'Parsing files…');
-    const files = csvFiles.map(f => ({name: f.name, sig: textSig(f.text), ...(f.batch !== undefined ? {src: f.src, batch: f.batch, region: f.region || ''} : {})}));
+    const files = csvFiles.map(f => ({name: f.name, sig: textSig(f.text), ...(f.batch !== undefined ? {src: f.src, batch: f.batch, region: f.region || '', stdName: f.stdName || ''} : {})}));
     // where each batch came from on its 384-well plate: kept with this run, so it survives a new plate map being loaded afterwards
     const thumbs = csvFiles.map(f => f.origin ? {origin: f.origin, size: f.size, src: f.src, mapPlate: f.mapPlate, sub: f.sub, grp: f.grp} : null);
     const reps = csvFiles.map(f => f.reps || null);   // single readings of averaged replicates (plate map), for %CV and leaving one out
@@ -6790,7 +6853,7 @@ async function runProcessing(saved, autoAI) {
     const wasShown = review.shown;
     review.shown = true;
     if (wasShown && !Object.keys(review.stdFrom || {}).length) {
-      refreshHeaders(); refreshListIncremental(); saveSession(); updateSections();
+      refreshHeaders(); refreshListIncremental(); refreshChartAxes(); saveSession(); updateSections();
     } else renderReview();
     histStart();
     prog.set(100, 'Done');

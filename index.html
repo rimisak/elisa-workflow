@@ -448,6 +448,12 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 .legend-all{display:inline-flex;gap:6px;margin-left:auto}
 .plate-charts-block>.row-bar{margin-top:10px}
 .plate-adv{margin-top:10px;background:#fff;border-radius:10px;border:1px solid var(--line-soft)}
+.blank-card{margin-top:10px;background:#fff;border-radius:10px;border:1px solid var(--line-soft)}
+.blank-card.warn{border-color:var(--flag-line)}
+.blank-card.warn summary .blank-state{color:var(--flag)}
+.blank-card summary .blank-state{font-weight:500;color:var(--ok)}
+.blank-card svg{display:block;max-width:560px;margin-top:8px}
+.blank-card .adv-note b{color:var(--ink-2)}
 .row-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:8px;font-size:12px;color:var(--muted)}
 .rowbtn{border:1px solid var(--line);border-radius:6px;min-width:28px;padding:2px 8px;font-size:12px;font-weight:600;cursor:pointer;background:#fff}
 .rowbtn.on{border-color:var(--muted);background:var(--bench);color:var(--muted);text-decoration:line-through}
@@ -674,7 +680,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 <p>Both can also run without a key: you copy the prompt yourself and paste the reply back, and the app sends nothing.</p>
 <p>On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</p>
 </div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.118.1 &nbsp;·&nbsp; 16/12/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.119.1 &nbsp;·&nbsp; 16/12/2026</div>
 
 <script>
 'use strict';
@@ -3860,6 +3866,34 @@ const EDGE = {
   MIN_RISE: 0.04,   // OD: a G/H point must exceed the lowest earlier reading by this much...
   REL_RISE: 0.15    // ...and by this fraction of that reading (plate noise scales with OD)
 };
+// ─── BLANK CHECK ──────────────────────────────────────────────────────────────
+// The blanks set each plate's curve bottom (plateBounds: median ± 3 robust SD). A blank well far off the others is
+// suggested as an outlier like any curve point (same exclusion keys, so Exclude / Ignore / X / Claude work unchanged),
+// and blanks that scatter flag the plate. Serialised into the worker source.
+const BLANK = {
+  MIN_N: 4,        // blank readings needed before outliers are looked for
+  Z: 4,            // a blank is an outlier when it is this many robust SDs (1.4826 × MAD) from the blanks' median...
+  MIN_DEV: 0.03,   // ...and at least this far in OD (tight blanks would otherwise flag plain noise)
+  MAX_SD: 0.02,    // SD of the kept blanks (OD) from which the plate is flagged ("blanks vary")
+  IMPACT: 9.99     // a blank outlier is always shown, whatever the sensitivity slider says
+};
+// n, mean, SD, CV (%), median and robust SD of the blank readings that are not excluded; null without any.
+function blankStats(pts) {
+  const ys = (pts || []).filter(q => !q.excluded && q.y !== null && isFinite(q.y)).map(q => q.y);
+  const n = ys.length;
+  if (!n) return null;
+  const mean = ys.reduce((a, b) => a + b, 0) / n;
+  const sd = n > 1 ? Math.sqrt(ys.reduce((a, b) => a + (b - mean) ** 2, 0) / (n - 1)) : 0;
+  const med = a => { const b = a.slice().sort((x, y) => x - y), m = b.length >> 1; return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2; };
+  const median = med(ys), rsd = 1.4826 * med(ys.map(v => Math.abs(v - median)));
+  return {n, mean, sd, cv: mean > 0.005 ? 100 * sd / mean : null, median, rsd};
+}
+function suggestBlankOutliers(pts) {
+  const st = blankStats(pts);
+  if (!st || st.n < BLANK.MIN_N) return [];
+  const lim = Math.max(BLANK.MIN_DEV, BLANK.Z * st.rsd);
+  return pts.filter(q => !q.excluded && Math.abs(q.y - st.median) >= lim).map(q => ({key: q.key, impact: BLANK.IMPACT}));
+}
 function suggestEdgeEffect(pts) {
   const live = pts.filter(q => !q.excluded).sort((a, b) => a.i - b.i);
   const early = live.filter(q => q.i < EDGE.FIRST_ROW);
@@ -4028,6 +4062,7 @@ async function computeSuggestions(plateCharts, fc, universal, tick) {
       for (const q of suggestOutliers(pts, params, isStd ? std : pfc, isStd, pc.std.range && pc.std.range.ok ? pc.std.range.highOD : 1.5)) found.set(q.key, q.impact);
       if (tick) await tick(1);
     }
+    if (pc.blank) for (const q of suggestBlankOutliers(pc.blank.points)) found.set(q.key, q.impact);
   }
   return found;
 }
@@ -4045,9 +4080,10 @@ function plateSig(p, excl, std) {
 function fitWorkerSource() {
   const fns = [model4PL, solveGaussian, levenbergMarquardt, inverse4PL, exKey, colSteps, getSeries, estimateIC50,
                fitBest4PL, fitImpact, clampED50, roundCon, ec50Gen, stdFitPoints, sampleChoicePoint, stdFitConfig, calculateConcentrations,
-               assayDirection, spearman, competitiveFc, plateBounds, plateEntryGen, suggestOutliers, suggestEdgeEffect];
+               assayDirection, spearman, competitiveFc, plateBounds, plateEntryGen, suggestOutliers, suggestEdgeEffect, blankStats, suggestBlankOutliers];
   return `const OUTLIER = ${JSON.stringify(OUTLIER)};
 const EDGE = ${JSON.stringify(EDGE)};
+const BLANK = ${JSON.stringify(BLANK)};
 const STD_CON_FLOOR = ${STD_CON_FLOOR};
 ${fns.map(f => f.toString()).join('\n')}
 let ctx = null;
@@ -4071,6 +4107,7 @@ self.onmessage = e => {
         for (const q of suggestOutliers(pts, params, isStd ? pstd : pfc, isStd, pc.std.range && pc.std.range.ok ? pc.std.range.highOD : 1.5)) sug.push([q.key, q.impact]);
         tk('screen');
       }
+      if (pc.blank) for (const q of suggestBlankOutliers(pc.blank.points)) sug.push([q.key, q.impact]);
       for (let k = series.length; k < ${FIT_STEPS_PER_PLATE}; k++) tk('pad');
       self.postMessage({type: 'done', id, result: {entry: r.value, sug}});
     }
@@ -4331,9 +4368,17 @@ function* plateEntryGen(grid, p, meta, fc, excl, logFn, stdOverride) {
   const stdCol = rawSeries.colOf.get('standard');
   const stdAll = (stdCol == null || stdOverride) ? [] :
     mkPts(rawSeries.get('standard'), xsOf(rawSeries, 'standard')).map(q => flag(q, stdCol));
+  // Blank wells (every column named blank…), x = well row, for the blank chart and the blank check.
+  const blankPts = [];
+  for (const [name, vals] of rawSeries) {
+    if (!name.startsWith('blank')) continue;
+    const col = rawSeries.colOf.get(name);
+    vals.forEach((y, row) => { if (y !== null && isFinite(y)) { const key = exKey(p, col, row); blankPts.push({x: row, y, i: row, row, col, key, excluded: excl.has(key), suggested: false}); } });
+  }
   const plateChart = {
     plateIndex: p,
     samples,
+    blank: blankPts.length ? {points: blankPts} : null,
     std: {points: stdAll, params: stdParams, borrowed: !!stdOverride, range: stdRange},
     axes: {seriesSA, seriesST},
     fc: fcp.plateBounds || fcp.competitive || fcp.ownLim ? fcp : null,   // this plate's own bounds / direction / limits, used by the screening and the bound-hit warnings
@@ -5040,11 +5085,21 @@ function plateFlags(pc) {
       }
     }
   }
+  // Blanks: suggested blank outliers not yet decided, or blanks that scatter (SD of the kept blanks; can be ignored).
+  let blank = null;
+  if (pc.blank) {
+    const st = blankStats(pc.blank.points), open = pc.blank.points.filter(q => !q.excluded && r.suggested.has(q.key)).length;
+    const rest = open ? blankStats(pc.blank.points.filter(q => !r.suggested.has(q.key))) : st;   // the spread is judged without the suggested outliers (flagged already)
+    const varies = !!rest && rest.n >= 2 && rest.sd >= BLANK.MAX_SD, ignored = varies && r.warnIgnored && r.warnIgnored.has(pc.plateIndex + '|blank');
+    const text = [open ? `${open} suggested blank outlier${open > 1 ? 's' : ''}` : '', varies && !ignored ? `blanks vary (SD ${rest.sd.toFixed(3)} OD${rest.cv != null ? `, CV ${rest.cv.toFixed(0)} %` : ''}${open ? ' without the outliers' : ''})` : ''].filter(Boolean).join(', ');
+    blank = {st, rest, open, varies, ignored, text};
+  }
   const reasons = [...notes];
+  if (blank && blank.text) reasons.push(blank.text);
   for (const [n, w] of samples) reasons.push(`${n}: ${w.map(x => x.text).join(', ')}`);
   const aiNote = (r.aiFlags && r.aiFlags.get(pc.plateIndex)) || '';
   if (aiNote) reasons.push('Claude: ' + aiNote);
-  const out = {samples, notes, ignoredWarn, reasons, noStd, stdR2, stdOpen, aiNote, count: samples.size + notes.length + (aiNote ? 1 : 0)};
+  const out = {samples, notes, ignoredWarn, reasons, noStd, stdR2, stdOpen, blank, aiNote, count: samples.size + notes.length + (blank && blank.text ? 1 : 0) + (aiNote ? 1 : 0)};
   if (out.count) (r.everFlagged || (r.everFlagged = new Set())).add(pc.plateIndex);
   (r.flagCache || (r.flagCache = {}))[pc.plateIndex] = out;
   return out;
@@ -5086,6 +5141,7 @@ function pointLabel(key) {
   const pc = review.analysis.plateCharts[p];
   for (const s of pc.samples) for (const q of s.points) if (q.key === key) return {name: s.name, q};
   for (const q of pc.std.points) if (q.key === key) return {name: 'Standard', q};
+  if (pc.blank) for (const q of pc.blank.points) if (q.key === key) return {name: 'Blank', q};
   return null;
 }
 
@@ -5110,6 +5166,7 @@ function refreshSuggestions(p, col) {
     if (col == null && !r.meta.universalStd) series.push([pc.std, true]);
     for (const [q, isStd] of series)
       for (const x of suggestOutliers(q.points, q.params, isStd ? stdFitConfig(fc) : fc, isStd, ceil)) m.set(x.key, x.impact);
+    if (col == null && pc.blank) for (const x of suggestBlankOutliers(pc.blank.points)) m.set(x.key, x.impact);
   }
   r.sugImpact = m;
   refilterSuggested();
@@ -5146,12 +5203,12 @@ function toggleReplicate(key) {
 function repBarHtml(pc) {
   const r = review;
   if (!r || !r.reps || !r.reps[pc.plateIndex]) return '';
-  const chips = [], series = pc.samples.map(q => [q.name, q.points, false]).concat([['Standard', pc.std.points, true]]);
+  const chips = [], series = pc.samples.map(q => [q.name, q.points, false]).concat([['Standard', pc.std.points, true]], pc.blank ? [['Blank', pc.blank.points, 'blank']] : []);
   for (const [name, pts, isStd] of series) for (const q of pts) {
     const st = repOf(q.key);
     if (!st || !(st.cv >= REP_CV_WARN || st.items.some(x => x.out))) continue;
     const out = st.items.filter(x => x.out).map(x => x.well);
-    const label = `${name}, ${isStd ? fmtTick(q.x) : '1:' + fmtTick(q.x)}`;
+    const label = isStd === 'blank' ? `Blank, row ${'ABCDEFGH'[q.row]}` : `${name}, ${isStd ? fmtTick(q.x) : '1:' + fmtTick(q.x)}`;
     const tip = `${label} · ${repTipText(st)} (hover for the single wells)`;
     chips.push(`<span class="repchip${out.length ? ' out' : ''}" tabindex="0" data-rep="${q.key}" data-tip="${escapeXml(tip)}">${escapeXml(label)}: ${st.cv != null ? 'CV ' + st.cv.toFixed(0) + ' %' : 'n = ' + st.n}${out.length ? ' · ' + escapeXml(out.join(', ')) + ' left out' : ''}</span>`);
   }
@@ -5314,7 +5371,7 @@ function poorNames(pc) {
 }
 function plateBlockHtml(pc) {
   const p = pc.plateIndex, r = review;
-  for (const q of [...pc.samples.flatMap(s => s.points), ...pc.std.points]) q.suggested = r.suggested.has(q.key);
+  for (const q of [...pc.samples.flatMap(s => s.points), ...pc.std.points, ...(pc.blank ? pc.blank.points : [])]) q.suggested = r.suggested.has(q.key);
   let legend = '';
   pc.samples.forEach((s, i) => {
     const ed = s.params && s.ed50 > 0 ? ` · ED50 ≈ ${clampED50(s.ed50, pc.axes.seriesSA, pc.fc || fitConfig)}` : '';
@@ -5365,6 +5422,12 @@ function plateBlockHtml(pc) {
     if (q.excluded || q.suggested || !r.ignored.has(q.key)) continue;
     sections[3].push(`<span class="chip-wrap"><button class="chip ignored" data-unignore="${q.key}" title="${escapeXml(`Standard · ${'ABCDEFGH'[q.row]} · OD ${q.y.toFixed(3)} — ignored suggestion; click to suggest it again`)}"><span class="chip-dot" style="background:#172033"></span>Standard · Conc. ${Math.round(q.x * 100) / 100}</button></span>`);
   }
+  if (pc.blank) for (const q of pc.blank.points) {
+    const lab = `Blank · ${'ABCDEFGH'[q.row]}${q.col}`, tipOf = what => escapeXml(`${lab} · OD ${q.y.toFixed(3)} — ${what}`);
+    if (q.excluded) sections[2].push(`<button class="chip excluded" data-k="${q.key}" title="${tipOf('click to restore')}"><span class="chip-dot" style="background:#8791a1"></span>${lab}</button>`);
+    else if (q.suggested) sections[1].push(`<span class="chip-wrap"><button class="chip suggested" data-k="${q.key}" title="${tipOf('click to exclude')}"><span class="chip-dot" style="background:#8791a1"></span>${lab}</button>${ignoreBtn(q.key)}</span>`);
+    else if (r.ignored.has(q.key)) sections[3].push(`<span class="chip-wrap"><button class="chip ignored" data-unignore="${q.key}" title="${tipOf('ignored suggestion; click to suggest it again')}"><span class="chip-dot" style="background:#8791a1"></span>${lab}</button></span>`);
+  }
   for (const n of fl.ignoredWarn) sections[3].push(`<span class="chip-wrap"><button class="chip ignored" data-warnunign="${p}|${escapeXml(n)}" title="Warnings for ${escapeXml(n)} are ignored; click to show them again">↺ ${escapeXml(n)}: warnings</button></span>`);
   const chips = ['Poorly fit curves', 'Suggested outliers', 'Already excluded points', 'Ignored suggestions &amp; warnings'].map((t, i) => i === 3 && !sections[3].length ? '' :
     `<div class="chip-sec"><span class="chip-sec-title">${i + 1}. ${t}</span><div class="chip-row">${sections[i].join('') || '<span class="focus-note">None</span>'}</div></div>`).join('');
@@ -5377,7 +5440,7 @@ function plateBlockHtml(pc) {
     const stdBad = fl.notes.filter(t => !/standard outlier/.test(t));
     const stdTxt = stdBad.length ? stdBad.map(escapeXml).join('; ')
       : escapeXml(r.meta.universalStd ? 'OK — universal standard curve' : pc.std.borrowed ? `OK — borrowed from plate ${pc.std.from + 1}` : `OK${fl.stdR2 != null ? ` (R² ${fl.stdR2.toFixed(3)})` : ''}`);
-    const nOut = ofKind(['outlier']).reduce((a, [, w]) => a + w[0].n, 0) + fl.stdOpen;
+    const nOut = ofKind(['outlier']).reduce((a, [, w]) => a + w[0].n, 0) + fl.stdOpen + (fl.blank ? fl.blank.open : 0);
     const nFit = ofKind(['failed', 'r2', 'bound']).length;
     const rangeOf = ofKind(['nosignal', 'range', 'conc']), nRange = rangeOf.length;
     const nVis = visibleSuggestedKeys(p).length;
@@ -5389,6 +5452,7 @@ function plateBlockHtml(pc) {
       ${group(2, 'Outliers', !nOut, nOut ? `${nOut} suggested` : 'None detected', nOut ? (nVis ? `<button class="btn btn-secondary btn-sm" data-exclplate="${p}" title="Exclude the suggested outliers on the curves currently shown">Exclude ${nVis > 1 ? 'all ' : ''}${nVis} visible outlier${nVis > 1 ? 's' : ''} <kbd class="keycap">X</kbd></button> <button class="btn btn-secondary btn-sm" data-ignplate="${p}" title="Keep these points and stop suggesting them">Ignore ${nVis > 1 ? 'all ' : ''}${nVis} <kbd class="keycap">I</kbd></button>` : `<button class="btn btn-secondary btn-sm" disabled title="No suggested outliers on the curves currently shown">No visible outliers</button>`) : '')}
       ${group(3, 'Poorly fitted curves', !nFit, nFit ? `${nFit} curve${nFit > 1 ? 's' : ''}` : 'None', nFit ? (onlyPoor ? `<button class="btn btn-secondary btn-sm" data-showall="${p}" title="Show every dilution curve again">Show all</button>` : `<button class="btn btn-secondary btn-sm" data-poorfit="${p}" title="Show only curves with a failed fit, low R² or a parameter at its fit bound">Show only poor fits</button>`) : '')}
       ${group(4, 'ED50 &amp; range warnings', !nRange, nRange ? rangeOf.map(([n, w]) => `<span class="chip-wrap"><span class="flag-s" title="${escapeXml(w.map(x => x.text).join(', '))}">${escapeXml(n)}</span><button class="chip-x" data-warnign="${p}|${escapeXml(n)}" title="Ignore the warnings for ${escapeXml(n)}: no flag, no highlight">✕ ignore</button></span>`).join(' ') : 'None')}
+      ${pc.blank ? group(5, 'Blanks', !fl.blank.text, fl.blank.text ? escapeXml(fl.blank.text[0].toUpperCase() + fl.blank.text.slice(1)) + ' (see Blanks below)' : `OK${fl.blank.st ? ` (SD ${fl.blank.st.sd.toFixed(3)} OD)` : ''}`) : ''}
       </div></div>`;
   } else if (plateResolved(p)) {
     banner = `<div class="flag-banner ok"><div class="flag-head">✓ Resolved — ${nEx} point${nEx > 1 ? 's' : ''} excluded, no issues remain.</div></div>`;
@@ -5425,6 +5489,7 @@ function plateBlockHtml(pc) {
     ${nextBar}
     <div class="chart-legend legend-below">${legend}</div>
     ${rowBarHtml(p)}
+    ${blankCardHtml(pc, fl)}
     ${invertBarHtml(pc)}
     ${repBarHtml(pc)}
     <div class="chip-secs">${chips}</div>
@@ -5433,6 +5498,62 @@ function plateBlockHtml(pc) {
   </div>`;
 }
 
+// The plate's blank wells as a strip chart (click a well to exclude or restore it, like a curve point), their spread, the
+// outlier limits of the blank check and how the blanks set the plate's curve bottom (plateBounds). Open when the blanks
+// are flagged, unless the user closed it (review.blankOpen: plate → open).
+function blankCardHtml(pc, fl) {
+  const r = review, p = pc.plateIndex, b = fl.blank;
+  if (!pc.blank || !b) return '';
+  const st = b.st, fc = pc.fc || fitConfig, fromBlank = !!(pc.fc && pc.fc.blankBottom);
+  const use = pc.fc && pc.fc.own ? 'This plate has its own fit settings, so the blanks do not set its curve bottom.'
+    : fromBlank ? `They set the bottom of every curve on this plate: it may lie between <b>${fc.lower[0].toFixed(3)}</b> and <b>${fc.upper[0].toFixed(3)} OD</b> (the blanks' median ± 3 robust SD, with a little room upwards). Excluding a blank re-fits the plate with the new limits.`
+    : fitConfig.dataBounds === false ? 'Per-plate bounds are switched off in Advanced, so the blanks do not set the curve bottom.'
+    : fitConfig.userSet && fitConfig.userSet[0] ? 'Bottom is set in Advanced, so the blanks do not set the curve bottom.'
+    : !st || st.n < 4 ? 'With fewer than 4 blank readings the blanks do not set the curve bottom; the run-wide Bottom bound is used.'
+    : `They do <b>not</b> set the curve bottom now: they scatter too much (robust SD ${st.rsd.toFixed(3)} OD, limit 0.05) or sit high (median ${st.median.toFixed(3)} OD; limit 0.3 OD and a quarter of the plate's highest reading), so the run-wide Bottom bound${pc.fc && pc.fc.competitive ? ' of a competitive assay' : ''} is used. Excluding outlying blanks can bring the blank-based bottom back.`;
+  const pts = pc.blank.points.slice().sort((a, c) => a.col - c.col || a.row - c.row), cols = new Set(pts.map(q => q.col));
+  const W = 560, H = 150, L = 46, R = 12, T = 10, B = 26, pw = W - L - R, ph = H - T - B;
+  const lim = st && st.n >= BLANK.MIN_N ? Math.max(BLANK.MIN_DEV, BLANK.Z * st.rsd) : null;
+  const ys = pts.map(q => q.y).concat(fromBlank ? [fc.lower[0], fc.upper[0]] : [], lim ? [st.median - lim, st.median + lim] : []);
+  let lo = Math.min(0, ...ys), hi = Math.max(...ys);
+  if (hi - lo < 0.05) hi = lo + 0.05;
+  hi += (hi - lo) * 0.08;
+  const Y = y => T + (1 - (y - lo) / (hi - lo)) * ph, X = k => L + (k + 0.5) * pw / pts.length;
+  let g = `<rect x="${L}" y="${T}" width="${pw}" height="${ph}" fill="#f7f9fb"/>`;
+  for (let i = 0; i <= 4; i++) {
+    const v = lo + (hi - lo) * i / 4, y = Y(v).toFixed(1);
+    g += `<line x1="${L}" y1="${y}" x2="${W - R}" y2="${y}" stroke="#e3e8ef"/><text x="${L - 6}" y="${(+y + 3).toFixed(1)}" font-size="9" fill="#5b6576" text-anchor="end">${fmtTick(v)}</text>`;
+  }
+  if (fromBlank) {
+    const y0 = Y(fc.upper[0]), y1 = Y(fc.lower[0]);
+    g += `<g data-tip="${escapeXml(`Allowed curve bottom on this plate: ${fc.lower[0].toFixed(3)} – ${fc.upper[0].toFixed(3)} OD, from the blanks`)}"><rect x="${L}" y="${y0.toFixed(1)}" width="${pw}" height="${Math.max(1, y1 - y0).toFixed(1)}" fill="#2346a0" opacity=".1"/>`
+      + `<text x="${W - R - 4}" y="${(y0 - 3).toFixed(1)}" font-size="9" fill="#2346a0" text-anchor="end">allowed curve bottom</text></g>`;
+  }
+  if (lim) {
+    for (const v of [st.median - lim, st.median + lim]) if (v > lo && v < hi) g += `<line x1="${L}" y1="${Y(v).toFixed(1)}" x2="${W - R}" y2="${Y(v).toFixed(1)}" stroke="#e3882b" stroke-width="1" stroke-dasharray="2 3"/>`;
+    g += `<line x1="${L}" y1="${Y(st.median).toFixed(1)}" x2="${W - R}" y2="${Y(st.median).toFixed(1)}" stroke="#3b4456" stroke-width="1" stroke-dasharray="5 3"/>`;
+  }
+  const se = r.showExcl;
+  r.showExcl = true;   // few points: excluded blanks always stay visible (click to restore)
+  pts.forEach((q, k) => {
+    g += `<text x="${X(k).toFixed(1)}" y="${H - B + 13}" font-size="9" fill="#5b6576" text-anchor="middle">${'ABCDEFGH'[q.row]}${cols.size > 1 ? q.col : ''}</text>`;
+    g += pointSvg({...q, x: k}, {X, Y}, '#5b6576', 3.5, `Blank ${'ABCDEFGH'[q.row]}${q.col}`);
+  });
+  r.showExcl = se;
+  g += `<text x="${L + pw / 2}" y="${H - 2}" font-size="10" fill="#3b4456" text-anchor="middle">Blank well (row${cols.size > 1 ? ', column' : ''})</text>`;
+  g += `<text x="12" y="${T + ph / 2}" font-size="10" fill="#3b4456" text-anchor="middle" transform="rotate(-90 12 ${T + ph / 2})">OD</text>`;
+  const o = r.blankOpen && r.blankOpen.get(p), open = o !== undefined ? o : !!b.text;
+  const head = st ? `${st.n} well${st.n > 1 ? 's' : ''} · median ${st.median.toFixed(3)} OD · SD ${st.sd.toFixed(3)} OD${st.cv != null ? ` (CV ${st.cv.toFixed(0)} %)` : ''}` : 'every blank excluded';
+  const warnBtn = b.varies ? (b.ignored
+      ? `<button class="btn btn-secondary btn-sm" data-warnunign="${p}|blank" title="Flag this plate again while its blanks vary">Warn about the spread again</button>`
+      : `<button class="btn btn-secondary btn-sm" data-warnign="${p}|blank" title="Keep the blanks as they are and stop flagging this plate for their spread">Ignore the spread</button>`) : '';
+  return `<details class="adv-fit blank-card${b.text ? ' warn' : ''}" data-bopen="${p}" ${open ? 'open' : ''}><summary>Blanks: ${head} <span class="blank-state">· ${b.text ? '⚠ ' + escapeXml(b.text) : '✓ consistent'}</span></summary>
+    <svg viewBox="0 0 ${W} ${H}" width="100%" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg">${g}</svg>
+    <div class="adv-note">Click a well to exclude it from the plate (click again to restore). Dashed line = median of the kept blanks; dotted orange lines = outlier limits (median ± ${lim ? lim.toFixed(3) : '…'} OD: ${BLANK.Z} robust SD, at least ${BLANK.MIN_DEV} OD); wells beyond them are suggested as outliers. The plate is flagged when the kept blanks' SD reaches ${BLANK.MAX_SD} OD.</div>
+    <div class="adv-note">${use}</div>
+    ${warnBtn ? `<div class="adv-btns">${warnBtn}</div>` : ''}
+  </details>`;
+}
 // A small map of the source plate for a batch: this batch's wells in its standard's colour (as in the plate map preview), the
 // other batches of the same plate faint. '' for plates that were not cut by a plate map.
 function batchThumbHtml(p) {
@@ -5724,6 +5845,7 @@ function applyPlateFit(p) {
 document.addEventListener('toggle', e => {
   const d = e.target;
   if (review && d.matches && d.matches('[data-padv]')) { if (d.open) review.plateAdvOpen.add(+d.dataset.padv); else review.plateAdvOpen.delete(+d.dataset.padv); }
+  if (review && d.matches && d.matches('[data-bopen]')) (review.blankOpen || (review.blankOpen = new Map())).set(+d.dataset.bopen, d.open);
 }, true);
 
 // Advanced: manual 4PL bounds / starting values. Applying refits every plate against the new settings.
@@ -6005,7 +6127,7 @@ async function setAllExclusions(mutate) {
 function visibleSuggestedKeys(p) {
   const pc = review.analysis.plateCharts[p];
   if (!pc) return [];
-  const pts = pc.samples.filter(s => !isHidden(pc, s)).flatMap(s => s.points).concat(pc.std.points);
+  const pts = pc.samples.filter(s => !isHidden(pc, s)).flatMap(s => s.points).concat(pc.std.points, pc.blank ? pc.blank.points : []);
   return pts.filter(q => q.suggested && !q.excluded && review.suggested.has(q.key) && !review.excl.has(q.key)).map(q => q.key);
 }
 function excludeSuggestedInPlate(p) {
@@ -6521,10 +6643,10 @@ function buildExcludedSheet() {
     .sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
   for (const [p, c, i] of keys) {
     const name = String(r.grid[7][off(p) + c] ?? '');
-    const x = name === 'standard' ? doseAt(r.meta, p, c, i, true) : doseAt(r.meta, p, c, stepRow(r.meta, p, c, i), false);   // row ↔ step is symmetric
+    const x = name === 'standard' ? doseAt(r.meta, p, c, i, true) : /^blank/.test(name) ? null : doseAt(r.meta, p, c, stepRow(r.meta, p, c, i), false);   // row ↔ step is symmetric; a blank has no dose
     const od = r.grid[9 + i][off(p) + c];
     const aiWhy = r.aiReasons && r.aiReasons.get(exKey(p, c, i));
-    const row = [p + 1, name, 'ABCDEFGH'[i] + c, Math.round(x * 100) / 100,
+    const row = [p + 1, name, 'ABCDEFGH'[i] + c, typeof x === 'number' ? Math.round(x * 100) / 100 : '',
       typeof od === 'number' ? Math.round(od * 1e4) / 1e4 : '',
       aiWhy ? 'Claude suggested + applied' : r.suggested.has(exKey(p, c, i)) ? 'Suggested + accepted' : 'Manual'];
     data.push(row.map(v => ({ v, t: typeof v === 'number' ? 'n' : 's' })));
@@ -6958,6 +7080,7 @@ How the data behaves:
 - Other than such an isolated spike, never exclude a point just because it is the highest or lowest; a clean sigmoid with scatter at the plateaus needs no exclusion.
 - Check EVERY series, including the standard (is_standard true). The standard should rise smoothly with concentration; exclude readings that break that shape, as long as enough points remain for a curve.
 - Exclude as few points as possible, but do not leave clear outliers in. The software's suggestions are only candidates; confirm the clear ones and reject the wrong ones.
+- Blanks (is_blank true; dose_index = the well's row A-H, no curve, no dilution): wells without analyte that should all read about the same low OD. They set the bottom of every curve on the plate, so one bad blank shifts the plate's results. Exclude a blank that sits clearly apart from the other blanks (contamination, spill, bubble); keep blanks that merely scatter a little. A blank's decision uses its own column and row like any point. If poor_fit_curves lists "blanks" (they vary), review it like a curve: exclude the wells that cause the spread, or say why none should go.
 
 Decide EVERY software-suggested outlier: for each entry in software_suggested_outliers return a decision with action "exclude" (it is a real outlier: remove it from the fit) or "ignore" (the reading is fine, the software was wrong: keep it and stop suggesting it). Do not leave any suggested point without a decision. You may additionally return "exclude" for readings the software did not suggest (for example an isolated spike).
 
@@ -7014,7 +7137,7 @@ function aiPlatePayload(p) {
     const live = s.points.filter(q => !q.excluded);
     const r2 = s.params ? r2Of(live, s.params) : null;
     const own = column && r.meta.colDoses && r.meta.colDoses[p] && r.meta.colDoses[p][column - 1];
-    return {name, column, is_standard: isStd, inverted: !!s.inverted, od_by_dose_index: od, ...(own ? {doses_by_dose_index: own.map(v => rnd(v, 6))} : {}), already_excluded: already,
+    return {name, column, is_standard: isStd, ...(s.isBlank ? {is_blank: true} : {}), inverted: !!s.inverted, od_by_dose_index: od, ...(own ? {doses_by_dose_index: own.map(v => rnd(v, 6))} : {}), already_excluded: already,
       fit: s.params ? {bottom: rnd(s.params[0]), top: rnd(s.params[1]), ed50: rnd(s.params[2], 2), hill: rnd(s.params[3], 3), r2: rnd(r2, 4)} : null,
       software_suggested_outliers: sug};
   };
@@ -7022,7 +7145,8 @@ function aiPlatePayload(p) {
     plate: p + 1,
     assay: pc.fc && pc.fc.competitive ? 'competitive' : 'sandwich',
     sample_dilution_factors: r.meta.seriesSA, standard_concentrations: r.meta.seriesST,
-    series: [...pc.samples.map((s, i) => mk(aiAlias(i), s, false)), mk('standard', pc.std, true)],
+    series: [...pc.samples.map((s, i) => mk(aiAlias(i), s, false)), mk('standard', pc.std, true),
+             ...[...new Set((pc.blank ? pc.blank.points : []).map(q => q.col))].map((c, k, all) => mk(all.length > 1 ? `blank ${k + 1}` : 'blank', {isBlank: true, points: pc.blank.points.filter(q => q.col === c)}, false))],
     fit_settings: aiFitSettings(p),
     poor_fit_curves: aiPoorFits(pc, fl),
     software_flags: [...fl.notes, ...pc.samples.flatMap((s, i) => fl.samples.has(s.name) ? [`${aiAlias(i)}: ${fl.samples.get(s.name).map(x => x.text).join(', ')}`] : [])]
@@ -7073,6 +7197,7 @@ function aiPoorFits(pc, fl) {
   });
   const stdBad = fl.notes.filter(t => !/standard outlier/.test(t));
   if (stdBad.length) out.push({name: 'standard', is_standard: true, problems: stdBad});
+  if (fl.blank && fl.blank.varies && !fl.blank.ignored) out.push({name: 'blanks', is_standard: false, is_blank: true, problems: [fl.blank.text]});
   return out;
 }
 // Price note under both consent texts (dialog and processing option).
@@ -7145,7 +7270,7 @@ async function aiReviewPlate(p, signal) {
 // Turn Claude's parsed answer for plate p into an operation and a report (nothing is applied here). `data`: {model, usage}.
 function aiInterpret(p, payload, out, data, t0, chars) {
   const pc = review.analysis.plateCharts[p], pts = new Map();
-  for (const q of [...pc.samples.flatMap(s => s.points), ...pc.std.points]) pts.set(q.key, q);
+  for (const q of [...pc.samples.flatMap(s => s.points), ...pc.std.points, ...(pc.blank ? pc.blank.points : [])]) pts.set(q.key, q);
   const excl = [], ign = [], seen = new Set();
   let skipped = 0;
   const flips = pc.samples.filter((smp, i) => (out.invert || []).includes(aiAlias(i))), flipCols = new Set(flips.map(smp => smp.col));

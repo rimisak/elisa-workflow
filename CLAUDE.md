@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Working rules for every change
 
-- **Update the footer on every change.** The page footer in `index.html` (`.page-footer`, near the end of the markup) reads `Kasimir Reich · v<version> · <DD/MM/YYYY>`. Set the date to today's date and bump the version in the same edit. Version scheme: `MAJOR.MINOR.PATCH` — patch for fixes and tweaks, minor for new features, major for breaking changes to the workflow or output layout. Current: v1.117.0
+- **Update the footer on every change.** The page footer in `index.html` (`.page-footer`, near the end of the markup) reads `Kasimir Reich · v<version> · <DD/MM/YYYY>`. Set the date to today's date and bump the version in the same edit. Version scheme: `MAJOR.MINOR.PATCH` — patch for fixes and tweaks, minor for new features, major for breaking changes to the workflow or output layout. Current: v1.118.0
 - **Commit after each edit.** When a change is finished, commit it straight away (small, focused commits; message explains the why). Don't let edits pile up uncommitted.
 - **Put every new PR in the local clone for testing.** The owner tests in their Mac clone (`~/Documents/Claude Code/ELISA-Workflow-App`), not in a separate preview folder. Once a PR is pushed, switch that clone to the PR's branch (`git fetch origin <branch> && git switch <branch>`, after checking `git status` is clean; never discard local changes) and say in the reply that it is ready to open there. After the PR is merged or closed, switch the clone back to `main`, which the launchd job `com.rimisak.elisa-workflow-sync` pulls every 10 minutes.
 
@@ -125,6 +125,8 @@ The old hard clamps (ED50 ≥ 10, concentration ≥ 0.01) are now optional setti
 ## One plate's own fit settings
 
 A collapsed card under each results table (`plateAdvHtml`, `applyPlateFit`, `setPlateFit`) shows the bounds that plate is fitted with and can replace them: `review.plateFit[p] = {lower, p0, upper}`, which wins over the run-wide Advanced card and `plateBounds` for that plate. It reaches the fits as a `"p|fit|{json}"` marker added by `fitExcl` (read in `plateEntryGen`; the plate's `plateChart.fc` then carries `own: true`). Saved in the session, workbook and undo snapshots. All fit-setting fields are text inputs read with `fitNum` (decimal comma or point).
+
+**Claude sets fit settings (v1.118.0):** a plate's own settings (`review.plateFit[p]`) can also carry `odFloor`, `odCeiling`, `minED50`, `minCon` (each optional; missing = run-wide), with or without `lower/p0/upper`. `plateEntryGen` reads them from the `"p|fit|{json}"` marker: bounds only replace `plateBounds` when present, limits are laid over and mark `fc.ownLim` (so `plateChart.fc` is kept); `limitInfo` and the ED50 tips read `pc.fc || fitConfig`. The plate card has fields for the four limits (`data-plim`, checked by `plateFitError`), the Protocol sheet lists them per plate. Claude sees them as `fit_settings` in its payload (`aiFitSettings`, Hill as the absolute slope) and answers `fit_changes` (required list of `{setting, value|null, reason}`, names in `AI_FIT_SETTINGS`); `aiFitOp` turns them into the new `plateFit` (null = back to automatic; a bound copies the whole current set and moves the start value inside; invalid sets are refused and reported), `aiApplyOp` applies and refits the plate. `review.aiFit` (plates whose own settings Claude set; saved, remapped, undoable) labels the card "set by Claude"; a user edit clears it. Tests: section 9 of `tests/aibatch.js`.
 
 ## Ignoring suggested outliers
 

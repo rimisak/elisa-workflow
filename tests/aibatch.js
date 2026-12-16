@@ -22,7 +22,7 @@ function grab(name) {
   }
   return appJs.slice(i, k + 1);
 }
-const names = ['AI_SCHEMA', 'AI_BATCH_SCHEMA', 'parseAnswerJson', 'salvagePlateObjects', 'aiBatchParse'];
+const names = ['AI_FIT_SETTINGS', 'AI_SCHEMA', 'AI_BATCH_SCHEMA', 'parseAnswerJson', 'salvagePlateObjects', 'aiBatchParse'];
 const api = new Function(names.map(grab).join('\n') + `\nreturn {${names.join(',')}};`)();
 
 let failed = 0;
@@ -68,6 +68,28 @@ check(/without a plate number/.test(throws(() => api.aiBatchParse(JSON.stringify
 // 8. Rubbish.
 check(/No JSON answer found/.test(throws(() => api.aiBatchParse('Sorry, I cannot help with that.', [1]))), 'no JSON: plain-language error');
 check(/no "plates" list/.test(throws(() => api.aiBatchParse('{"foo": 1}', [1]))), 'wrong JSON: no plates list');
+
+// 9. Fit settings Claude may change (v1.118.0): the answer is validated, and aiFitOp turns it into a plate's own settings.
+check(api.AI_SCHEMA.required.includes('fit_changes') && api.AI_SCHEMA.properties.fit_changes.items.properties.setting.enum.includes('od_floor'), 'schema: fit_changes required, settings listed');
+r = api.aiBatchParse(JSON.stringify({plates: [plate(1, {fit_changes: [{setting: 'od_floor', value: '0.12', reason: 'x'}]}), plate(2, {fit_changes: {setting: 'x'}}), plate(3, {fit_changes: [{setting: 'min_ed50', value: 'lots'}]})]}), [1, 2, 3]);
+check(r.entries.map(e => e.plate).join() === '1' && r.problems.some(p => /plate 2: "fit_changes" is not a list/.test(p)) && r.problems.some(p => /plate 3: a fit change/.test(p)), 'fit_changes validated');
+const fx = new Function('AI_FIT_SETTINGS', ['fitBoundsError', 'plateFitError', 'userFc', 'aiFitOp'].map(grab).join('\n') + `
+  let review, fitConfig;
+  return (rv, fc, p, ch) => { review = rv; fitConfig = fc; return aiFitOp(p, ch); };`)(api.AI_FIT_SETTINGS);
+const fc0 = {lower: [0, 0.5, 1, 0.3], p0: [0.03, 2, 100, 1], upper: [0.1, 3, 5000, 4]};
+const rv = (own) => ({plateFit: own ? {0: own} : {}, analysis: {plateCharts: [{fc: null}]}});
+let f = fx(rv(), fc0, 0, []);
+check(f.fit === undefined && !f.done.length, 'no fit_changes: nothing changes');
+f = fx(rv(), fc0, 0, [{setting: 'od_floor', value: 0.12, reason: 'noisy low end'}, {setting: 'min_ed50', value: 50, reason: 'r'}]);
+check(f.fit && f.fit.odFloor === 0.12 && f.fit.minED50 === 50 && !f.fit.lower, 'limits only: bounds stay automatic');
+f = fx(rv(), fc0, 0, [{setting: 'top_upper', value: 4.5, reason: 'plateau above 3'}, {setting: 'ed50_lower', value: 200, reason: 'r'}]);
+check(f.fit && f.fit.upper[1] === 4.5 && f.fit.lower[2] === 200 && f.fit.p0[2] >= 200 && f.fit.lower[0] === 0, 'bound change: whole set copied, start value moved inside');
+f = fx(rv({odFloor: 0.1, minCon: 2}), fc0, 0, [{setting: 'od_floor', value: null, reason: 'r'}, {setting: 'min_concentration', value: null, reason: 'r'}]);
+check(f.fit === null, 'null values: back to automatic');
+f = fx(rv(), fc0, 0, [{setting: 'od_floor', value: 1.2, reason: 'r'}, {setting: 'od_ceiling', value: 0.8, reason: 'r'}]);
+check(f.fit === undefined && f.bad.some(b => /floor OD must be below/.test(b)), 'floor above ceiling: refused');
+f = fx(rv(), fc0, 0, [{setting: 'hill_upper', value: 0.1, reason: 'r'}]);
+check(f.fit === undefined && f.bad.some(b => /not applied/.test(b)), 'lower above upper: refused');
 
 console.log(failed ? `${failed} check(s) failed` : 'all checks passed');
 process.exit(failed ? 1 : 0);

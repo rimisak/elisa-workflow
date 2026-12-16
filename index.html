@@ -680,7 +680,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 <p>Both can also run without a key: you copy the prompt yourself and paste the reply back, and the app sends nothing.</p>
 <p>On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</p>
 </div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.119.0 &nbsp;·&nbsp; 16/12/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.119.1 &nbsp;·&nbsp; 16/12/2026</div>
 
 <script>
 'use strict';
@@ -3795,7 +3795,15 @@ function calculateConcentrations(series, seriesST, seriesSA, fc, universalStd, c
   const span = top - bottom, rangeOk = span > 0 && (!!universalStd || (stdVals.length >= 3 && Math.max(...stdVals) - Math.min(...stdVals) >= 0.3));   // a borrowed / universal curve is always usable
   // Quantifiable window [lowOD, highOD]: 5-95 % of the span unless a floor / ceiling OD is set. A sample is read off at its
   // least-diluted reading inside it; without a usable standard range the old fixed 1.5 OD ceiling applies.
-  const lowOD = userFloor != null ? userFloor : bottom + 0.05 * span, highOD = userCeil != null ? userCeil : bottom + 0.95 * span;
+  // When the standard stops short of its top plateau (the fitted top is extrapolated far above the highest standard),
+  // 5-95 % of the fitted span would put the floor near the top standard and the ceiling above it. The span is then
+  // measured to the highest standard's fitted OD instead, so the window covers the standards that were measured.
+  let effSpan = span;
+  if (span > 0 && !universalStd && xST.length >= 2) {
+    const fHi = Math.max(model4PL(Math.min(...xST), params), model4PL(Math.max(...xST), params));
+    if (isFinite(fHi) && fHi > bottom) effSpan = Math.min(span, (fHi - bottom) / 0.95);
+  }
+  const lowOD = userFloor != null ? userFloor : bottom + 0.05 * effSpan, highOD = userCeil != null ? userCeil : bottom + 0.95 * effSpan;
   const choiceCeil = rangeOk ? highOD : 1.5, choiceFloor = competitive ? (rangeOk ? lowOD : 0.1) : null;
 
   for (const [name, vals] of series) {
@@ -3812,6 +3820,10 @@ function calculateConcentrations(series, seriesST, seriesSA, fc, universalStd, c
         choValRow.push(first.y);
         choDilRow.push(String(stX[first.i]) + ' (Con)');
       }
+      sampleChoices.push({name, isSample:false, chosenVal:null, intersectionX:null});
+    } else if (!vals.some(v => v !== null && v !== undefined && isFinite(v))) {
+      // an empty well-column (no sample in this batch): nothing to read off
+      conRow.push('/'); choValRow.push('/'); choDilRow.push('/');
       sampleChoices.push({name, isSample:false, chosenVal:null, intersectionX:null});
     } else {
       const ch = sampleChoicePoint(vals, choiceCeil, choiceFloor);
@@ -5858,7 +5870,7 @@ function advFitHtml(err) {
       <label>Floor OD <input type="text" inputmode="decimal" data-lim="floor" placeholder="auto" value="${review && review.odLimits && Number.isFinite(review.odLimits.floor) ? review.odLimits.floor : ''}"></label>
       <label>Ceiling OD <input type="text" inputmode="decimal" data-lim="ceiling" placeholder="auto" value="${review && review.odLimits && Number.isFinite(review.odLimits.ceiling) ? review.odLimits.ceiling : ''}"></label>
       <button class="btn btn-secondary btn-sm" data-act="applyLimits">Apply</button> <button class="btn btn-secondary btn-sm" data-act="resetLimits">Auto</button>
-      <div class="adv-note">Each sample is read off at its least-diluted reading inside this window; at or below the floor (above the ceiling) it gets a &lt; (&gt;) warning. Empty = automatic: 5 % / 95 % of each plate's fitted standard span. Applying refits all plates.</div></div>
+      <div class="adv-note">Each sample is read off at its least-diluted reading inside this window; at or below the floor (above the ceiling) it gets a &lt; (&gt;) warning. Empty = automatic: 5 % / 95 % of each plate's fitted standard span (measured up to the highest standard when the curve has no top plateau). Applying refits all plates.</div></div>
     ${err ? `<div class="adv-err">${escapeXml(err)}</div>` : ''}
     <div class="adv-note">Hill is entered positive (the standard curve mirrors it). Applying refits all plates, recomputes outlier suggestions and un-accepts every plate. Your excluded points are kept. Settings last until the next Process run.</div>`;
 }

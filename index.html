@@ -674,7 +674,7 @@ body.rv-lock #aiOpenBtn{flex:none;margin-bottom:10px}
 <p>Both can also run without a key: you copy the prompt yourself and paste the reply back, and the app sends nothing.</p>
 <p>On a shared computer: <button type="button" class="link-btn" onclick="clearStoredData()">clear stored data</button>.</p>
 </div>
-<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.117.1 &nbsp;·&nbsp; 15/12/2026</div>
+<div class="page-footer">Kasimir Reich &nbsp;·&nbsp; v1.118.1 &nbsp;·&nbsp; 16/12/2026</div>
 
 <script>
 'use strict';
@@ -834,7 +834,7 @@ function storeGet(k)    { return storeOp('readonly',  st => st.get(k)); }
 function aiSessionPart(r) {
   return {aiReasons: Object.fromEntries(r.aiReasons || []), aiNotes: Object.fromEntries(r.aiNotes || []),
           aiFlags: Object.fromEntries(r.aiFlags || []), aiAcc: Object.fromEntries([...(r.aiAcc || [])].map(p => [p, 1])), aiRun: r.aiRun || null,
-          aiDone: Object.fromEntries([...(r.aiDone || [])].map(p => [p, 1])),
+          aiDone: Object.fromEntries([...(r.aiDone || [])].map(p => [p, 1])), aiFit: Object.fromEntries([...(r.aiFit || [])].map(p => [p, 1])),
           aiReports: Object.fromEntries(r.aiReports || [])};
 }
 function saveSession() {
@@ -878,7 +878,7 @@ function remapSession(sess, files) {
   for (const [d, src] of Object.entries(sess.stdFrom || {})) if (map[d] != null && map[src] != null) stdFrom[map[d]] = map[src];
   const byPlate = o => Object.fromEntries(Object.entries(o || {}).filter(([i]) => map[i] != null).map(([i, v]) => [map[i], v]));
   const byKey = o => Object.fromEntries(Object.entries(o || {}).map(([k, v]) => [key(k), v]).filter(([k]) => k != null));
-  return {...sess, aiReasons: byKey(sess.aiReasons), aiNotes: byPlate(sess.aiNotes), aiFlags: byPlate(sess.aiFlags), aiAcc: byPlate(sess.aiAcc), aiDone: byPlate(sess.aiDone), aiReports: byPlate(sess.aiReports),
+  return {...sess, aiReasons: byKey(sess.aiReasons), aiNotes: byPlate(sess.aiNotes), aiFlags: byPlate(sess.aiFlags), aiAcc: byPlate(sess.aiAcc), aiDone: byPlate(sess.aiDone), aiFit: byPlate(sess.aiFit), aiReports: byPlate(sess.aiReports),
     excl: keys(sess.excl), inv: keys(sess.inv), repExcl: keys(sess.repExcl), plateFit: byPlate(sess.plateFit), ignored: keys(sess.ignored), warnIgnored: keys(sess.warnIgnored), hidden: keys(sess.hidden), stdFrom,
     accepted: (sess.accepted || []).map(i => map[i]).filter(n => n != null),
     kept: Object.keys(map).length, lost: sess.files.length - Object.keys(map).length};
@@ -4284,8 +4284,12 @@ function* plateEntryGen(grid, p, meta, fc, excl, logFn, stdOverride) {
     return {...q, row, key, excluded: excl.has(key), suggested: false};
   };
   // This plate's bounds: the user's own for this plate (marker "plate|fit|{json}" in `excl`), else see plateBounds.
-  const own = [...excl].find(k => k.startsWith(p + '|fit|'));
-  let fcp = own ? {...fc, ...JSON.parse(own.slice(own.indexOf('{'))), plateBounds: true, own: true} : plateBounds(series, fc);
+  // The marker can also carry this plate's own reporting limits (OD floor / ceiling, lowest ED50 / concentration),
+  // which replace the run-wide ones whatever the bounds are.
+  const ownMk = [...excl].find(k => k.startsWith(p + '|fit|')), own = ownMk ? JSON.parse(ownMk.slice(ownMk.indexOf('{'))) : null;
+  let fcp = own && own.lower ? {...fc, lower: own.lower, p0: own.p0, upper: own.upper, plateBounds: true, own: true} : plateBounds(series, fc);
+  const ownLim = own ? ['odFloor', 'odCeiling', 'minED50', 'minCon'].filter(k => Number.isFinite(own[k])) : [];
+  if (ownLim.length) fcp = {...fcp, ...Object.fromEntries(ownLim.map(k => [k, own[k]])), ownLim: true};
   if (assayDirection(series.get('standard'), series.doses.get('standard') || seriesST, {...fcp, sampleAxis: seriesSA}, stdOverride, series) === 'competitive') {
     fcp = competitiveFc(fcp, series);
     logFn(`  Plate ${p+1}: competitive assay (OD falls with concentration)`);
@@ -4332,7 +4336,7 @@ function* plateEntryGen(grid, p, meta, fc, excl, logFn, stdOverride) {
     samples,
     std: {points: stdAll, params: stdParams, borrowed: !!stdOverride, range: stdRange},
     axes: {seriesSA, seriesST},
-    fc: fcp.plateBounds || fcp.competitive ? fcp : null,   // this plate's own bounds / direction, used by the screening and the bound-hit warnings
+    fc: fcp.plateBounds || fcp.competitive || fcp.ownLim ? fcp : null,   // this plate's own bounds / direction / limits, used by the screening and the bound-hit warnings
   };
   return {ec50Row, conRow, choValRow, choDilRow, plateFit: {params: fittedParams, STindex}, plateChart};
 }
@@ -4551,6 +4555,12 @@ function buildProtocolSheet(meta, plateFits, plateCharts, fit) {
   }
   data.push([{v:'Lowest reported ED50', t:'s', s:lblS}, {v: Number.isFinite(fit.minED50) ? fit.minED50 : 'none (fitted value reported)', t: Number.isFinite(fit.minED50) ? 'n' : 's'}]);
   data.push([{v:`Lowest reported concentration (${meta.outUnit || meta.unit})`, t:'s', s:lblS}, {v: Number.isFinite(fit.minCon) ? fit.minCon : 'none (fitted value reported)', t: Number.isFinite(fit.minCon) ? 'n' : 's'}]);
+  if (plateCharts.some(pc => pc && pc.fc && pc.fc.ownLim)) {
+    data.push([{v:'Plates with their own reliable range or lowest reported values (empty = the run-wide value):', t:'s', s:{font:{sz:9}}}]);
+    data.push(['Plate', 'Floor OD', 'Ceiling OD', 'Lowest ED50', `Lowest concentration (${meta.outUnit || meta.unit})`].map(v => ({v, t:'s', s:boldS})));
+    const own = (pc, k) => (review && review.plateFit[pc.plateIndex] && Number.isFinite(review.plateFit[pc.plateIndex][k])) ? {v: review.plateFit[pc.plateIndex][k], t:'n'} : {v:'', t:'s'};
+    plateCharts.forEach((pc, i) => { if (pc && pc.fc && pc.fc.ownLim) data.push([{v:plateLabel(i), t:'s', s:lblS}, ...['odFloor', 'odCeiling', 'minED50', 'minCon'].map(k => own(pc, k))]); });
+  }
   data.push([]);
   // Plate map series whose doses differ from the run's lists above (own dilution scheme, fewer doses, controls / QCs).
   if (meta.colDoses && meta.colDoses.some(Boolean)) {
@@ -4895,7 +4905,7 @@ function renderSampleChart(pc) {
       const px = S.X(clampTo(s.ed50, xd.min, xd.max));
       if (warnNames.has(s.name)) body += `<line x1="${px.toFixed(1)}" y1="${CPAD.t}" x2="${px.toFixed(1)}" y2="${CHART_H-CPAD.b}" stroke="#e3882b" stroke-width="7" opacity=".3" pointer-events="none"/>`;
       body += `<line x1="${px.toFixed(1)}" y1="${CPAD.t}" x2="${px.toFixed(1)}" y2="${CHART_H-CPAD.b}" stroke="${warnNames.has(s.name) ? '#e3882b' : col}" stroke-width="${warnNames.has(s.name) ? 2.4 : 1}" stroke-dasharray="4 3" opacity="${warnNames.has(s.name) ? 1 : 0.65}"/>`;
-      body += `<line class="dash-hit" x1="${px.toFixed(1)}" y1="${CPAD.t}" x2="${px.toFixed(1)}" y2="${CHART_H-CPAD.b}" stroke="${col}" stroke-width="12" data-tip="${escapeXml(`${s.name} · ED50 ≈ ${clampED50(s.ed50, pc.axes.seriesSA, fitConfig)}`)}"/>`;
+      body += `<line class="dash-hit" x1="${px.toFixed(1)}" y1="${CPAD.t}" x2="${px.toFixed(1)}" y2="${CHART_H-CPAD.b}" stroke="${col}" stroke-width="12" data-tip="${escapeXml(`${s.name} · ED50 ≈ ${clampED50(s.ed50, pc.axes.seriesSA, pc.fc || fitConfig)}`)}"/>`;
     }
     if (s.params) {
       const d = curvePath(s.params, xd, S);
@@ -5239,7 +5249,8 @@ function limitInfo(pc, s) {
   const limit = comp ? ((s.over || y <= lo) ? '>' : y >= hi ? '<' : '') : (y <= lo ? '<' : (s.over || y >= hi) ? '>' : '');
   if (!limit) return null;
   const at = limit === '<' ? (comp ? hi : lo) : y;
-  return {limit, limitCon: Math.max(Number.isFinite(fitConfig.minCon) ? fitConfig.minCon : 0, roundCon(inverse4PL(at, top, bottom, hill, ic50) * s.dil / ((review.meta && review.meta.conDiv) || 1000)))};
+  const minCon = (pc.fc || fitConfig).minCon;
+  return {limit, limitCon: Math.max(Number.isFinite(minCon) ? minCon : 0, roundCon(inverse4PL(at, top, bottom, hill, ic50) * s.dil / ((review.meta && review.meta.conDiv) || 1000)))};
 }
 const warnKey = (pc, s) => pc.plateIndex + '|' + s.name;
 const warnIgnored = (pc, s) => !!(review && review.warnIgnored && review.warnIgnored.has(warnKey(pc, s)));
@@ -5306,7 +5317,7 @@ function plateBlockHtml(pc) {
   for (const q of [...pc.samples.flatMap(s => s.points), ...pc.std.points]) q.suggested = r.suggested.has(q.key);
   let legend = '';
   pc.samples.forEach((s, i) => {
-    const ed = s.params && s.ed50 > 0 ? ` · ED50 ≈ ${clampED50(s.ed50, pc.axes.seriesSA, fitConfig)}` : '';
+    const ed = s.params && s.ed50 > 0 ? ` · ED50 ≈ ${clampED50(s.ed50, pc.axes.seriesSA, pc.fc || fitConfig)}` : '';
     const off = isHidden(pc, s);
     legend += `<button class="legend-item legend-btn${off ? ' off' : ''}" role="checkbox" aria-checked="${!off}" data-hide="${p}|${escapeXml(s.name)}" title="Click to ${off ? 'show' : 'hide'}; shift-click to show only this sample"><span class="cb">${off ? '' : '✓'}</span><span class="legend-swatch" style="background:${sampleColor(i)}"></span>${escapeXml(s.name)}${ed}</button>`;
   });
@@ -5624,6 +5635,13 @@ function fitNum(text) {
   const t = String(text).trim().replace(',', '.');
   return t === '' ? NaN : Number(t);
 }
+// Why one plate's own settings cannot be used ('' = fine): its bounds (when it has any) and its limits.
+function plateFitError(v) {
+  if (v.lower) { const e = fitBoundsError(v); if (e) return e; }
+  for (const k of ['minED50', 'minCon']) if (k in v && !(v[k] >= 0)) return 'The lowest reported values must be ≥ 0.';
+  if (Number.isFinite(v.odFloor) && Number.isFinite(v.odCeiling) && v.odFloor >= v.odCeiling) return 'The floor OD must be below the ceiling OD.';
+  return '';
+}
 // Why a set of 4PL bounds cannot be used ('' = fine).
 function fitBoundsError(fc) {
   for (let i = 0; i < 4; i++) {
@@ -5648,17 +5666,28 @@ function plateAdvHtml(pc) {
   const row = (name, i) => `<tr><td>${name}</td>` + ['lower', 'p0', 'upper'].map(k =>
     `<td><input type="text" inputmode="decimal" aria-label="${name} ${k === 'p0' ? 'initial' : k}" data-pfield="${k}|${i}" value="${show(use[k][i])}"></td>`).join('') + '</tr>';
   const err = r.plateFitErr && r.plateFitErr.p === p ? r.plateFitErr.text : '';
-  return `<details class="adv-fit plate-adv" data-padv="${p}" ${r.plateAdvOpen.has(p) ? 'open' : ''}><summary>Advanced: curve-fit settings for this plate${own ? ' · own values' : ''}</summary>
+  const pf = r.plateFit[p] || {}, unit = (r.meta && (r.meta.outUnit || r.meta.unit)) || '';
+  const runWide = k => k === 'odFloor' || k === 'odCeiling' ? (r.odLimits || {})[k === 'odFloor' ? 'floor' : 'ceiling'] : fitConfig[k];
+  const lim = (label, k) => `<label>${label} <input type="text" inputmode="decimal" data-plim="${k}" placeholder="${Number.isFinite(runWide(k)) ? 'all plates: ' + runWide(k) : 'auto'}" value="${Number.isFinite(pf[k]) ? pf[k] : ''}"></label>`;
+  const who = own && r.aiFit && r.aiFit.has(p) ? 'Claude' : 'you';
+  return `<details class="adv-fit plate-adv" data-padv="${p}" ${r.plateAdvOpen.has(p) ? 'open' : ''}><summary>Advanced: curve-fit settings for this plate${own ? ` · own values (set by ${who})` : ''}</summary>
     <table><tr><th></th><th>Lower</th><th>Initial</th><th>Upper</th></tr>${['Bottom', 'Top', 'ED50', 'Hill (slope)'].map(row).join('')}</table>
-    <div class="adv-note">${own ? 'This plate is fitted with your values above.' : 'Shown: the values this plate is fitted with now.'} Applying changes this plate only.${pc.fc && pc.fc.competitive ? ' Competitive assay: the sample curves rise with dilution (Hill is mirrored).' : ''}</div>
+    <div class="adv-lim"><b>Reliable range and lowest reported values (this plate)</b><br>
+      ${lim('Floor OD', 'odFloor')}${lim('Ceiling OD', 'odCeiling')}<br>${lim('Min. ED50', 'minED50')}${lim(`Min. concentration${unit ? ' (' + escapeXml(unit) + ')' : ''}`, 'minCon')}
+      <div class="adv-note">Empty = the run-wide value from the Advanced card (or automatic).</div></div>
+    <div class="adv-note">${pf.lower ? `This plate is fitted with ${who === 'Claude' ? "Claude's" : 'your'} bounds above.` : 'Shown: the bounds this plate is fitted with now.'} Applying changes this plate only.${pc.fc && pc.fc.competitive ? ' Competitive assay: the sample curves rise with dilution (Hill is mirrored).' : ''}</div>
     <div class="adv-btns"><button class="btn btn-secondary btn-sm" data-pfit="apply|${p}">Apply to this plate</button>
     <button class="btn btn-secondary btn-sm" data-pfit="reset|${p}" ${own ? '' : 'disabled'}>Back to automatic</button></div>
     ${err ? `<div class="adv-err">${escapeXml(err)}</div>` : ''}
   </details>`;
 }
-function setPlateFit(p, values) {   // values = {lower, p0, upper}, or null for automatic
+// values = {lower, p0, upper} and / or {odFloor, odCeiling, minED50, minCon} (numbers; a missing key = run-wide), or
+// null for automatic. `byClaude` marks the settings as Claude's (shown on the card).
+function setPlateFit(p, values, byClaude) {
   const r = review;
-  if (values) r.plateFit[p] = values; else delete r.plateFit[p];
+  if (values && Object.keys(values).length) r.plateFit[p] = values; else delete r.plateFit[p];
+  if (!r.aiFit) r.aiFit = new Set();
+  if (byClaude && r.plateFit[p]) r.aiFit.add(p); else r.aiFit.delete(p);
   r.plateFitErr = null;
   r.accepted.delete(p); r.aiAcc.delete(p);
   r.out = null; r.prepFailed = false; r.blobTok = (r.blobTok || 0) + 1;
@@ -5669,13 +5698,20 @@ function setPlateFit(p, values) {   // values = {lower, p0, upper}, or null for 
 function applyPlateFit(p) {
   const r = review, pc = r.analysis.plateCharts[p], use = userFc(pc.fc || fitConfig);
   if (r.busy) return;
-  const v = {lower: [], p0: [], upper: []};
+  const v = {lower: [], p0: [], upper: []}, old = r.plateFit[p] || {};
   let changed = false;
   document.querySelectorAll(`#plateBlock${p} [data-pfield]`).forEach(inp => {
     const [k, i] = inp.dataset.pfield.split('|'), n = fitNum(inp.value), same = n === +use[k][i].toFixed(6);
     v[k][+i] = same ? use[k][i] : n; changed = changed || !same;
   });
-  const err = fitBoundsError(v);
+  if (!changed && !old.lower) { delete v.lower; delete v.p0; delete v.upper; }   // bounds untouched: keep them automatic
+  document.querySelectorAll(`#plateBlock${p} [data-plim]`).forEach(inp => {
+    const k = inp.dataset.plim, n = fitNum(inp.value);
+    if (Number.isFinite(n)) v[k] = n;
+    if ((Number.isFinite(n) ? n : null) !== (Number.isFinite(old[k]) ? old[k] : null)) changed = true;
+    if (inp.value.trim() && !Number.isFinite(n)) v.bad = true;
+  });
+  const err = v.bad ? 'The range and lowest values must be empty or a number.' : plateFitError(v);
   if (err) {   // keep what was typed, just add the reason
     const box = document.querySelector(`#plateBlock${p} .plate-adv`);
     let el = box.querySelector('.adv-err');
@@ -6307,7 +6343,7 @@ function stepCurve(dir) {
 const HIST_MAX = 100;
 function histSnap(r) {
   const set = x => [...(x || [])].sort(), map = x => [...(x || [])].sort((a, b) => String(a[0]).localeCompare(String(b[0])));
-  const data = {excl: set(r.excl), inv: set(r.inv), repExcl: set(r.repExcl), plateFit: structuredClone(r.plateFit || {}), ignored: set(r.ignored), warnIgnored: set(r.warnIgnored), accepted: set(r.accepted), aiAcc: set(r.aiAcc), aiDone: set(r.aiDone),
+  const data = {excl: set(r.excl), inv: set(r.inv), repExcl: set(r.repExcl), plateFit: structuredClone(r.plateFit || {}), ignored: set(r.ignored), warnIgnored: set(r.warnIgnored), accepted: set(r.accepted), aiAcc: set(r.aiAcc), aiDone: set(r.aiDone), aiFit: set(r.aiFit),
     aiReasons: map(r.aiReasons), aiReports: map(r.aiReports), aiNotes: map(r.aiNotes), aiFlags: map(r.aiFlags), aiRun: r.aiRun || null,
     stdFrom: {...(r.stdFrom || {})}, odLimits: {...(r.odLimits || {})}, fit: structuredClone(fitConfig)};
   return {data, sig: JSON.stringify(data), sugImpact: r.sugImpact, fitSource: r.meta.fitSource};
@@ -6350,7 +6386,7 @@ async function histApply(dir) {
   h[dir === 'undo' ? 'redo' : 'undo'].push(from);
   h.cur = to;
   const d = to.data;
-  for (const k of ['excl', 'inv', 'repExcl', 'ignored', 'warnIgnored', 'accepted', 'aiAcc', 'aiDone']) r[k] = new Set(d[k] || []);
+  for (const k of ['excl', 'inv', 'repExcl', 'ignored', 'warnIgnored', 'accepted', 'aiAcc', 'aiDone', 'aiFit']) r[k] = new Set(d[k] || []);
   for (const k of ['aiReasons', 'aiReports', 'aiNotes', 'aiFlags']) r[k] = new Map(d[k]);
   r.aiRun = d.aiRun; r.stdFrom = {...d.stdFrom}; r.odLimits = {...d.odLimits};
   if (JSON.stringify(d.fit) !== JSON.stringify(from.data.fit)) {
@@ -6756,7 +6792,7 @@ async function runProcessing(saved, autoAI) {
               accepted: new Set(saved && saved.accepted || []), analysis: null, cache: new Map(),
               files, thumbs, reps, repExcl: new Set(saved && saved.repExcl || []), subtractBg: document.getElementById('subtractBgChk').checked, aiReasons: new Map(Object.entries(saved && saved.aiReasons || {})), aiNotes: new Map(Object.entries(saved && saved.aiNotes || {}).map(([i, v]) => [+i, v])),
               aiFlags: new Map(Object.entries(saved && saved.aiFlags || {}).map(([i, v]) => [+i, v])), aiRun: saved && saved.aiRun || null, aiAcc: new Set(Object.keys(saved && saved.aiAcc || {}).map(Number)),
-              aiDone: new Set(Object.keys(saved && saved.aiDone || {}).map(Number)),
+              aiDone: new Set(Object.keys(saved && saved.aiDone || {}).map(Number)), aiFit: new Set(Object.keys(saved && saved.aiFit || {}).map(Number)),
               aiReports: new Map(Object.entries(saved && saved.aiReports || {}).map(([i, v]) => [+i, v])),
               view: 'all', cur: null, limit: FLAG.BATCH, flagCache: null, stdFrom: saved && saved.stdFrom || {},
               ready: new Set(), done: new Set(), nextRel: 0, seen: new Set(), fresh: null, fitting: false, shown: false, restoring: !!saved};
@@ -6927,9 +6963,16 @@ Decide EVERY software-suggested outlier: for each entry in software_suggested_ou
 
 Poor-fit curves: the list poor_fit_curves holds every curve (samples and the standard) with a failed fit, a low R2 or a parameter at its fit bound. You MUST review EACH of them, also when you decide to change nothing, and return a curve_review for each with a verdict ("changed" if your exclusions or ignores touch that curve, otherwise "no_change") and a concrete justification of one or two sentences that refers to the readings (for example "the plateau is noisy but no single reading breaks the sigmoid; excluding any would not improve the fit" or "all readings are at baseline, so the sample has no signal"). A bare "looks fine" is not a justification.
 
+Fit settings of this plate (fit_settings in the data, as the plate is fitted now): the 4PL bounds (bottom and top in OD, ed50 as a sample dilution factor or standard concentration, hill as the absolute slope), the reliable OD window of the standard curve (od_floor / od_ceiling: a sample is read off at its least-diluted reading inside it; readings at or below the floor (above the ceiling) are reported as below (above) the range) and the lowest reported values (min_ed50, min_concentration: anything lower is reported as this value; null = none). You may change them for this plate in fit_changes, one entry per setting: bottom_lower, bottom_upper, top_lower, top_upper, ed50_lower, ed50_upper, hill_lower, hill_upper, od_floor, od_ceiling, min_ed50, min_concentration, with the new value (null = back to the automatic / run-wide value) and a reason of at most 12 words. Change a setting only when the readings clearly show it is wrong for this plate, for example: a parameter sits at its bound because the bound cuts off the real plateau or baseline (widen it to just beyond what the readings show); the standard's low end flattens into the background noise (raise od_floor to the lowest OD where the standard still separates its concentrations) or its top saturates early (lower od_ceiling below the plateau); samples without signal give meaningless ED50s far below the tested dilutions (min_ed50 at the first dilution); concentrations far below the lowest standard (min_concentration at the lowest reliable standard concentration). Most plates need no change: return an empty list. Keep every lower bound below its upper bound and od_floor below od_ceiling. Changed settings refit the plate after your exclusions; mention a change in curve_reviews when it is meant to fix a poor-fit curve.
+
 Plate decision: use "accept" whenever the plate is fine once your exclusions are applied. The goal is LESS manual work for the scientist, so decide yourself whenever you reasonably can. Use "needs_human" only for things that excluding points cannot fix: no usable standard curve (flat, missing, failed fit), a failed fit on many samples, or data so ambiguous that you cannot tell which readings are wrong. Give a one-sentence reason in notes.
 
 Answer only with the requested JSON. Keep every text field as short as possible (justifications: one sentence of at most 15 words; notes: at most 12 words). For each decision give the well-column (column, 1-12, as in the data), the dose_index, and the action. Give no reason for these decisions.`;
+// Fit settings Claude may change for one plate: answer name → where it goes in review.plateFit[p]
+// (bound index into lower / upper, or a limit key).
+const AI_FIT_SETTINGS = {bottom_lower: ['lower', 0], bottom_upper: ['upper', 0], top_lower: ['lower', 1], top_upper: ['upper', 1],
+  ed50_lower: ['lower', 2], ed50_upper: ['upper', 2], hill_lower: ['lower', 3], hill_upper: ['upper', 3],
+  od_floor: ['odFloor'], od_ceiling: ['odCeiling'], min_ed50: ['minED50'], min_concentration: ['minCon']};
 const AI_SCHEMA = {
   type: 'object',
   properties: {
@@ -6937,9 +6980,10 @@ const AI_SCHEMA = {
     decisions: {type: 'array', items: {type: 'object', properties: {column: {type: 'integer'}, dose_index: {type: 'integer'}, action: {type: 'string', enum: ['exclude', 'ignore']}}, required: ['column', 'dose_index', 'action'], additionalProperties: false}},
     curve_reviews: {type: 'array', items: {type: 'object', properties: {series: {type: 'string'}, verdict: {type: 'string', enum: ['changed', 'no_change']}, justification: {type: 'string', description: 'One short sentence, at most 15 words.'}}, required: ['series', 'verdict', 'justification'], additionalProperties: false}},
     invert: {type: 'array', items: {type: 'string'}, description: 'Names of sample series to reverse because they were pipetted the wrong way round.'},
+    fit_changes: {type: 'array', description: 'Changes to this plate\'s fit settings; empty when none are needed.', items: {type: 'object', properties: {setting: {type: 'string', enum: Object.keys(AI_FIT_SETTINGS)}, value: {anyOf: [{type: 'number'}, {type: 'null'}]}, reason: {type: 'string'}}, required: ['setting', 'value', 'reason'], additionalProperties: false}},
     notes: {type: 'string'}
   },
-  required: ['decision', 'decisions', 'invert', 'curve_reviews', 'notes'], additionalProperties: false
+  required: ['decision', 'decisions', 'invert', 'fit_changes', 'curve_reviews', 'notes'], additionalProperties: false
 };
 function aiModel() { return AI_MODELS.find(m => m.id === aiState.model) || AI_MODELS[0]; }
 function aiCurrentPlate() {
@@ -6979,9 +7023,46 @@ function aiPlatePayload(p) {
     assay: pc.fc && pc.fc.competitive ? 'competitive' : 'sandwich',
     sample_dilution_factors: r.meta.seriesSA, standard_concentrations: r.meta.seriesST,
     series: [...pc.samples.map((s, i) => mk(aiAlias(i), s, false)), mk('standard', pc.std, true)],
+    fit_settings: aiFitSettings(p),
     poor_fit_curves: aiPoorFits(pc, fl),
     software_flags: [...fl.notes, ...pc.samples.flatMap((s, i) => fl.samples.has(s.name) ? [`${aiAlias(i)}: ${fl.samples.get(s.name).map(x => x.text).join(', ')}`] : [])]
   };
+}
+// The settings plate p is fitted with now, as Claude may change them (Hill as the absolute slope).
+function aiFitSettings(p) {
+  const r = review, pc = r.analysis.plateCharts[p], use = userFc(pc.fc || fitConfig), R = pc.std.range || {}, fc = pc.fc || fitConfig;
+  const rnd = v => Number.isFinite(v) ? +(+v).toPrecision(4) : null, b = i => ({lower: rnd(use.lower[i]), upper: rnd(use.upper[i])});
+  return {bottom: b(0), top: b(1), ed50: b(2), hill: b(3),
+    od_floor: R.ok ? rnd(R.lowOD) : null, od_ceiling: R.ok ? rnd(R.highOD) : null,
+    od_window: Number.isFinite(fc.odFloor) || Number.isFinite(fc.odCeiling) ? 'set by hand' : 'automatic: 5 % / 95 % of the fitted standard span',
+    min_ed50: Number.isFinite(fc.minED50) ? fc.minED50 : null, min_concentration: Number.isFinite(fc.minCon) ? fc.minCon : null,
+    concentration_unit: r.meta.outUnit || r.meta.unit || null};
+}
+// Claude's fit_changes → this plate's new own settings ({value} or null = all automatic; undefined = no change),
+// what changed (for the report) and what could not be used.
+function aiFitOp(p, changes) {
+  const r = review, pc = r.analysis.plateCharts[p], list = (changes || []).filter(c => c && AI_FIT_SETTINGS[c.setting]);
+  if (!list.length) return {fit: undefined, done: [], bad: []};
+  const cur = r.plateFit[p] ? structuredClone(r.plateFit[p]) : {}, use = userFc(pc.fc || fitConfig), done = [], bad = [];
+  const label = c => c.setting.replace(/_/g, ' ').replace('concentration', 'conc.');
+  for (const c of list) {
+    const [k, i] = AI_FIT_SETTINGS[c.setting], v = c.value == null || c.value === '' ? null : Number(c.value);
+    if (v != null && !Number.isFinite(v)) { bad.push(`${label(c)}: not a number`); continue; }
+    const before = i != null ? (cur[k] || use[k])[i] : cur[k];
+    if (i != null) {
+      if (!cur.lower) { cur.lower = use.lower.slice(); cur.p0 = use.p0.slice(); cur.upper = use.upper.slice(); }
+      if (v == null) { bad.push(`${label(c)}: a bound needs a number`); continue; }
+      cur[k][i] = v;
+    } else if (v == null) delete cur[k]; else cur[k] = v;
+    done.push({setting: label(c), from: Number.isFinite(before) ? +(+before).toPrecision(4) : null, to: v, reason: String(c.reason || '').trim()});
+  }
+  if (cur.lower) for (let i = 0; i < 4; i++) {   // keep the starting value inside the new bounds
+    const [lo, hi] = [cur.lower[i], cur.upper[i]];
+    if (lo <= hi && !(cur.p0[i] >= lo && cur.p0[i] <= hi)) cur.p0[i] = i === 2 && lo > 0 ? Math.sqrt(lo * hi) : (lo + hi) / 2;
+  }
+  const err = plateFitError(cur);
+  if (err) return {fit: undefined, done: [], bad: [...bad, ...done.map(d => d.setting), 'not applied: ' + err]};
+  return {fit: Object.keys(cur).length ? cur : null, done, bad};
 }
 // Curves the software flags for a bad fit (failed fit, R² below the limit, parameter at its bound), the standard included.
 function aiPoorFits(pc, fl) {
@@ -7089,11 +7170,12 @@ function aiInterpret(p, payload, out, data, t0, chars) {
   const undecided = [...pts.values()].filter(q => !q.excluded && review.suggested.has(q.key) && !seen.has(q.key) && !flipCols.has(Number(q.key.split('|')[1]))).length;
   const notes = aiRealNames(pc, out.notes || '');
   const canAccept = out.decision === 'accept' && !flips.length && !unreviewed.length && !undecided && !plateFlags(pc).noStd;
-  const op = {review, p, excl: excl.map(x => x.key).filter(k => !review.excl.has(k)), ign: ign.map(x => x.key).filter(k => review.suggested.has(k)),
+  const fitOp = aiFitOp(p, out.fit_changes);
+  const op = {review, p, fit: fitOp.fit, excl: excl.map(x => x.key).filter(k => !review.excl.has(k)), ign: ign.map(x => x.key).filter(k => review.suggested.has(k)),
               reasons: Object.fromEntries(excl.map(x => [x.key, 1])), note: notes, model: data.model || aiState.model, accept: canAccept, invert: flips.map(smp => p + '|' + smp.col),
               // Claude has not seen the reversed curve, so the scientist checks it.
               needs: [flips.length ? `Dilution order of ${flips.map(smp => smp.name).join(', ')} changed; check the curve.` : '', out.decision === 'needs_human' ? (notes || 'Claude could not decide.') : ''].filter(Boolean).join(' ')};
-  const proposal = {decision: out.decision, notes, inverted: flips.map(smp => smp.name), excl, ign, undecided, reviews, unreviewed, skipped, accepted: op.accept, usage: data.usage || null, secs: (performance.now() - t0) / 1000, model: data.model || aiState.model};
+  const proposal = {decision: out.decision, notes, inverted: flips.map(smp => smp.name), fit: fitOp.done.map(d => ({...d, reason: aiRealNames(pc, d.reason)})), fitBad: fitOp.bad, excl, ign, undecided, reviews, unreviewed, skipped, accepted: op.accept, usage: data.usage || null, secs: (performance.now() - t0) / 1000, model: data.model || aiState.model};
   op.report = proposal;
   return {op, proposal, chars};
 }
@@ -7175,7 +7257,9 @@ function aiBatchParse(text, expected) {
       : e.decisions != null && !Array.isArray(e.decisions) ? '"decisions" is not a list'
       : (e.decisions || []).some(x => !x || !okInt(Number(x.column), 1, 12) || !okInt(Number(x.dose_index), 0, 7) || !['exclude', 'ignore'].includes(x.action)) ? 'a decision has no valid column (1-12), dose_index (0-7) or action (exclude / ignore)'
       : e.curve_reviews != null && !Array.isArray(e.curve_reviews) ? '"curve_reviews" is not a list'
-      : e.invert != null && !Array.isArray(e.invert) ? '"invert" is not a list' : '';
+      : e.invert != null && !Array.isArray(e.invert) ? '"invert" is not a list'
+      : e.fit_changes != null && !Array.isArray(e.fit_changes) ? '"fit_changes" is not a list'
+      : (e.fit_changes || []).some(x => !x || typeof x.setting !== 'string' || !(x.value == null || Number.isFinite(Number(x.value)))) ? 'a fit change has no setting or no number' : '';
     if (bad) { problems.push(`plate ${n}: ${bad}`); return; }
     seen.add(n);
     entries.push({plate: n, out: {...e, decisions: (e.decisions || []).map(x => ({...x, column: Number(x.column), dose_index: Number(x.dose_index)}))}});
@@ -7330,6 +7414,7 @@ async function aiAll(auto) {   // auto: started by processing, consent and cost 
 // Claude's decisions are applied at once; the shared review history (histApply) undoes and redoes them.
 function aiApplyOp(op) {
   const r = review;
+  if (!r.aiFit) r.aiFit = new Set();
   op.ign.forEach(k => { r.ignored.add(k); r.suggested.delete(k); });
   op.excl.forEach(k => { r.excl.add(k); if (op.reasons && op.reasons[k]) (r.aiReasons || (r.aiReasons = new Map())).set(k, op.reasons[k]); });
   if (op.note) (r.aiNotes || (r.aiNotes = new Map())).set(op.p, op.note);
@@ -7346,8 +7431,11 @@ function aiApplyOp(op) {
   r.out = null; r.prepFailed = false; r.blobTok = (r.blobTok || 0) + 1;
   const flipped = op.invert || [];
   flipped.forEach(k => { if (!r.inv.delete(k)) r.inv.add(k); });
-  if (op.excl.length || flipped.length) reanalyze();
-  flipped.forEach(k => refreshSuggestions(op.p, Number(k.split('|')[1])));
+  const refit = op.fit !== undefined;
+  if (refit) { if (op.fit) r.plateFit[op.p] = op.fit; else delete r.plateFit[op.p]; if (op.fit) r.aiFit.add(op.p); else r.aiFit.delete(op.p); }
+  if (op.excl.length || flipped.length || refit) reanalyze();
+  if (refit) refreshSuggestions(op.p);
+  else flipped.forEach(k => refreshSuggestions(op.p, Number(k.split('|')[1])));
   refreshReview(op.p);
 }
 async function aiHist(dir) {
@@ -7433,10 +7521,12 @@ function aiResultsHtml() {
   const plates = [...r.aiDone].sort((a, b) => a - b).map(p => {
     const pr = r.aiReports && r.aiReports.get(p), note = pr ? pr.notes : (r.aiNotes && r.aiNotes.get(p)) || '';
     const verdict = !pr ? 'reviewed' : pr.decision === 'accept' ? 'accept' : 'needs your look';
-    const counts = pr ? ` · ${pr.excl.length} excluded, ${pr.ign.length} ignored${pr.inverted && pr.inverted.length ? `, ${pr.inverted.length} inverted` : ''}` : '';
+    const counts = pr ? ` · ${pr.excl.length} excluded, ${pr.ign.length} ignored${pr.inverted && pr.inverted.length ? `, ${pr.inverted.length} inverted` : ''}${pr.fit && pr.fit.length ? `, ${pr.fit.length} fit setting${pr.fit.length > 1 ? 's' : ''} changed` : ''}` : '';
     // Empty for a plate with nothing to list, and for one reviewed before reports were saved (only its note is left).
     const body = !pr ? ''
       : list('Dilution order changed', (pr.inverted || []).map(n => `<li><b>${esc(n)}</b></li>`))
+        + list('Fit settings for this plate', (pr.fit || []).map(x => `<li><b>${esc(x.setting)}</b> ${x.from == null ? 'auto' : x.from} → ${x.to == null ? 'auto' : x.to}${x.reason ? ' — ' + esc(x.reason) : ''}</li>`))
+        + (pr.fitBad && pr.fitBad.length ? `<div class="adv-note">Fit changes not used: ${esc(pr.fitBad.join('; '))}.</div>` : '')
         + list('Exclude', pr.excl.map(point))
         + list('Ignore suggestion, keep the point', pr.ign.map(point))
         + list('Poor-fit curves checked', pr.reviews.map(x => `<li><b>${esc(x.series)}</b> (${esc(x.problems.join(', '))}) — ${x.verdict === 'changed' ? 'changed' : 'no change'}: ${esc(x.justification)}</li>`))
